@@ -1,5 +1,6 @@
 import React from "react";
 import { Alert, Button, Input, Space, Typography, message } from "antd";
+import { useI18n } from "../../lib/i18n.jsx";
 
 const { Text } = Typography;
 
@@ -10,50 +11,51 @@ function maskValue(value) {
 }
 
 export default function SensitiveField({
-  label = "敏感信息",
+  label,
   value = "",
   revealed = false,
   setValue,
   toggleReveal,
   clear,
-  placeholder = "请输入敏感信息",
+  placeholder,
   multiline = false,
   readOnly = false,
   showWarning = true,
 }) {
+  const { t } = useI18n();
   const displayValue = revealed ? value : maskValue(value);
 
   const handleCopy = async () => {
     if (!value) {
-      message.warning("没有可复制的内容");
+      message.warning(t("sensitive.noContent"));
       return;
     }
     try {
       await navigator.clipboard.writeText(value);
-      message.success("已复制，请妥善保管");
+      message.success(t("sensitive.copySuccess"));
     } catch {
-      message.error("复制失败，请手动复制");
+      message.error(t("sensitive.copyFailed"));
     }
   };
 
   const inputProps = {
     value: readOnly ? displayValue : value,
     onChange: (event) => setValue?.(event.target.value),
-    placeholder,
+    placeholder: placeholder || t("sensitive.placeholder"),
     readOnly,
   };
 
   return (
-    <Space direction="vertical" size={8} style={{ width: "100%" }}>
+    <Space orientation="vertical" size={8} style={{ width: "100%" }}>
       {showWarning && (
         <Alert
           type="warning"
           showIcon
-          message="敏感信息仅用于本次操作，不会写入日志、快照或本地存储。"
+          title={t("sensitive.warning")}
         />
       )}
       <div className="space-y-2">
-        <Text strong>{label}</Text>
+        <Text strong>{label || t("sensitive.label")}</Text>
         {multiline ? (
           <Input.TextArea {...inputProps} rows={4} />
         ) : readOnly ? (
@@ -66,13 +68,13 @@ export default function SensitiveField({
       </div>
       <Space wrap>
         <Button size="small" onClick={toggleReveal} disabled={!value}>
-          {revealed ? "隐藏" : "显形"}
+          {revealed ? t("action.hide") : t("action.show")}
         </Button>
         <Button size="small" onClick={handleCopy} disabled={!value}>
-          复制
+          {t("action.copy")}
         </Button>
         <Button size="small" danger onClick={clear} disabled={!value}>
-          清除
+          {t("action.clear")}
         </Button>
       </Space>
     </Space>

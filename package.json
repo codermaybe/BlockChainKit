@@ -1,21 +1,26 @@
 {
-  "name": "Blockchain_Interact_App",
+  "name": "blockchainkit",
+  "productName": "BlockchainKit",
+  "description": "A desktop EVM and Solana interaction toolkit.",
   "version": "0.3.3",
   "private": true,
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/codermaybe/BlockChainKit.git"
+  },
+  "bugs": {
+    "url": "https://github.com/codermaybe/BlockChainKit/issues"
+  },
+  "homepage": "https://github.com/codermaybe/BlockChainKit#readme",
   "dependencies": {
-    "@emotion/react": "^11.14.0",
-    "@emotion/styled": "^11.14.0",
-    "@solana/spl-token": "^0.4.13",
+    "@ant-design/icons": "^6.3.2",
+    "@solana/web3.js": "1.95.4",
     "@testing-library/jest-dom": "^6.9.1",
     "@testing-library/react": "^16.3.2",
-    "@testing-library/user-event": "^14.6.1",
     "antd": "^6.4.3",
     "bip39": "^3.1.0",
-    "crypto-browserify": "^3.12.1",
-    "dotenv": "^17.4.2",
     "ethers": "^6.16.0",
-    "os-browserify": "^0.3.0",
-    "path-browserify": "^1.0.1",
+    "lucide-react": "^0.468.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"
   },
@@ -32,7 +37,7 @@
     "lint:fix": "eslint src --ext .js,.jsx --fix",
     "verify:ci": "npm ci --ignore-scripts && npm run lint && npm test && npm run build:vite",
     "prepare": "husky",
-    "version": "node scripts/sync-version.js && git add src-tauri/tauri.conf.json src-tauri/Cargo.toml",
+    "version": "node scripts/sync-version.js && git add src-tauri/tauri.conf.json src-tauri/Cargo.toml src-tauri/Cargo.lock src-tauri/src/main.rs",
     "postversion": "git push && git push --tags"
   },
   "engines": {
@@ -60,7 +65,6 @@
   },
   "devDependencies": {
     "@eslint/js": "^9.39.4",
-    "@noble/hashes": "^2.2.0",
     "@tailwindcss/postcss": "^4.3.0",
     "@tauri-apps/cli": "^2",
     "@vitejs/plugin-react": "^6.0.2",

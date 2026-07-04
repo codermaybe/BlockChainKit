@@ -6,11 +6,61 @@ import { callFunction, getReadContract, getWriteContract, parseAbi } from "../..
 import { createSigner } from "../../services/evm/signerFactory.js";
 import { useChainRpc } from "../../hooks/useChainRpc.js";
 import { useSensitiveInput } from "../../hooks/useSensitiveInput.js";
+import { useI18n } from "../../lib/i18n.jsx";
 import { useTaskLog } from "../../state/TaskLogContext";
 import ChainRpcSelector from "./ChainRpcSelector.jsx";
 import SensitiveField from "./SensitiveField.jsx";
 
 const { Text } = Typography;
+
+const TEXT = {
+  zh: {
+    title: "合约交互",
+    contractType: "合约类型",
+    contractAddress: "合约地址",
+    abi: "ABI",
+    abiPlaceholder: "粘贴 ABI JSON 数组",
+    functionLabel: "函数",
+    selectFunction: "请选择函数",
+    readFunction: "读",
+    writeFunction: "写",
+    paramPrefix: "参数",
+    writeWarning: "写合约会发起链上交易，请确认参数与私钥来源。",
+    privateKeyLabel: "签名私钥",
+    callButton: "调用",
+    resultLabel: "结果",
+    addressRequired: "请输入合约地址",
+    functionRequired: "请选择合约函数",
+    callStarted: "开始调用合约函数",
+    callSucceeded: "合约函数调用成功",
+    callFailed: "合约函数调用失败",
+    successResult: "调用成功",
+    unknownError: "unknown",
+  },
+  en: {
+    title: "Contract Interaction",
+    contractType: "Contract Type",
+    contractAddress: "Contract Address",
+    abi: "ABI",
+    abiPlaceholder: "Paste ABI JSON array",
+    functionLabel: "Function",
+    selectFunction: "Select a function",
+    readFunction: "Read",
+    writeFunction: "Write",
+    paramPrefix: "Param",
+    writeWarning: "Write calls submit on-chain transactions. Confirm the parameters and private key source.",
+    privateKeyLabel: "Signing Private Key",
+    callButton: "Call",
+    resultLabel: "Result",
+    addressRequired: "Enter a contract address",
+    functionRequired: "Select a contract function",
+    callStarted: "Starting contract function call",
+    callSucceeded: "Contract function call succeeded",
+    callFailed: "Contract function call failed",
+    successResult: "Call succeeded",
+    unknownError: "unknown",
+  },
+};
 
 function stringifyResult(value) {
   if (typeof value === "bigint") return value.toString();
@@ -22,6 +72,9 @@ function stringifyResult(value) {
 }
 
 export default function ContractInteractPanel({ presets = CONTRACT_PRESETS }) {
+  const { locale } = useI18n();
+  const text = TEXT[locale] || TEXT.zh;
+  const isEn = locale === "en";
   const chain = useChainRpc();
   const privateKey = useSensitiveInput();
   const { addLog } = useTaskLog();
@@ -35,6 +88,14 @@ export default function ContractInteractPanel({ presets = CONTRACT_PRESETS }) {
 
   const selectedPreset = presets.find((item) => item.key === presetKey) || presets[0];
   const abiInput = selectedPreset?.abi || customAbi;
+  const getPresetName = (item) => {
+    if (!item) return "";
+    return isEn ? item.nameEn || item.name : item.nameZh || item.name;
+  };
+  const getPresetDescription = (item) => {
+    if (!item) return "";
+    return isEn ? item.descriptionEn || item.description : item.descriptionZh || item.description;
+  };
 
   const parsed = useMemo(() => {
     if (!abiInput) return { functions: [], events: [] };
@@ -57,11 +118,11 @@ export default function ContractInteractPanel({ presets = CONTRACT_PRESETS }) {
 
   const handleCall = async () => {
     if (!contractAddress.trim()) {
-      message.error("请输入合约地址");
+      message.error(text.addressRequired);
       return;
     }
     if (!selectedFunction) {
-      message.error("请选择合约函数");
+      message.error(text.functionRequired);
       return;
     }
 
@@ -69,7 +130,7 @@ export default function ContractInteractPanel({ presets = CONTRACT_PRESETS }) {
     addLog({
       level: "info",
       category: LOG_CATEGORY.CONTRACT,
-      message: "开始调用合约函数",
+      message: text.callStarted,
       meta: { chainKey: chain.chainKey, fn: selectedFunction.name },
     });
 
@@ -87,39 +148,39 @@ export default function ContractInteractPanel({ presets = CONTRACT_PRESETS }) {
         params,
       });
       const output = stringifyResult(value);
-      setResult(output || "调用成功");
+      setResult(output || text.successResult);
       addLog({
         level: "success",
         category: LOG_CATEGORY.CONTRACT,
-        message: "合约函数调用成功",
+        message: text.callSucceeded,
         meta: { chainKey: chain.chainKey, fn: selectedFunction.name },
       });
-      message.success("调用成功");
+      message.success(text.successResult);
     } catch (error) {
       addLog({
         level: "error",
         category: LOG_CATEGORY.CONTRACT,
-        message: "合约函数调用失败",
-        meta: { chainKey: chain.chainKey, error: error?.message || "unknown" },
+        message: text.callFailed,
+        meta: { chainKey: chain.chainKey, error: error?.message || text.unknownError },
       });
-      message.error(error?.message || "调用失败");
+      message.error(error?.message || text.callFailed);
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <Card title="合约交互">
-      <Space direction="vertical" size="middle" style={{ width: "100%" }}>
+    <Card title={text.title}>
+      <Space orientation="vertical" size="middle" style={{ width: "100%" }}>
         <ChainRpcSelector {...chain} disabled={loading} />
 
         <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
           <div className="space-y-2">
-            <Text strong>合约类型</Text>
+            <Text strong>{text.contractType}</Text>
             <Select
               style={{ width: "100%" }}
               options={presets.map((item) => ({
-                label: item.name,
+                label: getPresetName(item),
                 value: item.key,
               }))}
               value={presetKey}
@@ -130,9 +191,12 @@ export default function ContractInteractPanel({ presets = CONTRACT_PRESETS }) {
               }}
               disabled={loading}
             />
+            {selectedPreset && (
+              <Text type="secondary">{getPresetDescription(selectedPreset)}</Text>
+            )}
           </div>
           <div className="space-y-2">
-            <Text strong>合约地址</Text>
+            <Text strong>{text.contractAddress}</Text>
             <Input
               value={contractAddress}
               onChange={(event) => setContractAddress(event.target.value)}
@@ -144,7 +208,7 @@ export default function ContractInteractPanel({ presets = CONTRACT_PRESETS }) {
 
         {!selectedPreset?.abi && (
           <div className="space-y-2">
-            <Text strong>ABI</Text>
+            <Text strong>{text.abi}</Text>
             <Input.TextArea
               rows={5}
               value={customAbi}
@@ -153,30 +217,30 @@ export default function ContractInteractPanel({ presets = CONTRACT_PRESETS }) {
                 setSelectedSignature("");
                 setParams([]);
               }}
-              placeholder="粘贴 ABI JSON 数组"
+              placeholder={text.abiPlaceholder}
               disabled={loading}
             />
           </div>
         )}
 
         <div className="space-y-2">
-          <Text strong>函数</Text>
+          <Text strong>{text.functionLabel}</Text>
           <Select
             style={{ width: "100%" }}
             options={parsed.functions.map((fn) => ({
-              label: `${fn.isReadOnly ? "读" : "写"} · ${fn.signature}`,
+              label: `${fn.isReadOnly ? text.readFunction : text.writeFunction} · ${fn.signature}`,
               value: fn.signature,
             }))}
             value={selectedSignature || undefined}
             onChange={handleSelectFunction}
-            placeholder="请选择函数"
+            placeholder={text.selectFunction}
             disabled={loading || !parsed.functions.length}
           />
         </div>
 
         {selectedFunction?.inputs?.map((input, index) => (
           <div className="space-y-2" key={`${input.name}-${index}`}>
-            <Text strong>{input.name || `参数 ${index + 1}`} ({input.type})</Text>
+            <Text strong>{input.name || `${text.paramPrefix} ${index + 1}`} ({input.type})</Text>
             <Input
               value={params[index]}
               onChange={(event) => {
@@ -191,16 +255,16 @@ export default function ContractInteractPanel({ presets = CONTRACT_PRESETS }) {
 
         {selectedFunction && !selectedFunction.isReadOnly && (
           <>
-            <Alert type="warning" showIcon message="写合约会发起链上交易，请确认参数与私钥来源。" />
-            <SensitiveField {...privateKey} label="签名私钥" showWarning={false} />
+            <Alert type="warning" showIcon title={text.writeWarning} />
+            <SensitiveField {...privateKey} label={text.privateKeyLabel} showWarning={false} />
           </>
         )}
 
         <Space wrap>
           <Button type="primary" loading={loading} onClick={handleCall}>
-            调用
+            {text.callButton}
           </Button>
-          <Text>结果：{result}</Text>
+          <Text>{text.resultLabel}: {result}</Text>
         </Space>
       </Space>
     </Card>

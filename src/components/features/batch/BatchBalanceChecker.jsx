@@ -6,6 +6,7 @@ import { LOG_CATEGORY } from "../../../config/categories.js";
 import { useChainRpc } from "../../../hooks/useChainRpc.js";
 import { useStagedTask } from "../../../hooks/useStagedTask.js";
 import { useTaskLog } from "../../../state/TaskLogContext";
+import { useI18n } from "../../../lib/i18n.jsx";
 import { createJsonRpcProvider, probeProvider } from "../../../services/evm/providerFactory";
 import { getReadContract } from "../../../services/evm/contractService";
 import { downloadCsv, parseLineItems } from "../../../utils/taskRunner";
@@ -14,7 +15,72 @@ import ChainRpcSelector from "../../shared/ChainRpcSelector.jsx";
 
 const { Text } = Typography;
 
+const TEXT = {
+  zh: {
+    title: "批量余额查询",
+    flow: "流程：预览 → 运行检查 → 执行查询",
+    assetType: "资产类型",
+    native: "原生币",
+    concurrency: "并发数",
+    erc20Address: "ERC20 地址",
+    addressPlaceholder: "每行一个钱包地址",
+    preview: "预览输入",
+    runCheck: "运行检查",
+    apply: "执行查询",
+    invalidAddress: "地址格式无效",
+    noAddressForPreview: "请至少输入一个地址",
+    noAddressForRun: "请先输入地址",
+    invalidErc20Address: "请输入有效 ERC20 合约地址",
+    runPassed: "运行检查通过，可执行查询",
+    runFailed: "运行检查失败",
+    queryDone: "查询执行完成",
+    queryFailed: "查询执行失败",
+    noExportResult: "没有可导出的结果",
+    address: "地址",
+    status: "状态",
+    result: "结果",
+    error: "错误",
+    logPreview: "完成批量余额地址预览",
+    logRunSuccess: "批量余额 Run 检查通过",
+    logRunError: "批量余额 Run 检查失败",
+    logApplySuccess: "批量余额 Apply 执行完成",
+    logApplyError: "批量余额 Apply 执行失败",
+  },
+  en: {
+    title: "Batch Balance Checker",
+    flow: "Flow: Preview -> Run check -> Query",
+    assetType: "Asset type",
+    native: "Native",
+    concurrency: "Concurrency",
+    erc20Address: "ERC20 address",
+    addressPlaceholder: "One wallet address per line",
+    preview: "Preview input",
+    runCheck: "Run check",
+    apply: "Query",
+    invalidAddress: "Invalid address format",
+    noAddressForPreview: "Enter at least one address",
+    noAddressForRun: "Enter addresses first",
+    invalidErc20Address: "Enter a valid ERC20 contract address",
+    runPassed: "Run check passed. Ready to query",
+    runFailed: "Run check failed",
+    queryDone: "Query completed",
+    queryFailed: "Query failed",
+    noExportResult: "No results to export",
+    address: "Address",
+    status: "Status",
+    result: "Result",
+    error: "Error",
+    logPreview: "Completed batch balance address preview",
+    logRunSuccess: "Batch balance run check passed",
+    logRunError: "Batch balance run check failed",
+    logApplySuccess: "Batch balance apply completed",
+    logApplyError: "Batch balance apply failed",
+  },
+};
+
 export default function BatchBalanceChecker() {
+  const { locale } = useI18n();
+  const text = TEXT[locale] ?? TEXT.zh;
   const chain = useChainRpc();
   const { addLog } = useTaskLog();
 
@@ -52,7 +118,7 @@ export default function BatchBalanceChecker() {
       const { provider, tokenContract, tokenSymbol, tokenDecimals, chainSymbol } = ctx;
       return async (item) => {
         if (!item.valid) {
-          throw new Error("地址格式无效");
+          throw new Error(text.invalidAddress);
         }
         if (ctx.mode === "native") {
           const raw = await provider.getBalance(item.address);
@@ -65,73 +131,46 @@ export default function BatchBalanceChecker() {
     defaultConcurrency: 8,
   });
 
-  const buildSnapshot = () => ({
-    chainKey: chain.chainKey,
-    rpc: chain.rpc,
-    mode,
-    tokenAddress,
-    addressesText,
-    concurrency,
-  });
-
   const handlePreview = async () => {
     if (!parseLineItems(addressesText).length) {
-      message.warning("请至少输入一个地址");
+      message.warning(text.noAddressForPreview);
       return;
     }
     const data = await task.preview(addressesText);
-    task.saveVersion(buildSnapshot(), { label: "预览" });
-    task.pushArtifact({
-      title: "地址预览完成",
-      type: "Preview",
-      color: "blue",
-      summary: `共 ${data.total} 条地址，合法 ${data.valid} 条，非法 ${data.invalid} 条。`,
-      stats: { total: data.total, valid: data.valid, invalid: data.invalid },
-    });
     addLog({
       level: "info",
       category: LOG_CATEGORY.BATCH_BALANCE,
-      message: "完成批量余额地址预览",
+      message: text.logPreview,
       meta: { chainKey: chain.chainKey, total: data.total, valid: data.valid },
     });
   };
 
   const handleRunCheck = async () => {
     if (!task.previewData?.total) {
-      message.warning("请先输入地址");
+      message.warning(text.noAddressForRun);
       return;
     }
     if (mode === "erc20" && !ethers.isAddress(tokenAddress)) {
-      message.error("请输入有效 ERC20 合约地址");
+      message.error(text.invalidErc20Address);
       return;
     }
     try {
       const data = await task.runCheck();
-      task.saveVersion(buildSnapshot(), { label: "运行检查" });
-      task.pushArtifact({
-        title: "执行前检查完成",
-        type: "Run",
-        color: "gold",
-        summary: `链 ID ${data.chainId}，区块 ${data.blockNumber}，可开始执行查询。`,
-        stats: data.tokenMeta
-          ? { token: data.tokenMeta.symbol, decimals: data.tokenMeta.decimals }
-          : { mode: "native" },
-      });
       addLog({
         level: "success",
         category: LOG_CATEGORY.BATCH_BALANCE,
-        message: "批量余额 Run 检查通过",
+        message: text.logRunSuccess,
         meta: { chainKey: chain.chainKey, chainId: data.chainId },
       });
-      message.success("运行检查通过，可执行查询");
+      message.success(text.runPassed);
     } catch (error) {
       addLog({
         level: "error",
         category: LOG_CATEGORY.BATCH_BALANCE,
-        message: "批量余额 Run 检查失败",
+        message: text.logRunError,
         meta: { chainKey: chain.chainKey, error: error?.message || "unknown" },
       });
-      message.error(error?.message || "运行检查失败");
+      message.error(error?.message || text.runFailed);
     }
   };
 
@@ -158,72 +197,49 @@ export default function BatchBalanceChecker() {
         concurrency
       );
 
-      task.saveVersion(buildSnapshot(), { label: "执行" });
-      task.pushArtifact({
-        title: "批量余额查询完成",
-        type: "Apply",
-        color: result.failed ? "orange" : "green",
-        summary: result.failed
-          ? `执行完成，成功 ${result.success} 条，失败 ${result.failed} 条。`
-          : `执行完成，全部 ${result.success} 条成功。`,
-        stats: { total: result.total, success: result.success, failed: result.failed },
-      });
       addLog({
         level: result.failed ? "warning" : "success",
         category: LOG_CATEGORY.BATCH_BALANCE,
-        message: "批量余额 Apply 执行完成",
+        message: text.logApplySuccess,
         meta: { chainKey: chain.chainKey, success: result.success, failed: result.failed },
       });
-      message.success("查询执行完成");
+      message.success(text.queryDone);
     } catch (error) {
       addLog({
         level: "error",
         category: LOG_CATEGORY.BATCH_BALANCE,
-        message: "批量余额 Apply 执行失败",
+        message: text.logApplyError,
         meta: { chainKey: chain.chainKey, error: error?.message || "unknown" },
       });
-      message.error(error?.message || "查询执行失败");
+      message.error(error?.message || text.queryFailed);
     }
-  };
-
-  const handleRestore = (snapshot) => {
-    if (!snapshot) {
-      return;
-    }
-    chain.setChainKey(snapshot.chainKey);
-    chain.setRpc(snapshot.rpc || "");
-    setMode(snapshot.mode);
-    setTokenAddress(snapshot.tokenAddress);
-    setAddressesText(snapshot.addressesText);
-    setConcurrency(snapshot.concurrency);
-    message.success("已恢复历史版本配置");
   };
 
   const handleExport = () => {
     if (!task.rows.length) {
-      message.warning("没有可导出的结果");
+      message.warning(text.noExportResult);
       return;
     }
     downloadCsv("batch-balance-results.csv", [
-      ["index", "address", "status", "result", "error"],
+      ["#", text.address, text.status, text.result, text.error],
       ...task.rows.map((row) => [row.index, row.task, row.status, row.output, row.error]),
     ]);
   };
 
   const configSlot = (
     <>
-      <p className="m-0 text-xs text-slate-400">流程：预览 → 运行检查 → 执行查询</p>
+      <p className="m-0 text-xs text-muted-foreground">{text.flow}</p>
       <ChainRpcSelector {...chain} />
       <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
         <div className="space-y-2">
-          <Text strong>资产类型</Text>
+          <Text strong>{text.assetType}</Text>
           <Radio.Group value={mode} onChange={(e) => setMode(e.target.value)} optionType="button">
-            <Radio.Button value="native">原生币</Radio.Button>
+            <Radio.Button value="native">{text.native}</Radio.Button>
             <Radio.Button value="erc20">ERC20</Radio.Button>
           </Radio.Group>
         </div>
         <div className="space-y-2">
-          <Text strong>并发数</Text>
+          <Text strong>{text.concurrency}</Text>
           <InputNumber
             className="!w-full"
             min={1}
@@ -234,7 +250,7 @@ export default function BatchBalanceChecker() {
         </div>
         {mode === "erc20" && (
           <div className="space-y-2 md:col-span-3">
-            <Text strong>ERC20 地址</Text>
+            <Text strong>{text.erc20Address}</Text>
             <Input value={tokenAddress} onChange={(e) => setTokenAddress(e.target.value)} />
           </div>
         )}
@@ -243,7 +259,7 @@ export default function BatchBalanceChecker() {
         rows={6}
         value={addressesText}
         onChange={(e) => setAddressesText(e.target.value)}
-        placeholder="每行一个钱包地址"
+        placeholder={text.addressPlaceholder}
       />
     </>
   );
@@ -251,14 +267,13 @@ export default function BatchBalanceChecker() {
   return (
     <BatchTaskWorkbench
       task={task}
-      title="批量余额查询"
-      previewText="预览输入"
-      runText="运行检查"
-      applyText="执行查询"
+      title={text.title}
+      previewText={text.preview}
+      runText={text.runCheck}
+      applyText={text.apply}
       onPreview={handlePreview}
       onRun={handleRunCheck}
       onApply={handleApply}
-      onRestore={handleRestore}
       onExport={handleExport}
       configSlot={configSlot}
     />

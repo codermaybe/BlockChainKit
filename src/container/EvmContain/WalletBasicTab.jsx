@@ -4,37 +4,22 @@ import WalletRecover from "../../components/features/evm/wallet/WalletRecover.js
 import WalletTransfer from "../../components/features/evm/wallet/WalletTransfer.jsx";
 import EthereumBasicData from "../../components/features/evm/wallet/EthereumBasicData.jsx";
 import ToolTabs from "../../components/shared/ToolTabs";
+import { useI18n } from "../../lib/i18n.jsx";
 
-const ITEMS = [
-  {
-    key: "wallet-create",
-    label: "生成钱包",
-    children: <WalletCreate />,
-  },
-  {
-    key: "wallet-transfer",
-    label: "转账",
-    children: <WalletTransfer />,
-  },
-  {
-    key: "wallet-recover",
-    label: "恢复钱包",
-    children: <WalletRecover />,
-  },
-  {
-    key: "base-chain-data",
-    label: "基础链数据",
-    children: <EthereumBasicData />,
-  },
-];
+export default function WalletBasicTab({ defaultActiveKey = "wallet-create" }) {
+  const { t } = useI18n();
+  const items = [
+    { key: "wallet-create", label: t("tabs.wallet.create"), children: <WalletCreate /> },
+    { key: "wallet-transfer", label: t("tabs.wallet.transfer"), children: <WalletTransfer /> },
+    { key: "wallet-recover", label: t("tabs.wallet.recover"), children: <WalletRecover /> },
+    { key: "base-chain-data", label: t("tabs.wallet.chainData"), children: <EthereumBasicData /> },
+  ];
 
-export default function WalletBasicTab() {
   return (
     <ToolTabs
-      title="钱包基础功能"
-      description="覆盖创建、恢复与转账操作，并支持链基础数据快速查询。"
-      items={ITEMS}
-      defaultActiveKey="wallet-create"
+      description={t("tabs.wallet.desc")}
+      items={items}
+      defaultActiveKey={defaultActiveKey}
     />
   );
 }

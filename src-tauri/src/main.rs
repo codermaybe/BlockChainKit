@@ -2,5 +2,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-    blockchain_interact_tools_lib::run()
+    blockchainkit_lib::run()
 }

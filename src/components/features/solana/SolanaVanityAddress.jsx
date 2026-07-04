@@ -19,11 +19,113 @@ import { DownloadOutlined, SearchOutlined, StopOutlined } from "@ant-design/icon
 import { Keypair } from "@solana/web3.js";
 import { LOG_CATEGORY } from "../../../config/categories.js";
 import { useTaskLog } from "../../../state/TaskLogContext";
+import { useI18n } from "../../../lib/i18n.jsx";
 import { downloadCsv } from "../../../utils/taskRunner";
 
 const { Text } = Typography;
 
 const BASE58_RE = /^[1-9A-HJ-NP-Za-km-z]+$/;
+
+const TEXT = {
+  zh: {
+    title: "Solana 虚荣地址计算",
+    alertTitle: "本工具仅在本地浏览器生成 Keypair",
+    alertDescription:
+      "匹配长度越长，计算量越大。Secret Key 是钱包控制权，导出后请离线保存，不要上传或截图。",
+    matchPosition: "匹配位置",
+    prefix: "前缀",
+    suffix: "后缀",
+    contains: "包含",
+    pattern: "匹配字符",
+    patternPlaceholder: "例如: SOL 或 abc",
+    caseSensitive: "区分大小写",
+    targetCount: "目标数量",
+    maxAttempts: "最大尝试次数",
+    batchSize: "每批尝试",
+    start: "开始计算",
+    stop: "停止",
+    exportCsv: "导出 CSV",
+    showSecretKey: "显示 Secret Key",
+    on: "开",
+    off: "关",
+    attempts: "尝试次数",
+    found: "命中数量",
+    speed: "速度",
+    elapsed: "耗时",
+    attemptsPerSecond: "次/秒",
+    seconds: "秒",
+    elapsedValue: (value) => `${(value / 1000).toFixed(2)}秒`,
+    stopped: "已停止",
+    address: "地址",
+    hitAttempt: "命中尝试",
+    highRiskTitle: "高风险操作",
+    highRiskContent:
+      "即将显示本地生成的 Solana Secret Key 明文。请确认当前环境安全且不会被截图或录屏。",
+    confirmShow: "确认显示",
+    cancel: "取消",
+    missingPattern: "请输入要匹配的字符",
+    invalidPattern: "Solana 地址使用 Base58，不能包含 0、O、I、l 等字符",
+    foundMessage: (count) => `已找到 ${count} 个匹配地址`,
+    stoppedMessage: "已停止计算",
+    notFound: "达到最大尝试次数，未找到匹配地址",
+    calculateFailed: "计算失败",
+    noExportResult: "暂无可导出的结果",
+    showSecretBeforeExport: "导出前需要先确认显示 Secret Key",
+    logStart: "开始计算 Solana 虚荣地址",
+    logStopped: "Solana 虚荣地址计算已停止",
+    logDone: "Solana 虚荣地址计算完成",
+    logError: "Solana 虚荣地址计算失败",
+  },
+  en: {
+    title: "Solana Vanity Address Generator",
+    alertTitle: "This tool generates Keypairs only in the local browser",
+    alertDescription:
+      "Longer patterns require more computation. Secret Key controls the wallet. Store exports offline and do not upload or screenshot them.",
+    matchPosition: "Match position",
+    prefix: "Prefix",
+    suffix: "Suffix",
+    contains: "Contains",
+    pattern: "Pattern",
+    patternPlaceholder: "Example: SOL or abc",
+    caseSensitive: "Case sensitive",
+    targetCount: "Target count",
+    maxAttempts: "Max attempts",
+    batchSize: "Attempts per batch",
+    start: "Start",
+    stop: "Stop",
+    exportCsv: "Export CSV",
+    showSecretKey: "Show Secret Key",
+    on: "On",
+    off: "Off",
+    attempts: "Attempts",
+    found: "Matches",
+    speed: "Speed",
+    elapsed: "Elapsed",
+    attemptsPerSecond: "attempts/sec",
+    seconds: "sec",
+    elapsedValue: (value) => `${(value / 1000).toFixed(2)}s`,
+    stopped: "Stopped",
+    address: "Address",
+    hitAttempt: "Hit attempt",
+    highRiskTitle: "High-risk operation",
+    highRiskContent:
+      "You are about to reveal locally generated Solana Secret Keys in plaintext. Confirm the environment is secure and cannot be captured.",
+    confirmShow: "Show",
+    cancel: "Cancel",
+    missingPattern: "Enter the pattern to match",
+    invalidPattern: "Solana addresses use Base58 and cannot contain characters such as 0, O, I, or l",
+    foundMessage: (count) => `Found ${count} matching address${count === 1 ? "" : "es"}`,
+    stoppedMessage: "Calculation stopped",
+    notFound: "Reached the maximum attempts without finding a matching address",
+    calculateFailed: "Calculation failed",
+    noExportResult: "No results to export",
+    showSecretBeforeExport: "Confirm showing Secret Key before exporting",
+    logStart: "Started Solana vanity address calculation",
+    logStopped: "Solana vanity address calculation stopped",
+    logDone: "Solana vanity address calculation completed",
+    logError: "Solana vanity address calculation failed",
+  },
+};
 
 function normalizePattern(value) {
   return (value || "").trim();
@@ -53,6 +155,8 @@ function waitForNextFrame() {
 }
 
 export default function SolanaVanityAddress() {
+  const { locale } = useI18n();
+  const text = TEXT[locale] ?? TEXT.zh;
   const { addLog } = useTaskLog();
   const stopRef = useRef(false);
 
@@ -82,7 +186,7 @@ export default function SolanaVanityAddress() {
     () => [
       { title: "#", dataIndex: "index", key: "index", width: 72 },
       {
-        title: "地址",
+        title: text.address,
         dataIndex: "address",
         key: "address",
         ellipsis: true,
@@ -107,20 +211,20 @@ export default function SolanaVanityAddress() {
           ),
       },
       {
-        title: "命中尝试",
+        title: text.hitAttempt,
         dataIndex: "attempts",
         key: "attempts",
         width: 120,
       },
       {
-        title: "耗时",
+        title: text.elapsed,
         dataIndex: "elapsedMs",
         key: "elapsedMs",
         width: 120,
-        render: (value) => `${(value / 1000).toFixed(2)}s`,
+        render: (value) => text.elapsedValue(value),
       },
     ],
-    [showSecretKey]
+    [showSecretKey, text]
   );
 
   const resetRunState = () => {
@@ -141,11 +245,11 @@ export default function SolanaVanityAddress() {
     }
 
     Modal.confirm({
-      title: "高风险操作",
-      content: "即将显示本地生成的 Solana Secret Key 明文。请确认当前环境安全且不会被截图或录屏。",
-      okText: "确认显示",
+      title: text.highRiskTitle,
+      content: text.highRiskContent,
+      okText: text.confirmShow,
       okType: "danger",
-      cancelText: "取消",
+      cancelText: text.cancel,
       onOk: () => setShowSecretKey(true),
     });
   };
@@ -153,11 +257,11 @@ export default function SolanaVanityAddress() {
   const handleStart = async () => {
     const target = normalizePattern(pattern);
     if (!target) {
-      message.warning("请输入要匹配的字符");
+      message.warning(text.missingPattern);
       return;
     }
     if (!BASE58_RE.test(target)) {
-      message.error("Solana 地址使用 Base58，不能包含 0、O、I、l 等字符");
+      message.error(text.invalidPattern);
       return;
     }
 
@@ -167,7 +271,7 @@ export default function SolanaVanityAddress() {
     addLog({
       level: "info",
       category: LOG_CATEGORY.SOLANA_VANITY,
-      message: "开始计算 Solana 虚荣地址",
+      message: text.logStart,
       meta: { mode, pattern: target, targetCount, maxAttempts, caseSensitive },
     });
 
@@ -226,25 +330,25 @@ export default function SolanaVanityAddress() {
       addLog({
         level: foundRows.length ? "success" : "warning",
         category: LOG_CATEGORY.SOLANA_VANITY,
-        message: stopped ? "Solana 虚荣地址计算已停止" : "Solana 虚荣地址计算完成",
+        message: stopped ? text.logStopped : text.logDone,
         meta: { attempts, found: foundRows.length, elapsedMs },
       });
 
       if (foundRows.length) {
-        message.success(`已找到 ${foundRows.length} 个匹配地址`);
+        message.success(text.foundMessage(foundRows.length));
       } else if (stopped) {
-        message.info("已停止计算");
+        message.info(text.stoppedMessage);
       } else {
-        message.warning("达到最大尝试次数，未找到匹配地址");
+        message.warning(text.notFound);
       }
     } catch (error) {
       addLog({
         level: "error",
         category: LOG_CATEGORY.SOLANA_VANITY,
-        message: "Solana 虚荣地址计算失败",
+        message: text.logError,
         meta: { error: error?.message || "unknown" },
       });
-      message.error(error?.message || "计算失败");
+      message.error(error?.message || text.calculateFailed);
     } finally {
       setRunning(false);
       stopRef.current = false;
@@ -257,16 +361,16 @@ export default function SolanaVanityAddress() {
 
   const handleExport = () => {
     if (!results.length) {
-      message.warning("暂无可导出的结果");
+      message.warning(text.noExportResult);
       return;
     }
     if (!showSecretKey) {
-      message.warning("导出前需要先确认显示 Secret Key");
+      message.warning(text.showSecretBeforeExport);
       return;
     }
 
     downloadCsv("solana-vanity-addresses.csv", [
-      ["index", "address", "secretKeyJson", "attempts", "elapsedMs"],
+      ["#", text.address, "Secret Key", text.attempts, text.elapsed],
       ...results.map((item) => [
         item.index,
         item.address,
@@ -278,44 +382,44 @@ export default function SolanaVanityAddress() {
   };
 
   return (
-    <Card title="Solana 虚荣地址计算">
-      <Space direction="vertical" size="middle" style={{ width: "100%" }}>
+    <Card title={text.title}>
+      <Space orientation="vertical" size="middle" style={{ width: "100%" }}>
         <Alert
           type="warning"
           showIcon
-          message="本工具仅在本地浏览器生成 Keypair"
-          description="匹配长度越长，计算量越大。Secret Key 是钱包控制权，导出后请离线保存，不要上传或截图。"
+          title={text.alertTitle}
+          description={text.alertDescription}
         />
 
         <div className="grid grid-cols-1 gap-3 lg:grid-cols-4">
           <div className="space-y-2">
-            <Text strong>匹配位置</Text>
+            <Text strong>{text.matchPosition}</Text>
             <Radio.Group value={mode} onChange={(e) => setMode(e.target.value)} optionType="button">
-              <Radio.Button value="prefix">前缀</Radio.Button>
-              <Radio.Button value="suffix">后缀</Radio.Button>
-              <Radio.Button value="contains">包含</Radio.Button>
+              <Radio.Button value="prefix">{text.prefix}</Radio.Button>
+              <Radio.Button value="suffix">{text.suffix}</Radio.Button>
+              <Radio.Button value="contains">{text.contains}</Radio.Button>
             </Radio.Group>
           </div>
 
           <div className="space-y-2 lg:col-span-2">
-            <Text strong>匹配字符</Text>
+            <Text strong>{text.pattern}</Text>
             <Input
               value={pattern}
               onChange={(e) => setPattern(e.target.value)}
               status={invalidPattern ? "error" : undefined}
-              placeholder="例如: SOL 或 abc"
+              placeholder={text.patternPlaceholder}
               disabled={running}
             />
           </div>
 
           <div className="space-y-2">
-            <Text strong>区分大小写</Text>
+            <Text strong>{text.caseSensitive}</Text>
             <div>
               <Switch
                 checked={caseSensitive}
                 onChange={setCaseSensitive}
-                checkedChildren="开"
-                unCheckedChildren="关"
+                checkedChildren={text.on}
+                unCheckedChildren={text.off}
                 disabled={running}
               />
             </div>
@@ -324,7 +428,7 @@ export default function SolanaVanityAddress() {
 
         <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
           <div className="space-y-2">
-            <Text strong>目标数量</Text>
+            <Text strong>{text.targetCount}</Text>
             <InputNumber
               className="!w-full"
               min={1}
@@ -335,7 +439,7 @@ export default function SolanaVanityAddress() {
             />
           </div>
           <div className="space-y-2">
-            <Text strong>最大尝试次数</Text>
+            <Text strong>{text.maxAttempts}</Text>
             <InputNumber
               className="!w-full"
               min={100}
@@ -347,7 +451,7 @@ export default function SolanaVanityAddress() {
             />
           </div>
           <div className="space-y-2">
-            <Text strong>每批尝试</Text>
+            <Text strong>{text.batchSize}</Text>
             <InputNumber
               className="!w-full"
               min={50}
@@ -367,31 +471,31 @@ export default function SolanaVanityAddress() {
             onClick={handleStart}
             loading={running}
           >
-            开始计算
+            {text.start}
           </Button>
           <Button icon={<StopOutlined />} onClick={handleStop} disabled={!running}>
-            停止
+            {text.stop}
           </Button>
           <Button icon={<DownloadOutlined />} onClick={handleExport} disabled={!results.length}>
-            导出 CSV
+            {text.exportCsv}
           </Button>
           <Space>
-            <Text>显示 Secret Key</Text>
+            <Text>{text.showSecretKey}</Text>
             <Switch
               checked={showSecretKey}
               onChange={handleShowSecretKeyChange}
-              checkedChildren="开"
-              unCheckedChildren="关"
+              checkedChildren={text.on}
+              unCheckedChildren={text.off}
             />
           </Space>
         </Space>
 
         <Space size="large" wrap>
-          <Statistic title="尝试次数" value={stats.attempts} />
-          <Statistic title="命中数量" value={stats.found} />
-          <Statistic title="速度" value={attemptsPerSecond} suffix="次/秒" />
-          <Statistic title="耗时" value={(stats.elapsedMs / 1000).toFixed(1)} suffix="秒" />
-          {stats.stopped && <Tag color="orange">已停止</Tag>}
+          <Statistic title={text.attempts} value={stats.attempts} />
+          <Statistic title={text.found} value={stats.found} />
+          <Statistic title={text.speed} value={attemptsPerSecond} suffix={text.attemptsPerSecond} />
+          <Statistic title={text.elapsed} value={(stats.elapsedMs / 1000).toFixed(1)} suffix={text.seconds} />
+          {stats.stopped && <Tag color="orange">{text.stopped}</Tag>}
         </Space>
 
         <Table

@@ -7,11 +7,13 @@ import {
   getSolanaClusterOptions,
 } from "../../config/chainRegistry";
 import { useAppSettings } from "../../state/AppSettingsContext";
+import { useI18n } from "../../lib/i18n.jsx";
 
 const { Text } = Typography;
 
 export default function GlobalSettingsDrawer({ open, onClose }) {
   const settings = useAppSettings();
+  const { t } = useI18n();
   const evmOptions = useMemo(() => getEvmChainOptions(), []);
   const solanaOptions = useMemo(() => getSolanaClusterOptions(), []);
   const [editingEvmChain, setEditingEvmChain] = useState(
@@ -46,20 +48,18 @@ export default function GlobalSettingsDrawer({ open, onClose }) {
 
   return (
     <Drawer
-      title="全局配置中心"
+      title={t("settings.title")}
       placement="right"
-      width={460}
+      size={460}
       onClose={onClose}
       open={open}
       destroyOnClose={false}
     >
-      <Space direction="vertical" size="middle" style={{ width: "100%" }}>
-        <p className="m-0 text-xs text-slate-400">
-          配置会自动保存到本地存储，切换页面后自动复用。
-        </p>
+      <Space orientation="vertical" size="middle" style={{ width: "100%" }}>
+        <p className="m-0 text-xs text-muted-foreground">{t("settings.persist")}</p>
 
         <div className="space-y-2">
-          <Text strong>默认 EVM 链</Text>
+          <Text strong>{t("settings.defaultEvm")}</Text>
           <Select
             style={{ width: "100%" }}
             options={evmOptions}
@@ -72,7 +72,7 @@ export default function GlobalSettingsDrawer({ open, onClose }) {
         </div>
 
         <div className="space-y-2">
-          <Text strong>默认 Solana 网络</Text>
+          <Text strong>{t("settings.defaultSolana")}</Text>
           <Select
             style={{ width: "100%" }}
             options={solanaOptions}
@@ -84,8 +84,8 @@ export default function GlobalSettingsDrawer({ open, onClose }) {
           />
         </div>
 
-        <Divider orientation="left" style={{ margin: "4px 0", fontSize: 13 }}>
-          EVM RPC 配置
+        <Divider titlePlacement="left" style={{ margin: "4px 0", fontSize: 13 }}>
+          {t("settings.evmRpc")}
         </Divider>
 
         <div className="space-y-2">
@@ -94,26 +94,26 @@ export default function GlobalSettingsDrawer({ open, onClose }) {
             options={evmOptions}
             value={editingEvmChain}
             onChange={setEditingEvmChain}
-            placeholder="选择需要覆盖 RPC 的 EVM 链"
+            placeholder={t("settings.pickEvm")}
           />
           <Input
-            placeholder="输入自定义 RPC（留空则使用默认）"
+            placeholder={t("settings.customRpc")}
             value={evmOverrideValue}
             onChange={(e) => settings.setEvmRpcOverride(editingEvmChain, e.target.value)}
           />
           <Text type="secondary" className="!text-xs">
-            当前生效: {evmResolvedRpc}
+            {t("settings.activeRpc")}: {evmResolvedRpc}
           </Text>
           <Button
             size="small"
             onClick={() => settings.setEvmRpcOverride(editingEvmChain, "")}
           >
-            清空该链覆盖
+            {t("settings.clearEvm")}
           </Button>
         </div>
 
-        <Divider orientation="left" style={{ margin: "4px 0", fontSize: 13 }}>
-          Solana RPC 配置
+        <Divider titlePlacement="left" style={{ margin: "4px 0", fontSize: 13 }}>
+          {t("settings.solanaRpc")}
         </Divider>
 
         <div className="space-y-2">
@@ -122,28 +122,28 @@ export default function GlobalSettingsDrawer({ open, onClose }) {
             options={solanaOptions}
             value={editingSolanaCluster}
             onChange={setEditingSolanaCluster}
-            placeholder="选择需要覆盖 RPC 的 Solana 网络"
+            placeholder={t("settings.pickSolana")}
           />
           <Input
-            placeholder="输入自定义 RPC（留空则使用默认）"
+              placeholder={t("settings.customRpc")}
             value={solanaOverrideValue}
             onChange={(e) =>
               settings.setSolanaRpcOverride(editingSolanaCluster, e.target.value)
             }
           />
           <Text type="secondary" className="!text-xs">
-            当前生效: {solanaResolvedRpc}
+            {t("settings.activeRpc")}: {solanaResolvedRpc}
           </Text>
           <Button
             size="small"
             onClick={() => settings.setSolanaRpcOverride(editingSolanaCluster, "")}
           >
-            清空该网络覆盖
+            {t("settings.clearSolana")}
           </Button>
         </div>
 
-        <Divider orientation="left" style={{ margin: "4px 0", fontSize: 13 }}>
-          API 密钥
+        <Divider titlePlacement="left" style={{ margin: "4px 0", fontSize: 13 }}>
+          {t("settings.apiKey")}
         </Divider>
 
         <div className="space-y-2">
@@ -165,13 +165,13 @@ export default function GlobalSettingsDrawer({ open, onClose }) {
               const solanaCluster = getSolanaClusterByKey("sol-mainnet");
               setEditingEvmChain(evmChain.key);
               setEditingSolanaCluster(solanaCluster.key);
-              message.success("全局配置已重置");
+              message.success(t("settings.resetDone"));
             }}
           >
-            重置全部配置
+            {t("settings.reset")}
           </Button>
           <Button type="primary" onClick={onClose}>
-            完成
+            {t("settings.done")}
           </Button>
         </Space>
       </Space>

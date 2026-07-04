@@ -44,25 +44,33 @@ export const CONTRACT_PRESETS = [
   {
     key: "general",
     name: "通用",
+    nameEn: "General",
     abi: null,
     description: "任意 ABI，手动粘贴",
+    descriptionEn: "Any ABI, pasted manually",
   },
   {
     key: "erc20",
     name: "ERC20",
+    nameEn: "ERC20",
     abi: ERC20_MIN_ABI,
     description: "同质化代币",
+    descriptionEn: "Fungible token",
   },
   {
     key: "erc721",
     name: "ERC721",
+    nameEn: "ERC721",
     abi: ERC721_MIN_ABI,
     description: "非同质化代币",
+    descriptionEn: "Non-fungible token",
   },
   {
     key: "erc1155",
     name: "ERC1155",
+    nameEn: "ERC1155",
     abi: ERC1155_MIN_ABI,
     description: "多代币标准",
+    descriptionEn: "Multi-token standard",
   },
 ];

@@ -1,11 +1,12 @@
 import React from "react";
 import { Button, Space, Tag } from "antd";
+import { useI18n } from "../../lib/i18n.jsx";
 
 const STAGE_MAP = {
-  draft: { color: "default", text: "草稿" },
-  previewed: { color: "blue", text: "已预览" },
-  checked: { color: "gold", text: "待执行" },
-  applied: { color: "green", text: "已完成" },
+  draft: { color: "default", key: "status.draft" },
+  previewed: { color: "blue", key: "status.previewed" },
+  checked: { color: "gold", key: "status.checked" },
+  applied: { color: "green", key: "status.applied" },
 };
 
 export default function StageActionBar({
@@ -18,20 +19,21 @@ export default function StageActionBar({
   runDisabled = false,
   applyDisabled = false,
   applyDanger = false,
-  applyText = "执行",
-  runText = "运行检查",
-  previewText = "预览",
+  applyText,
+  runText,
+  previewText,
 }) {
+  const { t } = useI18n();
   const stageMeta = STAGE_MAP[stage] || STAGE_MAP.draft;
 
   return (
     <Space wrap className="w-full justify-between">
       <Space wrap>
         <Button onClick={onPreview} loading={loadingStage === "preview"} disabled={previewDisabled}>
-          {previewText}
+          {previewText || t("action.preview")}
         </Button>
         <Button onClick={onRun} loading={loadingStage === "run"} disabled={runDisabled}>
-          {runText}
+          {runText || t("action.runCheck")}
         </Button>
         <Button
           type="primary"
@@ -40,10 +42,10 @@ export default function StageActionBar({
           loading={loadingStage === "apply"}
           disabled={applyDisabled}
         >
-          {applyText}
+          {applyText || t("action.apply")}
         </Button>
       </Space>
-      <Tag color={stageMeta.color}>{stageMeta.text}</Tag>
+      <Tag color={stageMeta.color}>{t(stageMeta.key)}</Tag>
     </Space>
   );
 }

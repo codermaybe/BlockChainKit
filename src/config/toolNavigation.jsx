@@ -85,7 +85,11 @@ export function getToolLabel(toolKey) {
   return TOOL_MAP.get(toolKey)?.label || "";
 }
 
+export function getToolComponent(toolKey) {
+  return TOOL_MAP.get(toolKey)?.component || null;
+}
+
 export function getToolContent(toolKey) {
-  const Component = TOOL_MAP.get(toolKey)?.component;
+  const Component = getToolComponent(toolKey);
   return Component ? <Component /> : null;
 }

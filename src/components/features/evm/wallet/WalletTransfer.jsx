@@ -7,13 +7,58 @@ import { createSigner } from "../../../../services/evm/signerFactory.js";
 import { LOG_CATEGORY } from "../../../../config/categories.js";
 import { useChainRpc } from "../../../../hooks/useChainRpc.js";
 import { useSensitiveInput } from "../../../../hooks/useSensitiveInput.js";
+import { useI18n } from "../../../../lib/i18n.jsx";
 import { useTaskLog } from "../../../../state/TaskLogContext";
 import ChainRpcSelector from "../../../shared/ChainRpcSelector.jsx";
 import SensitiveField from "../../../shared/SensitiveField.jsx";
 
 const { Text } = Typography;
 
+const TEXT = {
+  zh: {
+    invalidPrivateKey: "请输入有效私钥",
+    invalidTargetAddress: "请输入有效目标地址",
+    invalidAmount: "请输入有效数量",
+    logStart: "开始转账",
+    insufficientBalance: "账户余额不足",
+    processing: "交易处理中...",
+    success: "转账成功",
+    failed: "转账失败",
+    title: "以太坊转账",
+    riskTitle: "高风险操作",
+    riskDescription: "转账会发起真实链上交易。请确认链、RPC、目标地址和金额后再执行，建议先小额测试。",
+    privateKey: "私钥",
+    targetPlaceholder: "目标地址 (0x...)",
+    amountPlaceholder: "转账数量 (ETH)",
+    transferring: "转账中...",
+    submit: "发起转账",
+    txHash: "交易哈希",
+  },
+  en: {
+    invalidPrivateKey: "Enter a valid private key",
+    invalidTargetAddress: "Enter a valid recipient address",
+    invalidAmount: "Enter a valid amount",
+    logStart: "Starting transfer",
+    insufficientBalance: "Insufficient account balance",
+    processing: "Transaction processing...",
+    success: "Transfer successful",
+    failed: "Transfer failed",
+    title: "Ethereum Transfer",
+    riskTitle: "High-risk Operation",
+    riskDescription:
+      "This will send a real on-chain transaction. Confirm the chain, RPC, recipient address, and amount before continuing. A small test transfer is recommended.",
+    privateKey: "Private Key",
+    targetPlaceholder: "Recipient address (0x...)",
+    amountPlaceholder: "Transfer amount (ETH)",
+    transferring: "Transferring...",
+    submit: "Send Transfer",
+    txHash: "Transaction Hash",
+  },
+};
+
 export default function WalletTransfer() {
+  const { locale } = useI18n();
+  const text = TEXT[locale] ?? TEXT.zh;
   const chain = useChainRpc();
   const privateKey = useSensitiveInput();
   const { addLog } = useTaskLog();
@@ -24,15 +69,15 @@ export default function WalletTransfer() {
 
   const validateInputs = () => {
     if (!privateKey.value || privateKey.value.length < 64) {
-      message.error("请输入有效私钥");
+      message.error(text.invalidPrivateKey);
       return false;
     }
     if (!ethers.isAddress(targetAddress)) {
-      message.error("请输入有效目标地址");
+      message.error(text.invalidTargetAddress);
       return false;
     }
     if (!amount || Number.isNaN(Number(amount)) || Number(amount) <= 0) {
-      message.error("请输入有效数量");
+      message.error(text.invalidAmount);
       return false;
     }
     return true;
@@ -46,7 +91,7 @@ export default function WalletTransfer() {
     addLog({
       level: "info",
       category: LOG_CATEGORY.WALLET_TRANSFER,
-      message: "开始转账",
+      message: text.logStart,
       meta: { chainKey: chain.chainKey, targetAddress, amount },
     });
 
@@ -58,7 +103,7 @@ export default function WalletTransfer() {
       const balance = await provider.getBalance(wallet.address);
       const amountWei = ethers.parseEther(amount);
       if (balance < amountWei) {
-        throw new Error("账户余额不足");
+        throw new Error(text.insufficientBalance);
       }
 
       const txResponse = await wallet.sendTransaction({
@@ -66,56 +111,56 @@ export default function WalletTransfer() {
         value: amountWei,
       });
 
-      message.loading({ content: "交易处理中...", key: "tx", duration: 0 });
+      message.loading({ content: text.processing, key: "tx", duration: 0 });
       await txResponse.wait();
       message.destroy("tx");
-      message.success("转账成功");
+      message.success(text.success);
       setTxHash(txResponse.hash);
       addLog({
         level: "success",
         category: LOG_CATEGORY.WALLET_TRANSFER,
-        message: "转账成功",
+        message: text.success,
         meta: { chainKey: chain.chainKey, txHash: txResponse.hash, amount, targetAddress },
       });
     } catch (error) {
-      const errorMsg = error?.message || "转账失败";
+      const errorMsg = error?.message || text.failed;
       addLog({
         level: "error",
         category: LOG_CATEGORY.WALLET_TRANSFER,
-        message: "转账失败",
+        message: text.failed,
         meta: { chainKey: chain.chainKey, error: errorMsg, targetAddress, amount },
       });
-      message.error(`转账失败: ${errorMsg}`);
+      message.error(`${text.failed}: ${errorMsg}`);
     } finally {
       setIsLoading(false);
     }
   };
 
   return (
-    <Card title="以太坊转账">
-      <Space direction="vertical" size="middle" style={{ width: "100%" }}>
+    <Card title={text.title}>
+      <Space orientation="vertical" size="middle" style={{ width: "100%" }}>
         <Alert
           type="warning"
           showIcon
-          message="高风险操作"
-          description="转账会发起真实链上交易。请确认链、RPC、目标地址和金额后再执行，建议先小额测试。"
+          title={text.riskTitle}
+          description={text.riskDescription}
         />
         <ChainRpcSelector {...chain} disabled={isLoading} />
-        <SensitiveField {...privateKey} label="私钥" showWarning={false} />
+        <SensitiveField {...privateKey} label={text.privateKey} showWarning={false} />
         <Input
-          placeholder="目标地址 (0x...)"
+          placeholder={text.targetPlaceholder}
           value={targetAddress}
           onChange={(e) => setTargetAddress(e.target.value)}
           disabled={isLoading}
           allowClear
         />
         <Input
-          placeholder="转账数量 (ETH)"
+          placeholder={text.amountPlaceholder}
           value={amount}
           onChange={(e) => setAmount(e.target.value)}
           disabled={isLoading}
           allowClear
-          addonAfter="ETH"
+          suffix="ETH"
         />
         <Button
           type="primary"
@@ -124,12 +169,12 @@ export default function WalletTransfer() {
           loading={isLoading}
           block
         >
-          {isLoading ? "转账中..." : "发起转账"}
+          {isLoading ? text.transferring : text.submit}
         </Button>
 
         {txHash && (
           <Text type="success" copyable>
-            交易哈希: {txHash}
+            {text.txHash}: {txHash}
           </Text>
         )}
       </Space>

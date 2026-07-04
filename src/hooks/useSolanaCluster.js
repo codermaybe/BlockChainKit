@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
-import { getSolanaClusterOptions } from "../config/chainRegistry";
+import { useEffect, useState } from "react";
+import { SOLANA_CLUSTER_OPTIONS } from "../config/chainRegistry";
 import { useAppSettings } from "../state/AppSettingsContext";
 
 export function useSolanaCluster() {
@@ -7,8 +7,6 @@ export function useSolanaCluster() {
   const preferredClusterKey = settings.preferredSolanaClusterKey;
   const [clusterKey, setClusterKey] = useState(preferredClusterKey);
   const [rpc, setRpc] = useState(settings.getSolanaRpcOverride(preferredClusterKey));
-
-  const clusterOptions = useMemo(() => getSolanaClusterOptions(), []);
 
   useEffect(() => {
     setClusterKey(preferredClusterKey);
@@ -34,7 +32,7 @@ export function useSolanaCluster() {
   return {
     clusterKey,
     rpc,
-    clusterOptions,
+    clusterOptions: SOLANA_CLUSTER_OPTIONS,
     onChangeCluster,
     onChangeRpc,
     setClusterKey: onChangeCluster,

@@ -1,23 +1,9 @@
 // 环境变量读取（仅 Vite，VITE_* 前缀）。按架构约定，环境读取集中在 config 层。
 function readEnv(name, fallback = undefined) {
-  const viteKey = `VITE_${name}`;
-  if (typeof import.meta !== "undefined" && import.meta.env && viteKey in import.meta.env) {
-    const value = import.meta.env[viteKey];
-    if (value !== undefined && value !== null) {
-      if (typeof value !== "string") {
-        return value;
-      }
-      let s = value.trim();
-      if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
-        s = s.slice(1, -1);
-      }
-      if (s === "undefined" || s === "null") {
-        return fallback;
-      }
-      return s;
-    }
-  }
-  return fallback;
+  const value = import.meta.env?.[`VITE_${name}`];
+  if (typeof value !== "string") return value ?? fallback;
+  const trimmed = value.trim();
+  return trimmed && trimmed !== "undefined" && trimmed !== "null" ? trimmed : fallback;
 }
 
 export const EVM_CHAIN_REGISTRY = [
@@ -93,11 +79,6 @@ export const EVM_CHAIN_REGISTRY = [
   },
 ];
 
-export const EVM_CHAIN_MAP = EVM_CHAIN_REGISTRY.reduce((acc, chain) => {
-  acc[chain.key] = chain;
-  return acc;
-}, {});
-
 export const SOLANA_CLUSTER_REGISTRY = [
   {
     key: "sol-mainnet",
@@ -131,23 +112,22 @@ export const SOLANA_CLUSTER_REGISTRY = [
   },
 ];
 
-export const SOLANA_CLUSTER_MAP = SOLANA_CLUSTER_REGISTRY.reduce(
-  (acc, cluster) => {
-    acc[cluster.key] = cluster;
-    return acc;
-  },
-  {}
-);
+export const EVM_CHAIN_OPTIONS = EVM_CHAIN_REGISTRY.map((chain) => ({
+  label: `${chain.name} (chainId: ${chain.chainId})`,
+  value: chain.key,
+}));
+
+export const SOLANA_CLUSTER_OPTIONS = SOLANA_CLUSTER_REGISTRY.map((cluster) => ({
+  label: `${cluster.name} (${cluster.cluster})`,
+  value: cluster.key,
+}));
 
 export function getEvmChainByKey(chainKey) {
-  return EVM_CHAIN_MAP[chainKey] || EVM_CHAIN_REGISTRY[0];
+  return EVM_CHAIN_REGISTRY.find((chain) => chain.key === chainKey) || EVM_CHAIN_REGISTRY[0];
 }
 
 export function getEvmChainOptions() {
-  return EVM_CHAIN_REGISTRY.map((chain) => ({
-    label: `${chain.name} (chainId: ${chain.chainId})`,
-    value: chain.key,
-  }));
+  return EVM_CHAIN_OPTIONS;
 }
 
 export function resolveEvmChainRpc(chainKey, customRpc = "") {
@@ -161,14 +141,11 @@ export function resolveEvmChainRpc(chainKey, customRpc = "") {
 }
 
 export function getSolanaClusterByKey(clusterKey) {
-  return SOLANA_CLUSTER_MAP[clusterKey] || SOLANA_CLUSTER_REGISTRY[0];
+  return SOLANA_CLUSTER_REGISTRY.find((cluster) => cluster.key === clusterKey) || SOLANA_CLUSTER_REGISTRY[0];
 }
 
 export function getSolanaClusterOptions() {
-  return SOLANA_CLUSTER_REGISTRY.map((cluster) => ({
-    label: `${cluster.name} (${cluster.cluster})`,
-    value: cluster.key,
-  }));
+  return SOLANA_CLUSTER_OPTIONS;
 }
 
 export function resolveSolanaRpc(clusterKey, customRpc = "") {

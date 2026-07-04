@@ -1,31 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { MAX_TASK_ARTIFACTS, MAX_TASK_VERSIONS, createTaskId, runTaskQueue } from "../utils/taskRunner";
+import { createTaskId, runTaskQueue } from "../utils/taskRunner";
 
 const INITIAL_PROGRESS = { completed: 0, total: 0 };
 const INITIAL_SUMMARY = { total: 0, success: 0, failed: 0 };
-
-function trimList(items, limit) {
-  return items.slice(Math.max(items.length - limit, 0));
-}
-
-function stripSensitiveFields(value) {
-  if (Array.isArray(value)) {
-    return value.map((item) => stripSensitiveFields(item));
-  }
-
-  if (!value || typeof value !== "object") {
-    return value;
-  }
-
-  const next = {};
-  for (const [key, item] of Object.entries(value)) {
-    if (key === "privateKey" || key === "mnemonic" || key === "seedPhrase") {
-      continue;
-    }
-    next[key] = stripSensitiveFields(item);
-  }
-  return next;
-}
 
 function toRows(items, results) {
   return results.map((result, index) => {
@@ -63,8 +40,6 @@ export function useStagedTask(cfg = {}) {
   const [rows, setRows] = useState([]);
   const [progress, setProgress] = useState(INITIAL_PROGRESS);
   const [summary, setSummary] = useState(INITIAL_SUMMARY);
-  const [artifacts, setArtifacts] = useState([]);
-  const [versions, setVersions] = useState([]);
 
   useEffect(
     () => () => {
@@ -155,37 +130,6 @@ export function useStagedTask(cfg = {}) {
     }
   };
 
-  const saveVersion = (snapshot, meta = {}) => {
-    const nextVersion = {
-      id: createTaskId(),
-      createdAt: new Date().toISOString(),
-      snapshot: stripSensitiveFields(snapshot),
-      meta: stripSensitiveFields(meta),
-    };
-
-    setVersions((prev) => trimList([...prev, nextVersion], MAX_TASK_VERSIONS));
-    return nextVersion;
-  };
-
-  const restoreVersion = (versionId) => {
-    const version = versions.find((item) => item.id === versionId) || null;
-    if (!version) {
-      return null;
-    }
-    return version.snapshot;
-  };
-
-  const pushArtifact = (artifact) => {
-    const nextArtifact = {
-      id: createTaskId(),
-      createdAt: new Date().toISOString(),
-      ...artifact,
-    };
-
-    setArtifacts((prev) => trimList([...prev, nextArtifact], MAX_TASK_ARTIFACTS));
-    return nextArtifact;
-  };
-
   const reset = () => {
     setStage("draft");
     setLoadingStage("");
@@ -194,8 +138,6 @@ export function useStagedTask(cfg = {}) {
     setRows([]);
     setProgress(INITIAL_PROGRESS);
     setSummary(INITIAL_SUMMARY);
-    setArtifacts([]);
-    setVersions([]);
   };
 
   return {
@@ -206,14 +148,9 @@ export function useStagedTask(cfg = {}) {
     rows,
     progress,
     summary,
-    artifacts,
-    versions,
     preview,
     runCheck,
     apply,
-    saveVersion,
-    restoreVersion,
-    pushArtifact,
     reset,
   };
 }

@@ -1,4 +1,4 @@
-name: Tauri Nightly (Artifacts)
+name: BlockchainKit Nightly (Artifacts)
 
 on:
   push:
@@ -53,7 +53,7 @@ jobs:
       - name: Upload bundles (artifact)
         uses: actions/upload-artifact@v4
         with:
-          name: tauri-bundles-${{ matrix.platform }}
+          name: blockchainkit-bundles-${{ matrix.platform }}
           path: |
             src-tauri/target/release/bundle/**
 

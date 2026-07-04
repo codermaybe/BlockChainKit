@@ -13,22 +13,102 @@ import {
   message,
 } from "antd";
 import { DownloadOutlined, WalletOutlined } from "@ant-design/icons";
-import WalletManager from "../../../services/wallet/WalletManager";
+import {
+  createFromMnemonic,
+  createFromPrivateKeyList,
+  createRandomWallets,
+} from "../../../services/wallet/WalletManager";
 import { downloadCsv } from "../../../utils/taskRunner";
 import { LOG_CATEGORY } from "../../../config/categories.js";
 import { useSensitiveInput } from "../../../hooks/useSensitiveInput.js";
 import { useTaskLog } from "../../../state/TaskLogContext";
+import { useI18n } from "../../../lib/i18n.jsx";
 import SensitiveField from "../../shared/SensitiveField.jsx";
 
 const { Text } = Typography;
 
-const MODE_OPTIONS = [
-  { label: "随机生成", value: "random" },
-  { label: "助记词批量派生", value: "mnemonic" },
-  { label: "私钥列表导入", value: "private-key-list" },
-];
+const TEXT = {
+  zh: {
+    modes: {
+      random: "随机生成",
+      mnemonic: "助记词批量派生",
+      privateKeyList: "私钥列表导入",
+    },
+    title: "批量钱包生成（EVM）",
+    safetyTitle: "安全提醒",
+    safetyDescription: "私钥与助记词属于高敏感信息。建议仅在离线环境操作，不要截图、不要上传云端。",
+    count: "生成数量",
+    startIndex: "起始索引",
+    mnemonic: "助记词",
+    mnemonicPlaceholder: "输入助记词（12/24词）",
+    privateKeyList: "私钥列表",
+    privateKeyListPlaceholder: "每行一个私钥，支持 0x 开头或纯十六进制",
+    startGenerate: "开始生成",
+    exportCsv: "导出 CSV",
+    showPrivateKey: "显示私钥",
+    on: "开",
+    off: "关",
+    highRiskTitle: "高风险操作",
+    highRiskContent: "即将显示所有私钥明文，请确认当前环境安全且无人旁观。",
+    confirmShow: "确认显示",
+    cancel: "取消",
+    columns: {
+      address: "地址",
+      privateKey: "私钥",
+      source: "来源",
+      derivationPath: "派生路径",
+    },
+    logStart: "开始批量钱包生成",
+    logSuccess: "批量钱包生成完成",
+    logError: "批量钱包生成失败",
+    generated: (count) => `已生成 ${count} 条钱包记录`,
+    generateFailed: "生成失败",
+    noExportData: "暂无可导出的数据",
+  },
+  en: {
+    modes: {
+      random: "Random",
+      mnemonic: "Derive from mnemonic",
+      privateKeyList: "Import private key list",
+    },
+    title: "Batch Wallet Generator (EVM)",
+    safetyTitle: "Security Reminder",
+    safetyDescription:
+      "Private keys and mnemonics are highly sensitive. Use an offline environment, avoid screenshots, and do not upload them to cloud storage.",
+    count: "Quantity",
+    startIndex: "Start index",
+    mnemonic: "Mnemonic",
+    mnemonicPlaceholder: "Enter mnemonic (12/24 words)",
+    privateKeyList: "Private key list",
+    privateKeyListPlaceholder: "One private key per line, with 0x prefix or raw hex",
+    startGenerate: "Generate",
+    exportCsv: "Export CSV",
+    showPrivateKey: "Show private keys",
+    on: "On",
+    off: "Off",
+    highRiskTitle: "High-risk operation",
+    highRiskContent:
+      "You are about to reveal all private keys in plaintext. Confirm the environment is secure and nobody can see your screen.",
+    confirmShow: "Show",
+    cancel: "Cancel",
+    columns: {
+      address: "Address",
+      privateKey: "Private key",
+      source: "Source",
+      derivationPath: "Derivation path",
+    },
+    logStart: "Started batch wallet generation",
+    logSuccess: "Batch wallet generation completed",
+    logError: "Batch wallet generation failed",
+    generated: (count) => `Generated ${count} wallet records`,
+    generateFailed: "Generation failed",
+    noExportData: "No data to export",
+  },
+};
 
 export default function BatchWalletGenerator() {
+  const { locale } = useI18n();
+  const text = TEXT[locale] ?? TEXT.zh;
   const { addLog } = useTaskLog();
   const [mode, setMode] = useState("random");
   const [count, setCount] = useState(20);
@@ -39,31 +119,40 @@ export default function BatchWalletGenerator() {
   const [loading, setLoading] = useState(false);
   const [showPrivateKey, setShowPrivateKey] = useState(false);
 
+  const modeOptions = useMemo(
+    () => [
+      { label: text.modes.random, value: "random" },
+      { label: text.modes.mnemonic, value: "mnemonic" },
+      { label: text.modes.privateKeyList, value: "private-key-list" },
+    ],
+    [text]
+  );
+
   const columns = useMemo(
     () => [
       { title: "#", dataIndex: "index", key: "index", width: 90 },
-      { title: "地址", dataIndex: "address", key: "address", ellipsis: true },
+      { title: text.columns.address, dataIndex: "address", key: "address", ellipsis: true },
       {
-        title: "私钥",
+        title: text.columns.privateKey,
         dataIndex: "privateKey",
         key: "privateKey",
         ellipsis: true,
         render: (value) => (showPrivateKey ? value : "******"),
       },
       {
-        title: "来源",
+        title: text.columns.source,
         dataIndex: "source",
         key: "source",
         width: 140,
       },
       {
-        title: "派生路径",
+        title: text.columns.derivationPath,
         dataIndex: "derivationPath",
         key: "derivationPath",
         ellipsis: true,
       },
     ],
-    [showPrivateKey]
+    [showPrivateKey, text]
   );
 
   const handleGenerate = async () => {
@@ -71,35 +160,35 @@ export default function BatchWalletGenerator() {
     addLog({
       level: "info",
       category: LOG_CATEGORY.BATCH_WALLET,
-      message: "开始批量钱包生成",
+      message: text.logStart,
       meta: { mode, count, startIndex },
     });
     try {
       let rows = [];
       if (mode === "random") {
-        rows = WalletManager.createRandomWallets(count);
+        rows = createRandomWallets(count);
       } else if (mode === "mnemonic") {
-        rows = WalletManager.createFromMnemonic(mnemonic.getOnce(), count, startIndex);
+        rows = createFromMnemonic(mnemonic.getOnce(), count, startIndex);
       } else {
-        rows = WalletManager.createFromPrivateKeyList(privateKeysText.getOnce());
+        rows = createFromPrivateKeyList(privateKeysText.getOnce());
       }
 
       setWallets(rows);
       addLog({
         level: "success",
         category: LOG_CATEGORY.BATCH_WALLET,
-        message: "批量钱包生成完成",
+        message: text.logSuccess,
         meta: { mode, count: rows.length },
       });
-      message.success(`已生成 ${rows.length} 条钱包记录`);
+      message.success(text.generated(rows.length));
     } catch (error) {
       addLog({
         level: "error",
         category: LOG_CATEGORY.BATCH_WALLET,
-        message: "批量钱包生成失败",
+        message: text.logError,
         meta: { mode, error: error?.message || "unknown" },
       });
-      message.error(error?.message || "生成失败");
+      message.error(error?.message || text.generateFailed);
     } finally {
       setLoading(false);
     }
@@ -107,12 +196,12 @@ export default function BatchWalletGenerator() {
 
   const handleExport = () => {
     if (!wallets.length) {
-      message.warning("暂无可导出的数据");
+      message.warning(text.noExportData);
       return;
     }
 
     const rows = [
-      ["index", "address", "source", "derivationPath"],
+      ["#", text.columns.address, text.columns.source, text.columns.derivationPath],
       ...wallets.map((item) => [item.index, item.address, item.source, item.derivationPath]),
     ];
     downloadCsv("batch-wallets.csv", rows);
@@ -125,27 +214,27 @@ export default function BatchWalletGenerator() {
     }
 
     Modal.confirm({
-      title: "高风险操作",
-      content: "即将显示所有私钥明文，请确认当前环境安全且无人旁观。",
-      okText: "确认显示",
+      title: text.highRiskTitle,
+      content: text.highRiskContent,
+      okText: text.confirmShow,
       okType: "danger",
-      cancelText: "取消",
+      cancelText: text.cancel,
       onOk: () => setShowPrivateKey(true),
     });
   };
 
   return (
-    <Card title="批量钱包生成（EVM）">
-      <Space direction="vertical" size="middle" style={{ width: "100%" }}>
+    <Card title={text.title}>
+      <Space orientation="vertical" size="middle" style={{ width: "100%" }}>
         <Alert
           type="warning"
           showIcon
-          message="安全提醒"
-          description="私钥与助记词属于高敏感信息。建议仅在离线环境操作，不要截图、不要上传云端。"
+          title={text.safetyTitle}
+          description={text.safetyDescription}
         />
 
         <Radio.Group
-          options={MODE_OPTIONS}
+          options={modeOptions}
           value={mode}
           onChange={(e) => setMode(e.target.value)}
           optionType="button"
@@ -154,7 +243,7 @@ export default function BatchWalletGenerator() {
 
         {(mode === "random" || mode === "mnemonic") && (
           <Space wrap>
-            <Text>生成数量</Text>
+            <Text>{text.count}</Text>
             <InputNumber
               min={1}
               max={1000}
@@ -163,7 +252,7 @@ export default function BatchWalletGenerator() {
             />
             {mode === "mnemonic" && (
               <>
-                <Text>起始索引</Text>
+                <Text>{text.startIndex}</Text>
                 <InputNumber
                   min={0}
                   value={startIndex}
@@ -179,8 +268,8 @@ export default function BatchWalletGenerator() {
             {...mnemonic}
             multiline
             showWarning={false}
-            label="助记词"
-            placeholder="输入助记词（12/24词）"
+            label={text.mnemonic}
+            placeholder={text.mnemonicPlaceholder}
           />
         )}
 
@@ -189,8 +278,8 @@ export default function BatchWalletGenerator() {
             {...privateKeysText}
             multiline
             showWarning={false}
-            label="私钥列表"
-            placeholder="每行一个私钥，支持 0x 开头或纯十六进制"
+            label={text.privateKeyList}
+            placeholder={text.privateKeyListPlaceholder}
           />
         )}
 
@@ -201,18 +290,18 @@ export default function BatchWalletGenerator() {
             onClick={handleGenerate}
             loading={loading}
           >
-            开始生成
+            {text.startGenerate}
           </Button>
           <Button icon={<DownloadOutlined />} onClick={handleExport}>
-            导出 CSV
+            {text.exportCsv}
           </Button>
           <Space>
-            <Text>显示私钥</Text>
+            <Text>{text.showPrivateKey}</Text>
             <Switch
               checked={showPrivateKey}
               onChange={handleShowPrivateKeyChange}
-              checkedChildren="开"
-              unCheckedChildren="关"
+              checkedChildren={text.on}
+              unCheckedChildren={text.off}
             />
           </Space>
         </Space>

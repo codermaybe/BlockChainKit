@@ -1,6 +1,7 @@
 import React from "react";
 import { Button, Drawer, Space, Table, Tag, Typography } from "antd";
 import { useTaskLog } from "../../state/TaskLogContext";
+import { useI18n } from "../../lib/i18n.jsx";
 
 const { Text } = Typography;
 
@@ -21,25 +22,24 @@ function formatTime(value) {
 
 export default function TaskLogDrawer({ open, onClose }) {
   const { logs, clearLogs } = useTaskLog();
+  const { t, format } = useI18n();
 
   return (
     <Drawer
-      title="任务日志"
+      title={t("logs.title")}
       placement="right"
-      width={620}
+      size={620}
       open={open}
       onClose={onClose}
       destroyOnClose={false}
       extra={
         <Space>
-          <Button onClick={clearLogs}>清空日志</Button>
+          <Button onClick={clearLogs}>{t("logs.clear")}</Button>
         </Space>
       }
     >
-      <Space direction="vertical" style={{ width: "100%" }}>
-        <Text type="secondary">
-          共 {logs.length} 条日志，默认保留最近 300 条（含成功/错误信息）。
-        </Text>
+      <Space orientation="vertical" style={{ width: "100%" }}>
+        <Text type="secondary">{format("logs.summary", { count: logs.length })}</Text>
         <Table
           rowKey="id"
           dataSource={logs}
@@ -48,27 +48,27 @@ export default function TaskLogDrawer({ open, onClose }) {
           scroll={{ x: "max-content" }}
           columns={[
             {
-              title: "时间",
+              title: t("logs.time"),
               dataIndex: "createdAt",
               key: "createdAt",
               width: 180,
               render: (value) => formatTime(value),
             },
             {
-              title: "级别",
+              title: t("logs.level"),
               dataIndex: "level",
               key: "level",
               width: 90,
               render: (value) => <Tag color={LEVEL_COLOR[value] || "default"}>{value}</Tag>,
             },
             {
-              title: "分类",
+              title: t("logs.category"),
               dataIndex: "category",
               key: "category",
               width: 140,
             },
             {
-              title: "消息",
+              title: t("logs.message"),
               dataIndex: "message",
               key: "message",
               ellipsis: true,
@@ -76,7 +76,7 @@ export default function TaskLogDrawer({ open, onClose }) {
           ]}
           expandable={{
             expandedRowRender: (record) => (
-              <pre className="m-0 whitespace-pre-wrap rounded bg-slate-50 p-2 text-xs">
+              <pre className="m-0 whitespace-pre-wrap rounded bg-muted p-2 text-xs text-foreground">
                 {JSON.stringify(record.meta || {}, null, 2)}
               </pre>
             ),

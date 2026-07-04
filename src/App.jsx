@@ -1,9 +1,6 @@
 import React from "react";
-import BottomLayout from "./container/Background/BottomLayout.jsx";
+import AppShell from "./components/kit/AppShell.jsx";
+
 export default function App() {
-  return (
-    <>
-      <BottomLayout />
-    </>
-  );
+  return <AppShell />;
 }

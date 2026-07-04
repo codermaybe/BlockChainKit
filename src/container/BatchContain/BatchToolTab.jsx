@@ -4,37 +4,22 @@ import BatchBalanceChecker from "../../components/features/batch/BatchBalanceChe
 import BatchTokenSender from "../../components/features/batch/BatchTokenSender.jsx";
 import MultiChainGasBoard from "../../components/features/batch/MultiChainGasBoard.jsx";
 import ToolTabs from "../../components/shared/ToolTabs";
+import { useI18n } from "../../lib/i18n.jsx";
 
-const ITEMS = [
-  {
-    key: "batch-wallet",
-    label: "批量钱包",
-    children: <BatchWalletGenerator />,
-  },
-  {
-    key: "batch-balance",
-    label: "批量余额",
-    children: <BatchBalanceChecker />,
-  },
-  {
-    key: "batch-transfer",
-    label: "批量转账",
-    children: <BatchTokenSender />,
-  },
-  {
-    key: "multi-chain-gas",
-    label: "Gas 面板",
-    children: <MultiChainGasBoard />,
-  },
-];
+export default function BatchToolTab({ defaultActiveKey = "batch-wallet" }) {
+  const { t } = useI18n();
+  const items = [
+    { key: "batch-wallet", label: t("tabs.batch.wallet"), children: <BatchWalletGenerator /> },
+    { key: "batch-balance", label: t("tabs.batch.balance"), children: <BatchBalanceChecker /> },
+    { key: "batch-transfer", label: t("tabs.batch.transfer"), children: <BatchTokenSender /> },
+    { key: "multi-chain-gas", label: t("tabs.batch.gas"), children: <MultiChainGasBoard /> },
+  ];
 
-export default function BatchToolTab() {
   return (
     <ToolTabs
-      title="批量任务工作台"
-      description="统一处理多地址任务，提供进度、结果与导出能力。"
-      items={ITEMS}
-      defaultActiveKey="batch-wallet"
+      description={t("tabs.batch.desc")}
+      items={items}
+      defaultActiveKey={defaultActiveKey}
     />
   );
 }

@@ -4,37 +4,22 @@ import GetBalanceByContract from "../../components/features/evm/balance/GetBalan
 import GetBalanceByEtherscanApi from "../../components/features/evm/balance/GetBalanceByEtherscanApi.jsx";
 import UnitConverter from "../../components/features/evm/tools/UnitConverter.jsx";
 import ToolTabs from "../../components/shared/ToolTabs";
+import { useI18n } from "../../lib/i18n.jsx";
 
-const ITEMS = [
-  {
-    key: "ethers-rpc",
-    label: "RPC 查询",
-    children: <GetBalanceByEther />,
-  },
-  {
-    key: "contract-query",
-    label: "合约查询",
-    children: <GetBalanceByContract />,
-  },
-  {
-    key: "explorer-api",
-    label: "Etherscan API",
-    children: <GetBalanceByEtherscanApi />,
-  },
-  {
-    key: "unit-converter",
-    label: "单位换算",
-    children: <UnitConverter />,
-  },
-];
+export default function EthersTab({ defaultActiveKey = "ethers-rpc" }) {
+  const { t } = useI18n();
+  const items = [
+    { key: "ethers-rpc", label: t("tabs.evm.rpc"), children: <GetBalanceByEther /> },
+    { key: "contract-query", label: t("tabs.evm.contractQuery"), children: <GetBalanceByContract /> },
+    { key: "explorer-api", label: t("tabs.evm.explorer"), children: <GetBalanceByEtherscanApi /> },
+    { key: "unit-converter", label: t("tabs.evm.unit"), children: <UnitConverter /> },
+  ];
 
-export default function EthersTab() {
   return (
     <ToolTabs
-      title="EVM 余额与基础查询"
-      description="聚合 RPC、合约接口与浏览器 API 三类查询能力，并保留常用单位换算。"
-      items={ITEMS}
-      defaultActiveKey="ethers-rpc"
+      description={t("tabs.evm.desc")}
+      items={items}
+      defaultActiveKey={defaultActiveKey}
     />
   );
 }
