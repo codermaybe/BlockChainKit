@@ -42,6 +42,14 @@ export function listOperations({ afterId = null, limit = 100 } = {}) {
   return invoke("list_operations", { afterId, limit });
 }
 
+export function rpcRead({ endpoint, method, params = [] }) {
+  return invoke("rpc_read", { endpoint, method, params });
+}
+
+export function sendEvmTransaction(request) {
+  return invoke("send_evm_transaction", request);
+}
+
 export async function rebuildOperationSnapshot({ afterId = null, limit = 100 } = {}) {
   // This is deliberately a query, not a replay of UI events. The durable
   // Rust journal remains authoritative after a reload or event gap.
@@ -51,7 +59,7 @@ export async function rebuildOperationSnapshot({ afterId = null, limit = 100 } =
 export async function waitForOperation(operation) {
   let current = operation;
   if (!TERMINAL_STATES.has(current.state)) {
-    await new Promise(async (resolve, reject) => {
+    await new Promise((resolve, reject) => {
       let settled = false;
       let unlistenOperation = () => {};
       let unlistenResync = () => {};
@@ -75,7 +83,8 @@ export async function waitForOperation(operation) {
         }
       };
 
-      try {
+      void (async () => {
+        try {
         // Install listeners before the first authoritative query. This closes
         // the race where the engine commits between start and hydration.
         unlistenOperation = await listen("engine://operation", (event) => {
@@ -83,11 +92,12 @@ export async function waitForOperation(operation) {
         });
         unlistenResync = await listen("engine://resync", () => void refresh());
         await refresh();
-      } catch {
-        // Browser previews and older shells may not expose event IPC yet.
-        // The authoritative query path remains usable as a compatibility
-        // fallback while the bundled desktop shell is upgraded.
-      }
+        } catch {
+          // Browser previews and older shells may not expose event IPC yet.
+          // The authoritative query path remains usable as a compatibility
+          // fallback while the bundled desktop shell is upgraded.
+        }
+      })();
 
       // Events are notifications, not the source of truth. This bounded
       // fallback also covers a missed event without returning to hot polling.

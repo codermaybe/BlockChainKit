@@ -2,18 +2,19 @@ import { useState } from "react";
 import { Input, InputNumber, Radio, Typography, message } from "antd";
 import { ethers } from "ethers";
 import { ERC20_MIN_ABI } from "../../../config/abis";
+import { EVM_CHAIN_REGISTRY } from "../../../config/chainRegistry";
 import { LOG_CATEGORY } from "../../../config/categories.js";
 import { useChainRpc } from "../../../hooks/useChainRpc.js";
 import { useStagedTask } from "../../../hooks/useStagedTask.js";
 import { useTaskLog } from "../../../state/TaskLogContext";
 import { useI18n } from "../../../lib/i18n.jsx";
-import { createJsonRpcProvider, probeProvider } from "../../../services/evm/providerFactory";
-import { getReadContract } from "../../../services/evm/contractService";
+import { formatNativeUnits, startAccountInspection, waitForOperation } from "../../../native/client.js";
 import { downloadCsv, parseLineItems } from "../../../utils/taskRunner";
 import BatchTaskWorkbench from "../../shared/BatchTaskWorkbench.jsx";
 import ChainRpcSelector from "../../shared/ChainRpcSelector.jsx";
 
 const { Text } = Typography;
+const ERC20_ABI_JSON = JSON.stringify(ERC20_MIN_ABI);
 
 const TEXT = {
   zh: {
@@ -82,12 +83,27 @@ export default function BatchBalanceChecker() {
   const { locale } = useI18n();
   const text = TEXT[locale] ?? TEXT.zh;
   const chain = useChainRpc();
+  const chainConfig = EVM_CHAIN_REGISTRY.find((item) => item.key === chain.chainKey);
   const { addLog } = useTaskLog();
 
   const [mode, setMode] = useState("native");
   const [tokenAddress, setTokenAddress] = useState("");
   const [addressesText, setAddressesText] = useState("");
   const [concurrency, setConcurrency] = useState(8);
+
+  const readToken = async (functionName, args = []) => {
+    const operation = await startAccountInspection({
+      endpoint: chain.rpc,
+      expectedNetwork: String(chainConfig?.chainId ?? ""),
+      method: "contract_call",
+      to: tokenAddress,
+      abi: ERC20_ABI_JSON,
+      functionName,
+      args,
+    });
+    const completed = await waitForOperation(operation);
+    return completed.result?.value;
+  };
 
   const task = useStagedTask({
     parsePreview: (input) => {
@@ -101,31 +117,50 @@ export default function BatchBalanceChecker() {
       return { total: items.length, valid, invalid: items.length - valid, items };
     },
     runCheck: async () => {
-      const { provider, rpcUrl } = createJsonRpcProvider(chain.chainKey, chain.rpc, true);
-      const probe = await probeProvider(provider);
-      let tokenMeta = null;
-      if (mode === "erc20") {
-        const tokenContract = getReadContract(chain.chainKey, tokenAddress, ERC20_MIN_ABI, chain.rpc);
-        const [symbol, decimals] = await Promise.all([
-          tokenContract.symbol().catch(() => "ERC20"),
-          tokenContract.decimals().catch(() => 18),
-        ]);
-        tokenMeta = { symbol, decimals: Number(decimals) };
+      if (mode === "native") {
+        const operation = await startAccountInspection({
+          endpoint: chain.rpc,
+          expectedNetwork: String(chainConfig?.chainId ?? ""),
+          method: "chain_id",
+        });
+        const completed = await waitForOperation(operation);
+        return { chainId: completed.result?.value, blockNumber: null, rpcUrl: chain.rpc, tokenMeta: null };
       }
-      return { chainId: probe.chainId, blockNumber: probe.blockNumber, rpcUrl, tokenMeta };
+      const chainOperation = await startAccountInspection({
+        endpoint: chain.rpc,
+        expectedNetwork: String(chainConfig?.chainId ?? ""),
+        method: "chain_id",
+      });
+      const [chainResult, symbol, decimals] = await Promise.all([
+        waitForOperation(chainOperation),
+        readToken("symbol").catch(() => "ERC20"),
+        readToken("decimals").catch(() => "18"),
+      ]);
+      return {
+        chainId: chainResult.result?.value,
+        blockNumber: null,
+        rpcUrl: chain.rpc,
+        tokenMeta: { symbol, decimals: Number(decimals) },
+      };
     },
     buildWorker: (ctx) => {
-      const { provider, tokenContract, tokenSymbol, tokenDecimals, chainSymbol } = ctx;
+      const { tokenSymbol, tokenDecimals, chainSymbol } = ctx;
       return async (item) => {
         if (!item.valid) {
           throw new Error(text.invalidAddress);
         }
         if (ctx.mode === "native") {
-          const raw = await provider.getBalance(item.address);
-          return `${ethers.formatEther(raw)} ${chainSymbol}`;
+          const operation = await startAccountInspection({
+            endpoint: chain.rpc,
+            expectedNetwork: String(chainConfig?.chainId ?? ""),
+            address: item.address,
+            method: "balance",
+          });
+          const completed = await waitForOperation(operation);
+          return `${formatNativeUnits(completed.result?.value)} ${chainSymbol || chainConfig?.symbol || ""}`.trim();
         }
-        const raw = await tokenContract.balanceOf(item.address);
-        return `${ethers.formatUnits(raw, tokenDecimals)} ${tokenSymbol}`;
+        const raw = await readToken("balanceOf", [item.address]);
+        return `${ethers.formatUnits(raw || "0", tokenDecimals)} ${tokenSymbol}`;
       };
     },
     defaultConcurrency: 8,
@@ -177,23 +212,27 @@ export default function BatchBalanceChecker() {
   const handleApply = async () => {
     try {
       const items = task.previewData?.items ?? [];
-      const { provider, chain: chainInfo } = createJsonRpcProvider(chain.chainKey, chain.rpc, true);
-
-      let tokenContract = null;
-      let tokenSymbol = chainInfo.symbol;
-      let tokenDecimals = 18;
-      if (mode === "erc20") {
-        tokenContract = getReadContract(chain.chainKey, tokenAddress, ERC20_MIN_ABI, chain.rpc);
-        const [symbol, decimals] = await Promise.all([
-          tokenContract.symbol().catch(() => "ERC20"),
-          tokenContract.decimals().catch(() => 18),
-        ]);
-        tokenSymbol = symbol;
-        tokenDecimals = Number(decimals);
+      if (mode === "native") {
+        const result = await task.apply({ items, mode, chainSymbol: chainConfig?.symbol }, concurrency);
+        addLog({
+          level: result.failed ? "warning" : "success",
+          category: LOG_CATEGORY.BATCH_BALANCE,
+          message: text.logApplySuccess,
+          meta: { chainKey: chain.chainKey, success: result.success, failed: result.failed },
+        });
+        message.success(text.queryDone);
+        return;
       }
+      const tokenMeta = task.runCheckData?.tokenMeta || { symbol: "ERC20", decimals: 18 };
 
       const result = await task.apply(
-        { items, mode, provider, tokenContract, tokenSymbol, tokenDecimals, chainSymbol: chainInfo.symbol },
+        {
+          items,
+          mode,
+          tokenSymbol: tokenMeta.symbol,
+          tokenDecimals: tokenMeta.decimals,
+          chainSymbol: chainConfig?.symbol,
+        },
         concurrency
       );
 

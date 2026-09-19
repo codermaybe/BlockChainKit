@@ -1,6 +1,5 @@
 import { Input, Button, Select, message, Card, Space, Typography } from "antd";
 import { useMemo, useState } from "react";
-import { ethers } from "ethers";
 import { LOG_CATEGORY } from "../../../../config/categories.js";
 import { useChainRpc } from "../../../../hooks/useChainRpc.js";
 import { useI18n } from "../../../../lib/i18n.jsx";
@@ -12,8 +11,6 @@ const { Text } = Typography;
 
 const TEXT = {
   zh: {
-    invalidContractAddress: "请输入有效合约地址",
-    invalidTargetAddress: "请输入有效目标地址",
     selectFunction: "请选择函数",
     logStart: "开始合约余额查询",
     logSuccess: "合约余额查询成功",
@@ -29,8 +26,6 @@ const TEXT = {
     balanceLabel: "目标地址余额",
   },
   en: {
-    invalidContractAddress: "Enter a valid contract address",
-    invalidTargetAddress: "Enter a valid target address",
     selectFunction: "Select a function",
     logStart: "Starting contract balance query",
     logSuccess: "Contract balance query successful",
@@ -70,14 +65,6 @@ export default function GetBalanceByContract() {
   }, [contractAbi]);
 
   const getBalanceFromContract = async () => {
-    if (!ethers.isAddress(contractAddress)) {
-      message.error(text.invalidContractAddress);
-      return;
-    }
-    if (!ethers.isAddress(targetAddress)) {
-      message.error(text.invalidTargetAddress);
-      return;
-    }
     if (!selectedFunction) {
       message.error(text.selectFunction);
       return;
@@ -93,15 +80,13 @@ export default function GetBalanceByContract() {
     });
 
     try {
-      const iface = new ethers.Interface(JSON.parse(contractAbi));
-      const fragment = iface.getFunction(selectedFunction);
       const operation = await startAccountInspection({
         endpoint: chain.rpc,
         expectedNetwork: String(chain.chainId),
         method: "contract_call",
         to: contractAddress,
         abi: contractAbi,
-        functionName: fragment.name,
+        functionName: selectedFunction,
         args: [targetAddress],
       });
       const completed = await waitForOperation(operation);

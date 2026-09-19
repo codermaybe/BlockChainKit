@@ -1,9 +1,7 @@
 import { useState } from "react";
 import { Alert, Button, Card, Space, message } from "antd";
 import { ethers } from "ethers";
-import { createJsonRpcProvider, probeProvider } from "../../../../services/evm/providerFactory";
-import { createSigner } from "../../../../services/evm/signerFactory.js";
-import { getWriteContract } from "../../../../services/evm/contractService.js";
+import { rpcRead, sendEvmTransaction, startAccountInspection, waitForOperation } from "../../../../native/client.js";
 import { ERC20_MIN_ABI } from "../../../../config/abis.js";
 import { LOG_CATEGORY } from "../../../../config/categories.js";
 import { useChainRpc } from "../../../../hooks/useChainRpc.js";
@@ -97,9 +95,7 @@ export default function Erc20Aggregator() {
     });
 
     try {
-      const { provider } = createJsonRpcProvider(chain.chainKey, chain.rpc, true);
-      await probeProvider(provider);
-      const mainWallet = createSigner(chain.chainKey, mainPrivateKey.getOnce(), chain.rpc);
+      const mainWallet = new ethers.Wallet(mainPrivateKey.getOnce());
       const tokenList = parseTokenList();
 
       const taskRows = [];
@@ -115,13 +111,16 @@ export default function Erc20Aggregator() {
             });
             continue;
           }
-          const wallet = createSigner(chain.chainKey, item.privateKey, chain.rpc);
-          const contract = getWriteContract(item.tokenAddress, ERC20_MIN_ABI, wallet);
-          const [balance, decimals, symbol] = await Promise.all([
-            contract.balanceOf(wallet.address),
-            contract.decimals().catch(() => 18),
-            contract.symbol().catch(() => "ERC20"),
+          const wallet = new ethers.Wallet(item.privateKey);
+          const readToken = (functionName, args = []) => startAccountInspection({ endpoint: chain.rpc, method: "contract_call", to: item.tokenAddress, abi: JSON.stringify(ERC20_MIN_ABI), functionName, args }).then(waitForOperation);
+          const [balanceResult, decimalsResult, symbolResult] = await Promise.all([
+            readToken("balanceOf", [wallet.address]),
+            readToken("decimals").catch(() => ({ result: { value: "18" } })),
+            readToken("symbol").catch(() => ({ result: { value: "ERC20" } })),
           ]);
+          const balance = BigInt(balanceResult.result?.value || "0");
+          const decimals = Number(decimalsResult.result?.value || 18);
+          const symbol = symbolResult.result?.value || "ERC20";
           if (balance <= 0n) {
             taskRows.push({
               index: item.index,
@@ -132,15 +131,18 @@ export default function Erc20Aggregator() {
             });
             continue;
           }
-          const tx = await contract.transfer(mainWallet.address, balance);
-          await tx.wait();
+          const input = new ethers.Interface(ERC20_MIN_ABI).encodeFunctionData("transfer", [mainWallet.address, balance]);
+          const chainId = Number(BigInt(await rpcRead({ endpoint: chain.rpc, method: "eth_chainId" })));
+          const nonce = Number(BigInt(await rpcRead({ endpoint: chain.rpc, method: "eth_getTransactionCount", params: [wallet.address, "pending"] })));
+          const gasLimit = Number(BigInt(await rpcRead({ endpoint: chain.rpc, method: "eth_estimateGas", params: [{ from: wallet.address, to: item.tokenAddress, data: input }] })));
+          const txHash = await sendEvmTransaction({ endpoint: chain.rpc, privateKey: item.privateKey, chainId, nonce, gasLimit, to: item.tokenAddress, value: "0x0", input });
           taskRows.push({
             index: item.index,
             task: item.tokenAddress,
             status: "success",
-            output: `${ethers.formatUnits(balance, Number(decimals))} ${symbol}`,
+            output: `${ethers.formatUnits(balance, decimals)} ${symbol}`,
             error: "",
-            txHash: tx.hash,
+            txHash,
           });
         } catch (error) {
           taskRows.push({

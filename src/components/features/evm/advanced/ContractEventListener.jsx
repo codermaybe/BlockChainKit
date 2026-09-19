@@ -2,8 +2,8 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { ethers } from "ethers";
 import { Alert, Button, Card, Form, Input, Space, Table, Tag, message } from "antd";
 import { LOG_CATEGORY } from "../../../../config/categories.js";
-import { getReadContract, parseAbi } from "../../../../services/evm/contractService.js";
-import { createJsonRpcProvider, probeProvider } from "../../../../services/evm/providerFactory";
+import { parseAbi } from "../../../../services/evm/abiService.js";
+import { rpcRead } from "../../../../native/client.js";
 import { useChainRpc } from "../../../../hooks/useChainRpc.js";
 import { useTaskLog } from "../../../../state/TaskLogContext";
 import { useI18n } from "../../../../lib/i18n.jsx";
@@ -91,6 +91,7 @@ export default function ContractEventListener() {
   const [isListening, setIsListening] = useState(false);
   const contractRef = useRef(null);
   const listenersRef = useRef([]);
+  const lastBlockRef = useRef(null);
 
   const parsedAbi = useMemo(() => {
     if (!abi.trim()) return { abi: [], events: [] };
@@ -109,11 +110,7 @@ export default function ContractEventListener() {
   }));
 
   const stopEventListening = () => {
-    if (contractRef.current) {
-      listenersRef.current.forEach(({ event, listener }) => {
-        contractRef.current.off(event, listener);
-      });
-    }
+    listenersRef.current.forEach((timer) => clearInterval(timer));
     listenersRef.current = [];
     contractRef.current = null;
     setIsListening(false);
@@ -137,22 +134,26 @@ export default function ContractEventListener() {
     }
 
     try {
-      const { provider } = createJsonRpcProvider(chain.chainKey, chain.rpc, true);
-      await probeProvider(provider);
-      const contract = getReadContract(chain.chainKey, contractAddress, parsedAbi.abi, chain.rpc);
-      contractRef.current = contract;
-
-      selectedEvents.forEach((rowKey) => {
+      const iface = new ethers.Interface(parsedAbi.abi);
+      const selected = selectedEvents.map((rowKey) => {
         const item = eventRows.find((eventRow) => eventRow.key === rowKey);
-        if (!item) return;
-        const listener = (...args) => {
-          const eventArgs = args.slice(0, -1).map((arg) => {
-            if (typeof arg === "bigint") return arg.toString();
-            return String(arg);
-          });
+        return item ? { item, topic: ethers.id(item.signature) } : null;
+      }).filter(Boolean);
+      lastBlockRef.current = null;
+      const poll = async () => {
+        const latest = Number(BigInt(await rpcRead({ endpoint: chain.rpc, method: "eth_blockNumber" })));
+        const from = lastBlockRef.current === null ? latest : lastBlockRef.current + 1;
+        if (from > latest) return;
+        const logs = await rpcRead({ endpoint: chain.rpc, method: "eth_getLogs", params: [{ address: contractAddress, fromBlock: `0x${from.toString(16)}`, toBlock: `0x${latest.toString(16)}`, topics: [selected.map((entry) => entry.topic)] }] });
+        lastBlockRef.current = latest;
+        logs.forEach((log) => {
+          const parsed = iface.parseLog(log);
+          if (!parsed) return;
+          const item = selected.find((entry) => entry.topic === log.topics[0])?.item;
+          const eventArgs = parsed.args.map((arg) => typeof arg === "bigint" ? arg.toString() : String(arg));
           const eventInfo = {
             id: `${Date.now()}-${Math.random().toString(16).slice(2)}`,
-            name: item.name,
+            name: item?.name || parsed.name,
             args: eventArgs,
             timestamp: new Date().toLocaleString(locale === "zh" ? "zh-CN" : "en-US"),
           };
@@ -160,13 +161,13 @@ export default function ContractEventListener() {
           addLog({
             level: "info",
             category: LOG_CATEGORY.EVENT_LISTENER,
-            message: text.capturedEventLog(item.name),
+            message: text.capturedEventLog(item?.name || parsed.name),
             meta: { chainKey: chain.chainKey, contractAddress, args: eventArgs },
           });
-        };
-        contract.on(item.name, listener);
-        listenersRef.current.push({ event: item.name, listener });
-      });
+        });
+      };
+      await poll();
+      listenersRef.current.push(setInterval(() => void poll().catch(() => {}), 3000));
 
       setIsListening(true);
       addLog({

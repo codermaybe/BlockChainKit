@@ -79,7 +79,9 @@ pub fn run() -> tauri::Result<()> {
             cancel_operation,
             get_operation,
             list_operations,
-            get_trace_page
+            get_trace_page,
+            rpc_read,
+            send_evm_transaction
         ])
         .run(tauri::generate_context!())
 }
@@ -184,4 +186,55 @@ async fn get_trace_page(
         .await
         .map_err(structured_to_dto)?;
     Ok(page.as_ref().map(interface::trace_page_dto))
+}
+
+/// Read-only RPC composition endpoint for queries that are not account
+/// inspections (blocks, fees, logs, and transaction history). It does not
+/// expose credentials and returns only the JSON-RPC result payload.
+#[tauri::command]
+async fn rpc_read(endpoint: String, method: String, params: serde_json::Value) -> Result<serde_json::Value, String> {
+    let client = reqwest::Client::new();
+    let response = client
+        .post(endpoint)
+        .json(&serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params }))
+        .send()
+        .await
+        .map_err(|error| error.to_string())?;
+    let status = response.status();
+    let body: serde_json::Value = response.json().await.map_err(|error| error.to_string())?;
+    if !status.is_success() {
+        return Err(format!("RPC HTTP status {status}"));
+    }
+    if let Some(error) = body.get("error") {
+        return Err(error.to_string());
+    }
+    body.get("result")
+        .cloned()
+        .ok_or_else(|| "RPC response did not contain result".to_string())
+}
+
+#[tauri::command]
+async fn send_evm_transaction(
+    endpoint: String,
+    private_key: String,
+    chain_id: u64,
+    nonce: u64,
+    gas_limit: u64,
+    to: String,
+    value: String,
+    input: Option<String>,
+) -> Result<String, String> {
+    let to = to.parse().map_err(|error| format!("invalid recipient: {error}"))?;
+    let value = alloy_primitives::U256::from_str_radix(value.trim_start_matches("0x"), 16)
+        .map_err(|error| format!("invalid transaction value: {error}"))?;
+    let input = input.unwrap_or_default();
+    let input = alloy_primitives::Bytes::from(hex::decode(input.trim_start_matches("0x")).map_err(|error| error.to_string())?);
+    let raw = engine::signing::sign_transaction(&private_key, chain_id, nonce, gas_limit, to, value, input)
+        .await
+        .map_err(|error| error.to_string())?;
+    let body = serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": "eth_sendRawTransaction", "params": [format!("0x{}", hex::encode(raw))] });
+    let response: serde_json::Value = reqwest::Client::new().post(endpoint).json(&body).send().await
+        .map_err(|error| error.to_string())?.json().await.map_err(|error| error.to_string())?;
+    if let Some(error) = response.get("error") { return Err(error.to_string()); }
+    response.get("result").and_then(|value| value.as_str()).map(str::to_owned).ok_or_else(|| "RPC response did not contain transaction hash".into())
 }

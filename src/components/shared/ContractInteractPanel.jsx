@@ -1,15 +1,16 @@
 import React, { useMemo, useState } from "react";
 import { Alert, Button, Card, Input, Select, Space, Typography, message } from "antd";
+import { ethers } from "ethers";
 import { CONTRACT_PRESETS } from "../../config/abis.js";
 import { LOG_CATEGORY } from "../../config/categories.js";
-import { callFunction, getReadContract, getWriteContract, parseAbi } from "../../services/evm/contractService.js";
-import { createSigner } from "../../services/evm/signerFactory.js";
+import { parseAbi } from "../../services/evm/abiService.js";
 import { useChainRpc } from "../../hooks/useChainRpc.js";
 import { useSensitiveInput } from "../../hooks/useSensitiveInput.js";
 import { useI18n } from "../../lib/i18n.jsx";
 import { useTaskLog } from "../../state/TaskLogContext";
 import ChainRpcSelector from "./ChainRpcSelector.jsx";
 import SensitiveField from "./SensitiveField.jsx";
+import { rpcRead, sendEvmTransaction, startAccountInspection, waitForOperation } from "../../native/client.js";
 
 const { Text } = Typography;
 
@@ -135,18 +136,29 @@ export default function ContractInteractPanel({ presets = CONTRACT_PRESETS }) {
     });
 
     try {
-      const contract = selectedFunction.isReadOnly
-        ? getReadContract(chain.chainKey, contractAddress, abiInput, chain.rpc)
-        : getWriteContract(
-            contractAddress,
-            abiInput,
-            createSigner(chain.chainKey, privateKey.getOnce(), chain.rpc)
-          );
-      const value = await callFunction({
-        contract,
-        fnName: selectedFunction.signature,
-        params,
-      });
+      let value;
+      if (selectedFunction.isReadOnly) {
+        const operation = await startAccountInspection({
+          endpoint: chain.rpc,
+          expectedNetwork: String(chain.chainId),
+          method: "contract_call",
+          to: contractAddress,
+          abi: abiInput,
+          functionName: selectedFunction.name,
+          args: params,
+        });
+        const completed = await waitForOperation(operation);
+        value = completed.result?.value;
+      } else {
+        const signingKey = privateKey.getOnce();
+        const wallet = new ethers.Wallet(signingKey);
+        const iface = new ethers.Interface(JSON.parse(abiInput));
+        const input = iface.encodeFunctionData(selectedFunction.signature, params);
+        const chainId = Number(BigInt(await rpcRead({ endpoint: chain.rpc, method: "eth_chainId" })));
+        const nonce = Number(BigInt(await rpcRead({ endpoint: chain.rpc, method: "eth_getTransactionCount", params: [wallet.address, "pending"] })));
+        const gasLimit = Number(BigInt(await rpcRead({ endpoint: chain.rpc, method: "eth_estimateGas", params: [{ from: wallet.address, to: contractAddress, data: input }] })));
+        value = await sendEvmTransaction({ endpoint: chain.rpc, privateKey: signingKey, chainId, nonce, gasLimit, to: contractAddress, value: "0x0", input });
+      }
       const output = stringifyResult(value);
       setResult(output || text.successResult);
       addLog({

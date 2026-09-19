@@ -2,8 +2,7 @@ import { useState } from "react";
 import { ethers } from "ethers";
 import { Alert, Button, Card, Input, Space, Typography, message } from "antd";
 import { SendOutlined } from "@ant-design/icons";
-import { createJsonRpcProvider, probeProvider } from "../../../../services/evm/providerFactory";
-import { createSigner } from "../../../../services/evm/signerFactory.js";
+import { rpcRead, sendEvmTransaction, startAccountInspection, waitForOperation } from "../../../../native/client.js";
 import { LOG_CATEGORY } from "../../../../config/categories.js";
 import { useChainRpc } from "../../../../hooks/useChainRpc.js";
 import { useSensitiveInput } from "../../../../hooks/useSensitiveInput.js";
@@ -96,31 +95,52 @@ export default function WalletTransfer() {
     });
 
     try {
-      const { provider } = createJsonRpcProvider(chain.chainKey, chain.rpc, true);
-      await probeProvider(provider);
-      const wallet = createSigner(chain.chainKey, privateKey.getOnce(), chain.rpc);
+      const signingKey = privateKey.getOnce();
+      const wallet = new ethers.Wallet(signingKey);
 
-      const balance = await provider.getBalance(wallet.address);
+      const balanceOperation = await startAccountInspection({
+        endpoint: chain.rpc,
+        address: wallet.address,
+        method: "balance",
+      });
+      const balanceRecord = await waitForOperation(balanceOperation);
+      const balance = BigInt(balanceRecord.result?.value || "0");
       const amountWei = ethers.parseEther(amount);
       if (balance < amountWei) {
         throw new Error(text.insufficientBalance);
       }
 
-      const txResponse = await wallet.sendTransaction({
+      const chainIdHex = await rpcRead({ endpoint: chain.rpc, method: "eth_chainId" });
+      const nonceHex = await rpcRead({ endpoint: chain.rpc, method: "eth_getTransactionCount", params: [wallet.address, "pending"] });
+      const gasHex = await rpcRead({ endpoint: chain.rpc, method: "eth_estimateGas", params: [{ from: wallet.address, to: targetAddress, value: `0x${amountWei.toString(16)}` }] });
+      const txHash = await sendEvmTransaction({
+        endpoint: chain.rpc,
+        privateKey: signingKey,
+        chainId: Number(BigInt(chainIdHex)),
+        nonce: Number(BigInt(nonceHex)),
+        gasLimit: Number(BigInt(gasHex)),
         to: targetAddress,
-        value: amountWei,
+        value: `0x${amountWei.toString(16)}`,
+        input: "0x",
       });
 
       message.loading({ content: text.processing, key: "tx", duration: 0 });
-      await txResponse.wait();
+      for (let attempt = 0; attempt < 60; attempt += 1) {
+        const receipt = await rpcRead({ endpoint: chain.rpc, method: "eth_getTransactionReceipt", params: [txHash] });
+        if (receipt) {
+          if (receipt.status === "0x0") throw new Error(text.failed);
+          break;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+      }
       message.destroy("tx");
       message.success(text.success);
-      setTxHash(txResponse.hash);
+      setTxHash(txHash);
       addLog({
         level: "success",
         category: LOG_CATEGORY.WALLET_TRANSFER,
         message: text.success,
-        meta: { chainKey: chain.chainKey, txHash: txResponse.hash, amount, targetAddress },
+        meta: { chainKey: chain.chainKey, txHash, amount, targetAddress },
       });
     } catch (error) {
       const errorMsg = error?.message || text.failed;

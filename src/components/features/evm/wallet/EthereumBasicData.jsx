@@ -1,8 +1,7 @@
 import { Select, Table, message, Button, Tooltip, Card, Space, Typography } from "antd";
 import { useState, useEffect, useCallback, useRef } from "react";
-import { ethers } from "ethers";
 import { ReloadOutlined, QuestionCircleOutlined } from "@ant-design/icons";
-import { createJsonRpcProvider, probeProvider } from "../../../../services/evm/providerFactory";
+import { rpcRead } from "../../../../native/client.js";
 import { LOG_CATEGORY } from "../../../../config/categories.js";
 import { useChainRpc } from "../../../../hooks/useChainRpc.js";
 import { useI18n } from "../../../../lib/i18n.jsx";
@@ -97,7 +96,7 @@ export default function EthereumBasicData() {
   const text = TEXT[locale] ?? TEXT.zh;
   const chain = useChainRpc();
   const { addLog } = useTaskLog();
-  const [provider, setProvider] = useState(null);
+  const [connected, setConnected] = useState(false);
   const [data, setData] = useState(EMPTY_ROWS);
   const [loading, setLoading] = useState(false);
   const [selectedInterval, setSelectedInterval] = useState(null);
@@ -110,25 +109,25 @@ export default function EthereumBasicData() {
 
   const fetchData = useCallback(async () => {
     const currentText = textRef.current;
-    if (!provider) {
+    if (!connected) {
       message.error(currentText.providerNotReady);
       return;
     }
     setLoading(true);
     try {
-      const [blockNumber, block, feeData, network] = await Promise.all([
-        provider.getBlockNumber(),
-        provider.getBlock("latest"),
-        provider.getFeeData(),
-        provider.getNetwork(),
+      const [blockNumber, block, gasPrice, network] = await Promise.all([
+        rpcRead({ endpoint: chain.rpc, method: "eth_blockNumber" }),
+        rpcRead({ endpoint: chain.rpc, method: "eth_getBlockByNumber", params: ["latest", true] }),
+        rpcRead({ endpoint: chain.rpc, method: "eth_gasPrice" }),
+        rpcRead({ endpoint: chain.rpc, method: "eth_chainId" }),
       ]);
 
       setData([
-        { key: "1", value: network.chainId.toString(), unitKey: "" },
-        { key: "2", value: blockNumber.toString(), unitKey: "" },
+        { key: "1", value: Number(BigInt(network)).toString(), unitKey: "" },
+        { key: "2", value: Number(BigInt(blockNumber)).toString(), unitKey: "" },
         {
           key: "3",
-          value: block?.timestamp ? new Date(Number(block.timestamp) * 1000).toLocaleString() : "-",
+          value: block?.timestamp ? new Date(Number(BigInt(block.timestamp)) * 1000).toLocaleString() : "-",
           unitKey: "",
         },
         { key: "4", value: block?.hash || "-", unitKey: "" },
@@ -139,12 +138,12 @@ export default function EthereumBasicData() {
         },
         {
           key: "6",
-          value: block?.gasLimit ? ethers.formatUnits(block.gasLimit, "gwei") : "0",
+          value: block?.gasLimit ? (Number(BigInt(block.gasLimit)) / 1e9).toString() : "0",
           unitKey: "gwei",
         },
         {
           key: "7",
-          value: feeData?.gasPrice ? ethers.formatUnits(feeData.gasPrice, "gwei") : "0",
+          value: gasPrice ? (Number(BigInt(gasPrice)) / 1e9).toString() : "0",
           unitKey: "gwei",
         },
       ]);
@@ -159,23 +158,22 @@ export default function EthereumBasicData() {
     } finally {
       setLoading(false);
     }
-  }, [provider, chain.chainKey, addLog]);
+  }, [connected, chain.rpc, chain.chainKey, addLog]);
 
   const initProvider = useCallback(async (nextChainKey, nextRpc) => {
     const currentText = textRef.current;
     try {
-      const { provider: p } = createJsonRpcProvider(nextChainKey, nextRpc, true);
-      const probe = await probeProvider(p);
-      setProvider(p);
-      message.success(currentText.connected.replace("{chainId}", probe.chainId));
+      const chainId = await rpcRead({ endpoint: nextRpc, method: "eth_chainId" });
+      setConnected(true);
+      message.success(currentText.connected.replace("{chainId}", String(Number(BigInt(chainId)))));
       addLog({
         level: "success",
         category: LOG_CATEGORY.BASIC_CHAIN_DATA,
         message: currentText.connectedLog,
-        meta: { chainKey: nextChainKey, chainId: probe.chainId },
+        meta: { chainKey: nextChainKey, chainId },
       });
     } catch (error) {
-      setProvider(null);
+      setConnected(false);
       message.error(`${currentText.initFailed}: ${error?.message || currentText.unknownError}`);
     }
   }, [addLog]);
@@ -202,7 +200,7 @@ export default function EthereumBasicData() {
 
   const handleRpcChange = (value) => {
     chain.onChangeRpc(value);
-    setProvider(null);
+    setConnected(false);
   };
 
   return (

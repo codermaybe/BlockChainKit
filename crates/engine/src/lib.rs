@@ -14,3 +14,4 @@ pub mod domain;
 pub mod engine;
 pub mod interface;
 pub mod ports;
+pub mod signing;

@@ -12,7 +12,7 @@ import {
   message,
 } from "antd";
 import { ethers } from "ethers";
-import { createJsonRpcProvider } from "../../../../services/evm/providerFactory";
+import { rpcRead } from "../../../../native/client.js";
 import { fetchTxList } from "../../../../services/explorer/explorerApiService.js";
 import { LOG_CATEGORY } from "../../../../config/categories.js";
 import { useChainRpc } from "../../../../hooks/useChainRpc.js";
@@ -103,7 +103,9 @@ const TEXT = {
 
 function formatDate(timestamp, unknownText, locale) {
   try {
-    const sec = parseInt(timestamp, 10);
+    const sec = typeof timestamp === "string" && timestamp.startsWith("0x")
+      ? Number(BigInt(timestamp))
+      : parseInt(timestamp, 10);
     if (!Number.isFinite(sec) || sec <= 0) return unknownText;
     const date = new Date(sec * 1000);
     if (Number.isNaN(date.getTime())) return unknownText;
@@ -191,13 +193,17 @@ export default function WalletTransactionHistory() {
   };
 
   const fetchTransactionsByRpc = async () => {
-    const provider = createJsonRpcProvider(chain.chainKey, chain.rpc, true).provider;
-    const latestBlock = await provider.getBlockNumber();
+    const latestHex = await rpcRead({ endpoint: chain.rpc, method: "eth_blockNumber" });
+    const latestBlock = Number(BigInt(latestHex));
     const limit = resolveLimit();
     const startBlock = Math.max(0, latestBlock - limit);
     const blocks = await Promise.all(
       Array.from({ length: latestBlock - startBlock + 1 }).map((_, i) =>
-        provider.getBlock(startBlock + i, true)
+        rpcRead({
+          endpoint: chain.rpc,
+          method: "eth_getBlockByNumber",
+          params: [`0x${(startBlock + i).toString(16)}`, true],
+        })
       )
     );
 
@@ -214,7 +220,7 @@ export default function WalletTransactionHistory() {
           timestamp: formatDate(block.timestamp, text.unknown, locale),
           from: tx.from || text.unknown,
           to: tx.to || null,
-          value: tx.value?.toString() || "0",
+          value: tx.value ? BigInt(tx.value).toString() : "0",
         });
       });
     });

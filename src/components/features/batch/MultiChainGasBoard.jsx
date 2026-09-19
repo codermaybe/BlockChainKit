@@ -1,9 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Button, Card, Select, Space, Switch, Table, Tag, Typography, message } from "antd";
 import { ReloadOutlined } from "@ant-design/icons";
-import { ethers } from "ethers";
 import { EVM_CHAIN_REGISTRY } from "../../../config/chainRegistry";
-import { createJsonRpcProvider } from "../../../services/evm/providerFactory";
+import { rpcRead } from "../../../native/client.js";
 import { LOG_CATEGORY } from "../../../config/categories.js";
 import { useAppSettings } from "../../../state/AppSettingsContext";
 import { useTaskLog } from "../../../state/TaskLogContext";
@@ -50,7 +49,7 @@ const TEXT = {
 
 function toGwei(value) {
   if (!value) return "-";
-  return Number(ethers.formatUnits(value, "gwei")).toFixed(3);
+  return (Number(BigInt(value)) / 1e9).toFixed(3);
 }
 
 export default function MultiChainGasBoard() {
@@ -79,26 +78,24 @@ export default function MultiChainGasBoard() {
     try {
       const tasks = chainKeys.map(async (chainKey) => {
         const overrideRpc = settings.getEvmRpcOverride(chainKey);
-        const { provider, chain, rpcUrl } = createJsonRpcProvider(
-          chainKey,
-          overrideRpc,
-          true
-        );
+        const chain = EVM_CHAIN_REGISTRY.find((item) => item.key === chainKey);
+        const rpcUrl = overrideRpc || chain.defaultRpc;
         try {
-          const [network, blockNumber, feeData] = await Promise.all([
-            provider.getNetwork(),
-            provider.getBlockNumber(),
-            provider.getFeeData(),
+          const [network, blockNumber, gasPrice, priorityFee] = await Promise.all([
+            rpcRead({ endpoint: rpcUrl, method: "eth_chainId" }),
+            rpcRead({ endpoint: rpcUrl, method: "eth_blockNumber" }),
+            rpcRead({ endpoint: rpcUrl, method: "eth_gasPrice" }),
+            rpcRead({ endpoint: rpcUrl, method: "eth_maxPriorityFeePerGas" }).catch(() => null),
           ]);
 
           return {
             key: chain.key,
             chain: chain.name,
-            chainId: Number(network.chainId),
-            blockNumber,
-            gasPrice: toGwei(feeData.gasPrice),
-            maxFee: toGwei(feeData.maxFeePerGas),
-            priorityFee: toGwei(feeData.maxPriorityFeePerGas),
+            chainId: Number(BigInt(network)),
+            blockNumber: Number(BigInt(blockNumber)),
+            gasPrice: toGwei(gasPrice),
+            maxFee: toGwei(gasPrice),
+            priorityFee: toGwei(priorityFee),
             rpcUrl,
             status: "ok",
           };

@@ -8,9 +8,7 @@ import { useSensitiveInput } from "../../../hooks/useSensitiveInput.js";
 import { useStagedTask } from "../../../hooks/useStagedTask.js";
 import { useTaskLog } from "../../../state/TaskLogContext";
 import { useI18n } from "../../../lib/i18n.jsx";
-import { createJsonRpcProvider, probeProvider } from "../../../services/evm/providerFactory";
-import { getReadContract, getWriteContract } from "../../../services/evm/contractService";
-import { createSigner } from "../../../services/evm/signerFactory";
+import { rpcRead, sendEvmTransaction, startAccountInspection, waitForOperation } from "../../../native/client.js";
 import { downloadCsv, parseLineItems } from "../../../utils/taskRunner";
 import BatchTaskWorkbench from "../../shared/BatchTaskWorkbench.jsx";
 import ChainRpcSelector from "../../shared/ChainRpcSelector.jsx";
@@ -122,48 +120,57 @@ export default function BatchTokenSender() {
       if (assetType === "erc20" && !ethers.isAddress(tokenAddress)) {
         throw new Error(text.invalidErc20Address);
       }
-      const { provider } = createJsonRpcProvider(chain.chainKey, chain.rpc, true);
-      const probe = await probeProvider(provider);
-      const sender = createSigner(chain.chainKey, currentPrivateKey, chain.rpc);
+      const sender = new ethers.Wallet(currentPrivateKey);
       const senderAddress = await sender.getAddress();
-      const nativeBalance = await provider.getBalance(senderAddress);
+      const nativeOperation = await startAccountInspection({ endpoint: chain.rpc, address: senderAddress, method: "balance" });
+      const nativeBalance = (await waitForOperation(nativeOperation)).result?.value || "0";
 
       let tokenMeta = null;
       if (assetType === "erc20") {
-        const tokenContract = getReadContract(chain.chainKey, tokenAddress, ERC20_MIN_ABI, chain.rpc);
-        const [symbol, decimals, tokenBalance] = await Promise.all([
-          tokenContract.symbol().catch(() => "ERC20"),
-          tokenContract.decimals().catch(() => 18),
-          tokenContract.balanceOf(senderAddress).catch(() => 0n),
+        const readToken = (functionName, args = []) => startAccountInspection({ endpoint: chain.rpc, method: "contract_call", to: tokenAddress, abi: JSON.stringify(ERC20_MIN_ABI), functionName, args }).then(waitForOperation);
+        const [symbolResult, decimalsResult, tokenBalanceResult] = await Promise.all([
+          readToken("symbol").catch(() => ({ result: { value: "ERC20" } })),
+          readToken("decimals").catch(() => ({ result: { value: "18" } })),
+          readToken("balanceOf", [senderAddress]).catch(() => ({ result: { value: "0" } })),
         ]);
+        const symbol = symbolResult.result?.value || "ERC20";
+        const decimals = Number(decimalsResult.result?.value || 18);
+        const tokenBalance = tokenBalanceResult.result?.value || "0";
         tokenMeta = {
           symbol,
-          decimals: Number(decimals),
-          balance: ethers.formatUnits(tokenBalance, Number(decimals)),
+          decimals,
+          balance: ethers.formatUnits(tokenBalance, decimals),
         };
       }
 
       return {
-        chainId: probe.chainId,
-        blockNumber: probe.blockNumber,
+        chainId: null,
+        blockNumber: null,
         senderAddress,
         nativeBalance: ethers.formatEther(nativeBalance),
         tokenMeta,
       };
     },
     buildWorker: (ctx) => {
-      const { sender, tokenContract, symbol, decimals } = ctx;
+      const { sender, symbol, decimals, signingKey, tokenAddress } = ctx;
       return async (item) => {
         if (!item.valid) {
           throw new Error(text.invalidInput);
         }
         const amount = ethers.parseUnits(item.amount, decimals);
-        const txResponse =
-          ctx.assetType === "native"
-            ? await sender.sendTransaction({ to: item.address, value: amount })
-            : await tokenContract.transfer(item.address, amount);
-        await txResponse.wait();
-        return { text: `${item.amount} ${symbol}`, data: { txHash: txResponse.hash } };
+        if (ctx.assetType === "native") {
+          const chainId = Number(BigInt(await rpcRead({ endpoint: chain.rpc, method: "eth_chainId" })));
+          const nonce = Number(BigInt(await rpcRead({ endpoint: chain.rpc, method: "eth_getTransactionCount", params: [sender.address, "pending"] })));
+          const gasLimit = Number(BigInt(await rpcRead({ endpoint: chain.rpc, method: "eth_estimateGas", params: [{ from: sender.address, to: item.address, value: `0x${amount.toString(16)}` }] })));
+          const txHash = await sendEvmTransaction({ endpoint: chain.rpc, privateKey: signingKey, chainId, nonce, gasLimit, to: item.address, value: `0x${amount.toString(16)}`, input: "0x" });
+          return { text: `${item.amount} ${symbol}`, data: { txHash } };
+        }
+        const input = new ethers.Interface(ERC20_MIN_ABI).encodeFunctionData("transfer", [item.address, amount]);
+        const chainId = Number(BigInt(await rpcRead({ endpoint: chain.rpc, method: "eth_chainId" })));
+        const nonce = Number(BigInt(await rpcRead({ endpoint: chain.rpc, method: "eth_getTransactionCount", params: [sender.address, "pending"] })));
+        const gasLimit = Number(BigInt(await rpcRead({ endpoint: chain.rpc, method: "eth_estimateGas", params: [{ from: sender.address, to: tokenAddress, data: input }] })));
+        const txHash = await sendEvmTransaction({ endpoint: chain.rpc, privateKey: signingKey, chainId, nonce, gasLimit, to: tokenAddress, value: "0x0", input });
+        return { text: `${item.amount} ${symbol}`, data: { txHash } };
       };
     },
     defaultConcurrency: 1,
@@ -200,23 +207,18 @@ export default function BatchTokenSender() {
     try {
       const items = task.previewData?.items ?? [];
       // 私钥仅在执行瞬间取出一次，取后即从内存清除。
-      const sender = createSigner(chain.chainKey, privateKey.getOnce(), chain.rpc);
+      const signingKey = privateKey.getOnce();
+      const sender = { address: task.runCheckData?.senderAddress };
 
       let symbol = "ETH";
       let decimals = 18;
-      let tokenContract = null;
       if (assetType === "erc20") {
-        tokenContract = getWriteContract(tokenAddress, ERC20_MIN_ABI, sender);
-        const [tokenSymbol, tokenDecimals] = await Promise.all([
-          tokenContract.symbol().catch(() => "ERC20"),
-          tokenContract.decimals().catch(() => 18),
-        ]);
-        symbol = tokenSymbol;
-        decimals = Number(tokenDecimals);
+        symbol = task.runCheckData?.tokenMeta?.symbol || "ERC20";
+        decimals = task.runCheckData?.tokenMeta?.decimals || 18;
       }
 
       const result = await task.apply(
-        { items, assetType, sender, tokenContract, symbol, decimals },
+        { items, assetType, sender, tokenAddress, symbol, decimals, signingKey },
         1
       );
 
