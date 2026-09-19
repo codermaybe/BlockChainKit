@@ -29,7 +29,8 @@ Repository / 代码仓库：https://github.com/codermaybe/BlockChainKit
 - React 18
 - Vite
 - Tauri 2
-- ethers v6
+- ethers v6 (ABI presentation helpers and wallet creation/recovery UI)
+- Rust Native Core with Alloy (RPC, operation execution, signing and transaction broadcast)
 - @solana/web3.js
 - Ant Design
 - Vitest
@@ -64,14 +65,18 @@ src/
                            # 复用 React hooks
   lib/                     # Theme and i18n providers
                            # 主题与国际化 Provider
-  services/                # EVM/Solana provider, signer, contract services
-                           # EVM/Solana provider、signer、合约服务
+  native/                  # The only frontend-to-Tauri boundary
+                           # 前端唯一的 Tauri 边界
+  services/                # Protocol-neutral UI helpers (ABI parsing, Explorer API)
+                           # 面向 UI 的协议辅助模块（ABI 解析、Explorer API）
   state/                   # App settings and task log state
                            # 全局设置与任务日志状态
   utils/                   # Shared utilities
                            # 通用工具
-src-tauri/                 # Tauri config and Rust desktop shell
-                           # Tauri 配置与 Rust 桌面壳
+src-tauri/                 # Tauri composition root and Native Core adapter
+                           # Tauri 组合根与 Native Core 适配层
+crates/engine/             # Rust authoritative execution, persistence and signing
+                           # Rust 权威执行、持久化与签名实现
 scripts/                   # Release and metadata sync scripts
                            # 发版与元数据同步脚本
 .github/workflows/         # CI, nightly artifacts, release workflows
@@ -79,6 +84,10 @@ scripts/                   # Release and metadata sync scripts
 docs/                      # Architecture and task notes
                            # 架构与任务文档
 ```
+
+The migration from a JavaScript-led Tauri shell to a Rust-owned execution layer is complete for the current EVM capability set. React keeps drafts, forms, task presentation and ABI display parsing. Rust owns RPC execution, validation, durable Operations, contract encoding, transaction signing, broadcasting and receipt-facing results. `prototypes/` and the old EVM provider/signer/contract services have been removed.
+
+当前 EVM 能力已完成从 JavaScript 主导的 Tauri 薄壳向 Rust 实现层迁移。React 负责草稿、表单、任务展示和 ABI 展示解析；Rust 负责 RPC 执行、校验、持久化 Operation、合约编码、交易签名、广播及交易结果。`prototypes/` 与旧 EVM provider/signer/contract service 已删除。
 
 ## Requirements / 环境要求
 
@@ -193,10 +202,10 @@ npm version minor
 
 - Private keys and mnemonic phrases must not be written to localStorage, logs, URLs, version snapshots, or default CSV exports
 - Sensitive values are masked by default; high-risk reveal actions require explicit user confirmation
-- EVM signer creation is centralized in `services/evm/signerFactory.js`
+- EVM transaction signing and broadcasting are centralized in the Rust Native Core
 - Feature components should compose services/hooks/shared components instead of scattering provider, signer, or ABI logic
 
 - 私钥与助记词不得写入 localStorage、日志、URL、版本快照或默认 CSV 导出
 - 敏感信息默认脱敏，高风险显形需要用户确认
-- EVM signer 创建集中在 `services/evm/signerFactory.js`
+- EVM 交易签名与广播集中在 Rust Native Core
 - 功能组件通过 services/hooks/shared 组合业务，避免散落 provider、signer、ABI 逻辑

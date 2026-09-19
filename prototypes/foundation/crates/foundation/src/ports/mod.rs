@@ -1,6 +1,0 @@
-//! Ports: the traits the engine consumes, defined here because the engine is
-//! their consumer (repository-structure §3.2). Adapters implement them.
-
-pub mod chain;
-pub mod credentials;
-pub mod records;
