@@ -1,0 +1,627 @@
+//! The engine: sole authority for state transitions, idempotency,
+//! cancellation, recovery, and diagnostic evidence. It reaches the outside
+//! world only through the ports (code-constraints §2, §3).
+
+mod executor;
+
+use std::collections::HashMap;
+use std::time::Duration;
+
+use serde_json::json;
+use tokio::sync::{Mutex, Semaphore, broadcast, watch};
+
+use crate::domain::error::{ErrorCode, StructuredError, error};
+use crate::domain::operation::{
+    AdapterKind, EffectClass, OperationId, OperationRecord, OperationState, Transition, advance,
+};
+use crate::domain::plan::{
+    PreparedPlan, RawAdapterSpec, RawMethod, Scenario, digest_hex, plan_value, prepare_endpoint,
+};
+use crate::domain::trace::{TraceKind, TracePage};
+use crate::ports::chain::{ChainAdapterConfig, ChainFactory};
+use crate::ports::credentials::{CredentialError, CredentialVault};
+use crate::ports::records::{ClaimRequest, NewEntry, RecordPatchFields, RecordsPort, StorageError};
+
+/// Bounds for engine-owned queues, pages, and timeouts. Every value is
+/// explicit; nothing may grow unbounded (code-constraints §3).
+#[derive(Debug, Clone)]
+pub struct EngineConfig {
+    pub read_timeout: Duration,
+    /// After a cancel is requested, the in-flight request gets this bounded
+    /// final window to report a decided outcome (a decided result wins and
+    /// the race is journalled). Beyond it the read is abandoned as
+    /// Cancelled. Must stay well below `read_timeout`.
+    pub cancel_grace: Duration,
+    /// Raw responses larger than this become Managed Artifacts.
+    pub large_result_bytes: u64,
+    /// Maximum HTTP response bytes accepted from a remote node before JSON
+    /// decoding. This is independent of the lower artifact threshold.
+    pub max_response_bytes: u64,
+    /// Maximum number of external reads executing at once. Operations above
+    /// the limit fail deterministically instead of creating an unbounded task
+    /// backlog.
+    pub max_concurrent_operations: usize,
+    pub trace_page_max: u32,
+    pub list_page_max: u32,
+    pub event_capacity: usize,
+}
+
+impl EngineConfig {
+    /// Defaults for the prototype; tests override for determinism.
+    pub fn prototype() -> Self {
+        Self {
+            read_timeout: Duration::from_secs(10),
+            cancel_grace: Duration::from_millis(500),
+            large_result_bytes: 4096,
+            max_response_bytes: 1_048_576,
+            max_concurrent_operations: 16,
+            trace_page_max: 500,
+            list_page_max: 200,
+            event_capacity: 256,
+        }
+    }
+}
+
+/// Notification published after every committed journal write. Events are
+/// bounded, lossy notifications; the durable journal is authoritative and
+/// clients rebuild from snapshots + sequence cursors after any loss.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EngineEvent {
+    pub operation: OperationId,
+    pub seq: i64,
+    pub state: OperationState,
+}
+
+/// Outcome of a cancellation request (phase-01 §6: cancel is a request, not
+/// a guarantee).
+#[derive(Debug, Clone, PartialEq)]
+pub enum CancelOutcome {
+    /// The record moved to `Cancelled` (was Prepared) or `CancelRequested`
+    /// (was Running).
+    Applied(OperationRecord),
+    AlreadyRequested(OperationRecord),
+    /// The record already held a definite terminal outcome; the race is
+    /// journalled, the outcome stands.
+    AlreadyTerminal(OperationRecord),
+}
+
+/// Validated-by-the-engine start request. Validation happens here, not in
+/// the transport layer.
+pub struct StartRequest {
+    pub request_id: String,
+    pub adapter: RawAdapterSpec,
+    pub method: RawMethod,
+    pub expected_network: Option<String>,
+    /// Retry link: the Operation this one deliberately replaces. Retries are
+    /// always new Operations; nothing is resumed.
+    pub source_operation_id: Option<OperationId>,
+}
+
+struct Inner {
+    store: Arc<dyn RecordsPort>,
+    chain_factory: Arc<dyn ChainFactory>,
+    credentials: Arc<dyn CredentialVault>,
+    execution_slots: Arc<Semaphore>,
+    events: broadcast::Sender<EngineEvent>,
+    cancels: Mutex<HashMap<OperationId, watch::Sender<bool>>>,
+}
+
+use std::sync::Arc;
+
+pub struct Engine {
+    inner: Arc<Inner>,
+    pub config: EngineConfig,
+}
+
+pub(crate) fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+/// Public wrapper so the Tauri shell can map storage startup failures
+/// (Locked, SchemaTooNew, ...) into structured DTOs without touching ports.
+pub fn storage_error(err: StorageError) -> StructuredError {
+    let kind = match &err {
+        StorageError::Locked => "locked",
+        StorageError::Corrupt { .. } => "corrupt",
+        StorageError::SchemaTooNew { .. } => "schema_too_new",
+        StorageError::Sqlite { .. } => "sqlite",
+        StorageError::Io { .. } => "io",
+        StorageError::InvalidData { .. } => "invalid_data",
+    };
+    StructuredError::new(ErrorCode::Storage, "persistence layer failed")
+        .with_detail(json!({ "kind": kind }))
+        .with_source("storage", err.to_string())
+}
+
+fn credential_error(err: CredentialError) -> StructuredError {
+    let kind = match err {
+        CredentialError::Empty => "empty",
+        CredentialError::TooLarge => "too_large",
+        CredentialError::Capacity => "capacity",
+        CredentialError::Unknown => "unknown_or_expired",
+    };
+    error(
+        ErrorCode::InvalidRequest,
+        "connection credential could not be used",
+        json!({ "kind": kind }),
+    )
+}
+
+impl Engine {
+    /// Open the engine, running startup recovery: every non-terminal record
+    /// becomes `Interrupted`. Safe work is never resumed automatically
+    /// (phase-01 §2; ADR-0003 semantics for reads in this phase).
+    pub async fn open(
+        store: Arc<dyn RecordsPort>,
+        chain_factory: Arc<dyn ChainFactory>,
+        credentials: Arc<dyn CredentialVault>,
+        config: EngineConfig,
+    ) -> Result<Arc<Engine>, StructuredError> {
+        let recovery_candidates = store.nonterminal_records().await.map_err(storage_error)?;
+        for record in recovery_candidates {
+            let target = advance(record.state, Transition::Interrupt)?;
+            let now = now_ms();
+            let receipt = store
+                .commit_transition(
+                    record.id,
+                    record.state,
+                    target,
+                    RecordPatchFields::default(),
+                    vec![
+                        NewEntry::new(
+                            now,
+                            TraceKind::RecoveryInterrupted,
+                            json!({ "previous_state": record.state.as_str() }),
+                        ),
+                        NewEntry::new(
+                            now,
+                            TraceKind::StateChanged,
+                            json!({ "from": record.state.as_str(), "to": target.as_str() }),
+                        ),
+                    ],
+                )
+                .await
+                .map_err(storage_error)?;
+            if !receipt.applied {
+                return Err(error(
+                    ErrorCode::Storage,
+                    "startup recovery lost an unexpected state guard",
+                    json!({ "operation_id": record.id.0 }),
+                ));
+            }
+        }
+        let (events, _) = broadcast::channel(config.event_capacity.max(4));
+        Ok(Arc::new(Engine {
+            inner: Arc::new(Inner {
+                store,
+                chain_factory,
+                credentials,
+                execution_slots: Arc::new(Semaphore::new(config.max_concurrent_operations.max(1))),
+                events,
+                cancels: Mutex::new(HashMap::new()),
+            }),
+            config,
+        }))
+    }
+
+    pub fn subscribe(&self) -> broadcast::Receiver<EngineEvent> {
+        self.inner.events.subscribe()
+    }
+
+    /// Import a Connection Credential into Native Core session memory and
+    /// return an opaque reference safe to carry through ordinary IPC DTOs.
+    pub async fn import_connection_credential(
+        &self,
+        credential: String,
+    ) -> Result<String, StructuredError> {
+        self.inner
+            .credentials
+            .import(credential)
+            .await
+            .map_err(credential_error)
+    }
+
+    pub async fn revoke_connection_credential(
+        &self,
+        reference: &str,
+    ) -> Result<(), StructuredError> {
+        self.inner
+            .credentials
+            .revoke(reference)
+            .await
+            .map_err(credential_error)
+    }
+
+    /// Start (or idempotently return) one Finite account-inspection Operation.
+    ///
+    /// A repeated `request_id` returns the existing Operation unchanged; a
+    /// repeated id with a different plan is a [`ErrorCode::RequestIdConflict`]
+    /// error. Transport idempotency lives here, never in UI debounce.
+    pub async fn start_account_inspection(
+        &self,
+        request: StartRequest,
+    ) -> Result<OperationRecord, StructuredError> {
+        let request_id = request.request_id.trim().to_string();
+        if request_id.is_empty() || request_id.len() > 128 {
+            return Err(error(
+                ErrorCode::InvalidRequest,
+                "request_id must be 1..=128 characters",
+                json!({ "length": request.request_id.len() }),
+            ));
+        }
+        let method = request.method.validate()?;
+        // Expected network identity is optional; when present it is compared
+        // with the observed identity before the read stage.
+        let expected_network = match request.expected_network.as_deref().map(str::trim) {
+            Some(value) if !value.is_empty() => {
+                let normalized = value.to_ascii_lowercase();
+                let valid = normalized.starts_with("0x")
+                    && normalized.len() >= 3
+                    && normalized.len() <= 10
+                    && normalized[2..].bytes().all(|b| b.is_ascii_hexdigit());
+                if !valid {
+                    return Err(error(
+                        ErrorCode::InvalidRequest,
+                        "expected_network must be a 0x-prefixed chain id of at most 8 hex digits",
+                        json!({ "expected_network": normalized }),
+                    ));
+                }
+                let digits = normalized[2..].trim_start_matches('0');
+                Some(format!(
+                    "0x{}",
+                    if digits.is_empty() { "0" } else { digits }
+                ))
+            }
+            _ => None,
+        };
+
+        let (adapter_kind, plan_endpoint, journal_endpoint, runtime_adapter) = match request.adapter
+        {
+            RawAdapterSpec::Fake { scenario } => {
+                scenario.validate()?;
+                let scenario_canonical = serde_json::to_string(&scenario).map_err(|_| {
+                    error(
+                        ErrorCode::InvalidScenario,
+                        "fake scenario could not be canonicalized",
+                        serde_json::Value::Null,
+                    )
+                })?;
+                let label = format!(
+                    "fake://{}?scenario={}",
+                    scenario_label(&scenario),
+                    digest_hex(&scenario_canonical)
+                );
+                (
+                    AdapterKind::Fake,
+                    label.clone(),
+                    label,
+                    ChainAdapterConfig::Fake { scenario },
+                )
+            }
+            RawAdapterSpec::JsonRpc {
+                endpoint,
+                credential_ref,
+            } => {
+                let credential = match credential_ref {
+                    Some(reference) => Some({
+                        if reference.len() > 128 {
+                            return Err(error(
+                                ErrorCode::InvalidRequest,
+                                "credential reference exceeds 128 bytes",
+                                json!({ "length": reference.len() }),
+                            ));
+                        }
+                        self.inner
+                            .credentials
+                            .resolve(&reference)
+                            .await
+                            .map_err(credential_error)?
+                    }),
+                    None => None,
+                };
+                let prepared =
+                    prepare_endpoint(&endpoint, credential.as_ref().map(|secret| secret.expose()))?;
+                (
+                    AdapterKind::JsonRpc,
+                    prepared.canonical,
+                    prepared.display,
+                    ChainAdapterConfig::JsonRpc {
+                        endpoint: prepared.raw,
+                        redactions: prepared.redactions,
+                    },
+                )
+            }
+        };
+
+        // The plan digest covers every semantic input: adapter kind,
+        // canonical (credential-free) endpoint, method, expected network.
+        // Credentials are excluded by design (they are not part of the input
+        // snapshot); the journal keeps the fingerprinted display form.
+        let plan = PreparedPlan {
+            adapter_kind,
+            endpoint: plan_endpoint,
+            method: method.clone(),
+            expected_network: expected_network.clone(),
+        };
+        let canonical = plan.canonical_json()?;
+        let digest = digest_hex(&canonical);
+        let snapshot = plan_value(&plan)?;
+        let now = now_ms();
+        let mut first_entries = vec![
+            NewEntry::new(
+                now,
+                TraceKind::PlanPrepared,
+                json!({ "digest": digest, "endpoint": journal_endpoint, "method": method.rpc_method() }),
+            ),
+            NewEntry::new(
+                now,
+                TraceKind::RequestClaimed,
+                json!({ "request_id": request_id }),
+            ),
+        ];
+        if let Some(source) = request.source_operation_id {
+            first_entries.push(NewEntry::new(
+                now,
+                TraceKind::RetrySource,
+                json!({ "operation_id": source.0 }),
+            ));
+        }
+
+        let claim = ClaimRequest {
+            now_ms: now,
+            request_id: request_id.clone(),
+            plan_digest: digest.clone(),
+            plan_snapshot: snapshot,
+            adapter_kind,
+            effect_class: EffectClass::Read,
+            source_operation_id: request.source_operation_id,
+            first_entries,
+        };
+        let claimed = self
+            .inner
+            .store
+            .claim_and_create(claim)
+            .await
+            .map_err(storage_error)?;
+        if claimed.existed {
+            if claimed.record.plan_digest != digest {
+                return Err(error(
+                    ErrorCode::RequestIdConflict,
+                    "request id was already claimed with a different prepared plan",
+                    json!({
+                        "request_id": request_id,
+                        "existing_digest": claimed.record.plan_digest,
+                    }),
+                ));
+            }
+            return Ok(claimed.record);
+        }
+
+        let execution_permit = match self.inner.execution_slots.clone().try_acquire_owned() {
+            Ok(permit) => permit,
+            Err(_) => {
+                let running_state = advance(OperationState::Prepared, Transition::Start)?;
+                let running = self
+                    .inner
+                    .store
+                    .commit_transition(
+                        claimed.record.id,
+                        OperationState::Prepared,
+                        running_state,
+                        RecordPatchFields::default(),
+                        vec![NewEntry::new(
+                            now_ms(),
+                            TraceKind::StateChanged,
+                            json!({ "from": "prepared", "to": "running" }),
+                        )],
+                    )
+                    .await
+                    .map_err(storage_error)?;
+                self.publish(claimed.record.id, running.last_seq, running.record.state);
+                let capacity_error = error(
+                    ErrorCode::Unsupported,
+                    "concurrent operation capacity has been reached",
+                    json!({ "limit": self.config.max_concurrent_operations.max(1) }),
+                );
+                let failed_state = advance(OperationState::Running, Transition::Fail)?;
+                let failed = self
+                    .inner
+                    .store
+                    .commit_transition(
+                        claimed.record.id,
+                        OperationState::Running,
+                        failed_state,
+                        RecordPatchFields {
+                            observed_chain_id: None,
+                            result: None,
+                            error: Some(capacity_error),
+                        },
+                        vec![NewEntry::new(
+                            now_ms(),
+                            TraceKind::StateChanged,
+                            json!({ "from": "running", "to": "failed", "reason": "capacity" }),
+                        )],
+                    )
+                    .await
+                    .map_err(storage_error)?;
+                self.publish(claimed.record.id, failed.last_seq, failed.record.state);
+                return Ok(failed.record);
+            }
+        };
+
+        let (cancel_tx, cancel_rx) = watch::channel(false);
+        self.inner
+            .cancels
+            .lock()
+            .await
+            .insert(claimed.record.id, cancel_tx);
+        let task = executor::ExecutorTask {
+            inner: self.inner.clone(),
+            op: claimed.record.id,
+            adapter: runtime_adapter,
+            method,
+            expected_network,
+            endpoint_display: journal_endpoint,
+            cancel: cancel_rx,
+            read_timeout: self.config.read_timeout,
+            cancel_grace: self.config.cancel_grace,
+            large_result_bytes: self.config.large_result_bytes,
+            max_response_bytes: self.config.max_response_bytes,
+            _execution_permit: execution_permit,
+        };
+        tokio::spawn(task.run());
+        self.publish(
+            claimed.record.id,
+            claimed.last_seq,
+            OperationState::Prepared,
+        );
+        Ok(claimed.record)
+    }
+
+    /// Request cancellation. Cooperative and state-dependent: if a definite
+    /// outcome already exists it stands and the race is journalled.
+    pub async fn cancel(&self, op: OperationId) -> Result<CancelOutcome, StructuredError> {
+        for _ in 0..4 {
+            let record = self
+                .inner
+                .store
+                .get_record(op)
+                .await
+                .map_err(storage_error)?
+                .ok_or_else(|| {
+                    error(
+                        ErrorCode::UnknownOperation,
+                        "no such operation",
+                        json!({ "id": op.0 }),
+                    )
+                })?;
+            match record.state {
+                OperationState::Prepared | OperationState::Running => {
+                    let transition = if record.state == OperationState::Prepared {
+                        Transition::CancelConfirmed
+                    } else {
+                        Transition::CancelRequested
+                    };
+                    // Single transition entry: the domain model owns legality.
+                    let target = advance(record.state, transition)?;
+                    let now = now_ms();
+                    let entries = vec![NewEntry::new(
+                        now,
+                        TraceKind::StateChanged,
+                        json!({ "from": record.state.as_str(), "to": target.as_str() }),
+                    )];
+                    let receipt = self
+                        .inner
+                        .store
+                        .commit_transition(
+                            op,
+                            record.state,
+                            target,
+                            RecordPatchFields::default(),
+                            entries,
+                        )
+                        .await
+                        .map_err(storage_error)?;
+                    if !receipt.applied {
+                        continue; // executor raced us; re-read and re-dispatch
+                    }
+                    if let Some(sender) = self.inner.cancels.lock().await.get(&op) {
+                        let _ = sender.send(true);
+                    }
+                    self.publish(op, receipt.last_seq, target);
+                    return Ok(CancelOutcome::Applied(receipt.record));
+                }
+                OperationState::CancelRequested => {
+                    return Ok(CancelOutcome::AlreadyRequested(record));
+                }
+                state => {
+                    let now = now_ms();
+                    let receipt = self
+                        .inner
+                        .store
+                        .append_entries(
+                            op,
+                            vec![NewEntry::new(
+                                now,
+                                TraceKind::CancelIgnored,
+                                json!({ "state": state.as_str() }),
+                            )],
+                        )
+                        .await
+                        .map_err(storage_error)?;
+                    self.publish(op, receipt.last_seq, state);
+                    return Ok(CancelOutcome::AlreadyTerminal(record));
+                }
+            }
+        }
+        Err(error(
+            ErrorCode::Storage,
+            "cancellation lost every guard race; operation state kept changing",
+            json!({ "id": op.0 }),
+        ))
+    }
+
+    pub async fn get_operation(
+        &self,
+        op: OperationId,
+    ) -> Result<Option<OperationRecord>, StructuredError> {
+        self.inner.store.get_record(op).await.map_err(storage_error)
+    }
+
+    pub async fn list_operations(
+        &self,
+        after_id: Option<OperationId>,
+        limit: u32,
+    ) -> Result<Vec<OperationRecord>, StructuredError> {
+        let limit = if limit == 0 {
+            50
+        } else {
+            limit.min(self.config.list_page_max)
+        };
+        self.inner
+            .store
+            .list_records(after_id, limit)
+            .await
+            .map_err(storage_error)
+    }
+
+    pub async fn trace_page(
+        &self,
+        op: OperationId,
+        after_seq: Option<i64>,
+        limit: u32,
+    ) -> Result<Option<TracePage>, StructuredError> {
+        let limit = if limit == 0 {
+            50
+        } else {
+            limit.min(self.config.trace_page_max)
+        };
+        self.inner
+            .store
+            .trace_page(op, after_seq, limit)
+            .await
+            .map_err(storage_error)
+    }
+
+    fn publish(&self, op: OperationId, seq: i64, state: OperationState) {
+        // Send errors mean "no subscribers" — the journal remains
+        // authoritative, so loss here is safe by design.
+        let _ = self.inner.events.send(EngineEvent {
+            operation: op,
+            seq,
+            state,
+        });
+    }
+}
+
+fn scenario_label(scenario: &Scenario) -> &'static str {
+    match scenario {
+        Scenario::Success { .. } => "success",
+        Scenario::RpcError { .. } => "rpc_error",
+        Scenario::Malformed { .. } => "malformed",
+        Scenario::Hang { .. } => "hang",
+    }
+}

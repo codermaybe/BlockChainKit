@@ -1,0 +1,16 @@
+{
+  "entries": [
+    {
+      "at_ms": 1500,
+      "detail": {
+        "expected_network": null,
+        "matches": true,
+        "observed_chain_id": "0x1"
+      },
+      "kind": "identity_probed",
+      "seq": 1
+    }
+  ],
+  "next_after": 1,
+  "operation_id": 7
+}

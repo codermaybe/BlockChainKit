@@ -1,0 +1,7 @@
+//! Pure domain model: entities, state machines, plans, traces, and the
+//! structured error vocabulary. No I/O and no async runtime may appear here.
+
+pub mod error;
+pub mod operation;
+pub mod plan;
+pub mod trace;

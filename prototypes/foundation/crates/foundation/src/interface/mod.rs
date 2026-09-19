@@ -1,0 +1,408 @@
+//! Versioned, transport-neutral DTO boundary (prototype evidence for
+//! ticket #13). The Tauri adapter maps these 1:1 to commands/events; it adds
+//! no business logic. TypeScript mirrors in `src/native/types.ts` are
+//! hand-written for the prototype (repository-structure §9 default).
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::domain::error::StructuredError;
+use crate::domain::operation::{
+    AdapterKind, OperationRecord, OperationState, ReadKind, ReadResult,
+};
+use crate::domain::plan::{RawAdapterSpec, RawMethod, Scenario};
+use crate::domain::trace::{TraceEntry, TraceKind, TracePage};
+use crate::engine::{CancelOutcome, EngineEvent, StartRequest};
+
+/// Exact protocol handshake between bundled Interaction Layer and Native
+/// Core (architecture-plan B14): versions must match exactly; there is no
+/// compatibility matrix.
+pub const PROTOCOL_VERSION: u32 = 1;
+pub const CORE_IDENTITY: &str = "blockchainkit-foundation-prototype";
+pub const CAPABILITY_ACCOUNT_INSPECTION: &str = "account-inspection";
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HandshakeDto {
+    pub protocol: u32,
+    pub core: String,
+    pub capabilities: Vec<String>,
+}
+
+pub fn handshake() -> HandshakeDto {
+    HandshakeDto {
+        protocol: PROTOCOL_VERSION,
+        core: CORE_IDENTITY.to_string(),
+        capabilities: vec![CAPABILITY_ACCOUNT_INSPECTION.to_string()],
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Start request
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum MethodDto {
+    ChainId,
+    Balance { address: String },
+    TransactionCount { address: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ScenarioDto {
+    Success {
+        delay_ms: u64,
+        value_hex: String,
+        chain_id: String,
+    },
+    RpcError {
+        delay_ms: u64,
+        code: i64,
+        message: String,
+        chain_id: String,
+    },
+    Malformed {
+        delay_ms: u64,
+        body: String,
+        chain_id: String,
+    },
+    Hang {
+        chain_id: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum AdapterDto {
+    Fake {
+        scenario: ScenarioDto,
+    },
+    JsonRpc {
+        endpoint: String,
+        credential_ref: Option<String>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StartDto {
+    pub request_id: String,
+    pub adapter: AdapterDto,
+    pub method: MethodDto,
+    pub expected_network: Option<String>,
+    pub source_operation_id: Option<i64>,
+}
+
+impl From<ScenarioDto> for Scenario {
+    fn from(dto: ScenarioDto) -> Self {
+        match dto {
+            ScenarioDto::Success {
+                delay_ms,
+                value_hex,
+                chain_id,
+            } => Scenario::Success {
+                delay_ms,
+                value_hex,
+                chain_id,
+            },
+            ScenarioDto::RpcError {
+                delay_ms,
+                code,
+                message,
+                chain_id,
+            } => Scenario::RpcError {
+                delay_ms,
+                code,
+                message,
+                chain_id,
+            },
+            ScenarioDto::Malformed {
+                delay_ms,
+                body,
+                chain_id,
+            } => Scenario::Malformed {
+                delay_ms,
+                body,
+                chain_id,
+            },
+            ScenarioDto::Hang { chain_id } => Scenario::Hang { chain_id },
+        }
+    }
+}
+
+impl From<Scenario> for ScenarioDto {
+    fn from(scenario: Scenario) -> Self {
+        match scenario {
+            Scenario::Success {
+                delay_ms,
+                value_hex,
+                chain_id,
+            } => ScenarioDto::Success {
+                delay_ms,
+                value_hex,
+                chain_id,
+            },
+            Scenario::RpcError {
+                delay_ms,
+                code,
+                message,
+                chain_id,
+            } => ScenarioDto::RpcError {
+                delay_ms,
+                code,
+                message,
+                chain_id,
+            },
+            Scenario::Malformed {
+                delay_ms,
+                body,
+                chain_id,
+            } => ScenarioDto::Malformed {
+                delay_ms,
+                body,
+                chain_id,
+            },
+            Scenario::Hang { chain_id } => ScenarioDto::Hang { chain_id },
+        }
+    }
+}
+
+/// Map the wire form to the engine request. Shape mapping only — semantic
+/// validation belongs to the engine (code-constraints §3).
+pub fn start_request_from_dto(dto: StartDto) -> StartRequest {
+    let adapter = match dto.adapter {
+        AdapterDto::Fake { scenario } => RawAdapterSpec::Fake {
+            scenario: scenario.into(),
+        },
+        AdapterDto::JsonRpc {
+            endpoint,
+            credential_ref,
+        } => RawAdapterSpec::JsonRpc {
+            endpoint,
+            credential_ref,
+        },
+    };
+    let method = match dto.method {
+        MethodDto::ChainId => RawMethod::ChainId,
+        MethodDto::Balance { address } => RawMethod::Balance { address },
+        MethodDto::TransactionCount { address } => RawMethod::TransactionCount { address },
+    };
+    StartRequest {
+        request_id: dto.request_id,
+        adapter,
+        method,
+        expected_network: dto.expected_network,
+        source_operation_id: dto
+            .source_operation_id
+            .map(crate::domain::operation::OperationId),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Results
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ArtifactDto {
+    pub id: i64,
+    pub sha256: String,
+    pub size: u64,
+    pub kind: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReadResultDto {
+    pub kind: String,
+    pub value: String,
+    pub raw_size: u64,
+    pub artifact: Option<ArtifactDto>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SourceLineDto {
+    pub origin: String,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ErrorDto {
+    pub code: String,
+    pub message: String,
+    pub detail: Value,
+    pub sources: Vec<SourceLineDto>,
+}
+
+impl ErrorDto {
+    /// Wire form of any engine failure. `code` is a stable string; control
+    /// flow may key on it, rendering never parses `message`.
+    pub fn from_structured(error: &StructuredError) -> Self {
+        Self {
+            code: serde_json::to_value(error.code)
+                .ok()
+                .and_then(|value| value.as_str().map(str::to_string))
+                .unwrap_or_else(|| "unknown".to_string()),
+            message: error.message.clone(),
+            detail: error.detail.clone(),
+            sources: error
+                .sources
+                .iter()
+                .map(|line| SourceLineDto {
+                    origin: line.origin.clone(),
+                    text: line.text.clone(),
+                })
+                .collect(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OperationDto {
+    pub id: i64,
+    pub request_id: String,
+    pub plan_digest: String,
+    pub plan_snapshot: Value,
+    pub state: String,
+    pub effect_class: String,
+    pub adapter_kind: String,
+    pub observed_chain_id: Option<String>,
+    pub result: Option<ReadResultDto>,
+    pub error: Option<ErrorDto>,
+    pub source_operation_id: Option<i64>,
+    pub last_event_seq: i64,
+    pub created_at_ms: i64,
+    pub updated_at_ms: i64,
+}
+
+pub fn operation_dto(record: &OperationRecord) -> OperationDto {
+    OperationDto {
+        id: record.id.0,
+        request_id: record.request_id.clone(),
+        plan_digest: record.plan_digest.clone(),
+        plan_snapshot: record.plan_snapshot.clone(),
+        state: record.state.as_str().to_string(),
+        effect_class: record.effect_class.as_str().to_string(),
+        adapter_kind: record.adapter_kind.as_str().to_string(),
+        observed_chain_id: record.observed_chain_id.clone(),
+        result: record.result.as_ref().map(read_result_dto),
+        error: record.error.as_ref().map(ErrorDto::from_structured),
+        source_operation_id: record.source_operation_id.map(|op| op.0),
+        last_event_seq: record.last_event_seq,
+        created_at_ms: record.created_at_ms,
+        updated_at_ms: record.updated_at_ms,
+    }
+}
+
+fn read_result_dto(result: &ReadResult) -> ReadResultDto {
+    ReadResultDto {
+        kind: match result.kind {
+            ReadKind::ChainId => "chain_id",
+            ReadKind::Balance => "balance",
+            ReadKind::TransactionCount => "transaction_count",
+        }
+        .to_string(),
+        value: result.value.clone(),
+        raw_size: result.raw_size,
+        artifact: result.artifact.as_ref().map(|artifact| ArtifactDto {
+            id: artifact.id,
+            sha256: artifact.sha256.clone(),
+            size: artifact.size,
+            kind: artifact.kind.clone(),
+        }),
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CancelDto {
+    pub operation: OperationDto,
+    pub applied: bool,
+    pub already_requested: bool,
+    pub already_terminal: bool,
+}
+
+pub fn cancel_dto(outcome: &CancelOutcome) -> CancelDto {
+    match outcome {
+        CancelOutcome::Applied(record) => CancelDto {
+            operation: operation_dto(record),
+            applied: true,
+            already_requested: false,
+            already_terminal: false,
+        },
+        CancelOutcome::AlreadyRequested(record) => CancelDto {
+            operation: operation_dto(record),
+            applied: false,
+            already_requested: true,
+            already_terminal: false,
+        },
+        CancelOutcome::AlreadyTerminal(record) => CancelDto {
+            operation: operation_dto(record),
+            applied: false,
+            already_requested: false,
+            already_terminal: true,
+        },
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TraceEntryDto {
+    pub seq: i64,
+    pub at_ms: i64,
+    pub kind: String,
+    pub detail: Value,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TracePageDto {
+    pub operation_id: i64,
+    pub entries: Vec<TraceEntryDto>,
+    pub next_after: Option<i64>,
+}
+
+pub fn trace_page_dto(page: &TracePage) -> TracePageDto {
+    TracePageDto {
+        operation_id: page.operation_id.0,
+        entries: page
+            .entries
+            .iter()
+            .map(|entry: &TraceEntry| TraceEntryDto {
+                seq: entry.seq,
+                at_ms: entry.at_ms,
+                kind: entry.kind.as_str().to_string(),
+                detail: entry.detail.clone(),
+            })
+            .collect(),
+        next_after: page.next_after,
+    }
+}
+
+/// Bounded notification; the durable journal is authoritative. Clients
+/// rebuild from snapshots + sequence cursors after any loss.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EngineEventDto {
+    pub operation_id: i64,
+    pub seq: i64,
+    pub state: String,
+}
+
+pub fn engine_event_dto(event: &EngineEvent) -> EngineEventDto {
+    EngineEventDto {
+        operation_id: event.operation.0,
+        seq: event.seq,
+        state: event.state.as_str().to_string(),
+    }
+}
+
+/// Adapter kind label used by the UI to explain which adapter family a
+/// record came from.
+pub fn adapter_kind_label(kind: AdapterKind) -> &'static str {
+    kind.as_str()
+}
+
+/// Re-export the state string helper for the Tauri adapter's state mapping.
+pub fn state_label(state: OperationState) -> &'static str {
+    state.as_str()
+}
+
+// TraceKind string is needed by contract fixtures; expose it for tests.
+pub fn trace_kind_label(kind: TraceKind) -> &'static str {
+    kind.as_str()
+}

@@ -1,0 +1,26 @@
+{
+  "adapter_kind": "fake",
+  "created_at_ms": 1000,
+  "effect_class": "read",
+  "error": null,
+  "id": 7,
+  "observed_chain_id": "0x1",
+  "plan_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "plan_snapshot": {
+    "adapter_kind": "fake",
+    "endpoint": "fake://success",
+    "expected_network": null,
+    "method": "chain_id"
+  },
+  "request_id": "req-0001",
+  "result": {
+    "artifact": null,
+    "kind": "chain_id",
+    "raw_size": 37,
+    "value": "0x1"
+  },
+  "source_operation_id": null,
+  "last_event_seq": 4,
+  "state": "succeeded",
+  "updated_at_ms": 2000
+}

@@ -1,0 +1,187 @@
+//! Thin Tauri Adapter and composition root (code-constraints §2): command
+//! entry, DTO mapping, event forwarding, and dependency assembly only. No
+//! business transitions, queries, or event numbering live here.
+
+#![forbid(unsafe_code)]
+
+use std::sync::Arc;
+
+use foundation::adapters::credentials::SessionCredentialVault;
+use foundation::adapters::factory::DefaultChainFactory;
+use foundation::adapters::store::SqliteStore;
+use foundation::domain::error::StructuredError;
+use foundation::domain::operation::OperationId;
+use foundation::engine::{Engine, EngineConfig};
+use foundation::interface::{
+    self, CancelDto, EngineEventDto, ErrorDto, HandshakeDto, OperationDto, StartDto, TracePageDto,
+};
+use tauri::{Emitter, Manager};
+use tokio::sync::broadcast;
+
+const ENGINE_EVENT: &str = "engine://operation";
+/// Emitted when the bounded event channel lags; the client then rebuilds
+/// from authoritative snapshots instead of trusting the stream.
+const ENGINE_RESYNC: &str = "engine://resync";
+
+struct AppState {
+    engine: Arc<Engine>,
+}
+
+pub fn run() -> tauri::Result<()> {
+    tauri::Builder::default()
+        .setup(|app| {
+            let data_dir = app.path().app_local_data_dir()?.join("records");
+            let engine = tauri::async_runtime::block_on(async move {
+                let store =
+                    SqliteStore::open(&data_dir).map_err(foundation::engine::storage_error)?;
+                Engine::open(
+                    Arc::new(store),
+                    Arc::new(DefaultChainFactory),
+                    Arc::new(SessionCredentialVault::bounded(128, 16 * 1024)),
+                    EngineConfig::prototype(),
+                )
+                .await
+            })?;
+            app.manage(AppState {
+                engine: engine.clone(),
+            });
+
+            // Forward bounded engine notifications; the durable journal stays
+            // authoritative and the client rebuilds on any loss.
+            let app_handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                let mut events = engine.subscribe();
+                loop {
+                    match events.recv().await {
+                        Ok(event) => {
+                            let dto: EngineEventDto = interface::engine_event_dto(&event);
+                            if app_handle.emit(ENGINE_EVENT, &dto).is_err() {
+                                eprintln!("event=tauri_emit_failed channel=operation");
+                            }
+                        }
+                        Err(broadcast::error::RecvError::Lagged(missed)) => {
+                            eprintln!("event=engine_channel_lagged missed={missed}");
+                            if app_handle.emit(ENGINE_RESYNC, ()).is_err() {
+                                eprintln!("event=tauri_emit_failed channel=resync");
+                            }
+                        }
+                        Err(broadcast::error::RecvError::Closed) => break,
+                    }
+                }
+            });
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            handshake,
+            import_connection_credential,
+            revoke_connection_credential,
+            start_account_inspection,
+            cancel_operation,
+            get_operation,
+            list_operations,
+            get_trace_page
+        ])
+        .run(tauri::generate_context!())
+}
+
+fn structured_to_dto(error: StructuredError) -> ErrorDto {
+    ErrorDto::from_structured(&error)
+}
+
+#[tauri::command]
+fn handshake() -> Result<HandshakeDto, ErrorDto> {
+    Ok(interface::handshake())
+}
+
+#[tauri::command]
+async fn import_connection_credential(
+    state: tauri::State<'_, AppState>,
+    credential: String,
+) -> Result<String, ErrorDto> {
+    state
+        .engine
+        .import_connection_credential(credential)
+        .await
+        .map_err(structured_to_dto)
+}
+
+#[tauri::command]
+async fn revoke_connection_credential(
+    state: tauri::State<'_, AppState>,
+    credential_ref: String,
+) -> Result<(), ErrorDto> {
+    state
+        .engine
+        .revoke_connection_credential(&credential_ref)
+        .await
+        .map_err(structured_to_dto)
+}
+
+#[tauri::command]
+async fn start_account_inspection(
+    state: tauri::State<'_, AppState>,
+    request: StartDto,
+) -> Result<OperationDto, ErrorDto> {
+    let request = interface::start_request_from_dto(request);
+    let record = state
+        .engine
+        .start_account_inspection(request)
+        .await
+        .map_err(structured_to_dto)?;
+    Ok(interface::operation_dto(&record))
+}
+
+#[tauri::command]
+async fn cancel_operation(
+    state: tauri::State<'_, AppState>,
+    operation_id: i64,
+) -> Result<CancelDto, ErrorDto> {
+    let outcome = state
+        .engine
+        .cancel(OperationId(operation_id))
+        .await
+        .map_err(structured_to_dto)?;
+    Ok(interface::cancel_dto(&outcome))
+}
+
+#[tauri::command]
+async fn get_operation(
+    state: tauri::State<'_, AppState>,
+    operation_id: i64,
+) -> Result<Option<OperationDto>, ErrorDto> {
+    let record = state
+        .engine
+        .get_operation(OperationId(operation_id))
+        .await
+        .map_err(structured_to_dto)?;
+    Ok(record.as_ref().map(interface::operation_dto))
+}
+
+#[tauri::command]
+async fn list_operations(
+    state: tauri::State<'_, AppState>,
+    after_id: Option<i64>,
+    limit: Option<u32>,
+) -> Result<Vec<OperationDto>, ErrorDto> {
+    let records = state
+        .engine
+        .list_operations(after_id.map(OperationId), limit.unwrap_or(0))
+        .await
+        .map_err(structured_to_dto)?;
+    Ok(records.iter().map(interface::operation_dto).collect())
+}
+
+#[tauri::command]
+async fn get_trace_page(
+    state: tauri::State<'_, AppState>,
+    operation_id: i64,
+    after_seq: Option<i64>,
+    limit: Option<u32>,
+) -> Result<Option<TracePageDto>, ErrorDto> {
+    let page = state
+        .engine
+        .trace_page(OperationId(operation_id), after_seq, limit.unwrap_or(0))
+        .await
+        .map_err(structured_to_dto)?;
+    Ok(page.as_ref().map(interface::trace_page_dto))
+}

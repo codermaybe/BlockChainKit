@@ -10,6 +10,8 @@ update.md
 
 # testing
 /coverage
+/target
+**/target
 
 # production
 /build
@@ -26,4 +28,4 @@ npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 
-/docs
+/docs/

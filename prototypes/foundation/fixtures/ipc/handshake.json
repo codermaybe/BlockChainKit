@@ -1,0 +1,7 @@
+{
+  "capabilities": [
+    "account-inspection"
+  ],
+  "core": "blockchainkit-foundation-prototype",
+  "protocol": 1
+}

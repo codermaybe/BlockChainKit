@@ -1,12 +1,11 @@
 import { Input, Button, Select, message, Card, Space, Typography } from "antd";
 import { useMemo, useState } from "react";
 import { ethers } from "ethers";
-import { createJsonRpcProvider, probeProvider } from "../../../../services/evm/providerFactory";
-import { callFunction, getReadContract } from "../../../../services/evm/contractService.js";
 import { LOG_CATEGORY } from "../../../../config/categories.js";
 import { useChainRpc } from "../../../../hooks/useChainRpc.js";
 import { useI18n } from "../../../../lib/i18n.jsx";
 import { useTaskLog } from "../../../../state/TaskLogContext";
+import { formatNativeUnits, startAccountInspection, waitForOperation } from "../../../../native/client.js";
 import ChainRpcSelector from "../../../shared/ChainRpcSelector.jsx";
 
 const { Text } = Typography;
@@ -94,21 +93,25 @@ export default function GetBalanceByContract() {
     });
 
     try {
-      const { provider } = createJsonRpcProvider(chain.chainKey, chain.rpc, true);
-      await probeProvider(provider);
-      const contract = getReadContract(chain.chainKey, contractAddress, JSON.parse(contractAbi), chain.rpc);
-      const result = await callFunction({
-        contract,
-        fnName: selectedFunction,
-        params: [targetAddress],
+      const iface = new ethers.Interface(JSON.parse(contractAbi));
+      const fragment = iface.getFunction(selectedFunction);
+      const operation = await startAccountInspection({
+        endpoint: chain.rpc,
+        expectedNetwork: String(chain.chainId),
+        method: "contract_call",
+        to: contractAddress,
+        abi: contractAbi,
+        functionName: fragment.name,
+        args: [targetAddress],
       });
-      const formatted = ethers.formatUnits(result, 18);
+      const completed = await waitForOperation(operation);
+      const formatted = formatNativeUnits(completed.result?.value, 18);
       setBalance(formatted);
       addLog({
         level: "success",
         category: LOG_CATEGORY.CONTRACT,
         message: text.logSuccess,
-        meta: { chainKey: chain.chainKey, result: formatted },
+        meta: { chainKey: chain.chainKey, result: formatted, operationId: completed.id },
       });
       message.success(text.querySuccess);
     } catch (error) {

@@ -1,11 +1,10 @@
 import { useState } from "react";
-import { ethers } from "ethers";
 import { Alert, Button, Card, Input, Space, Typography, message } from "antd";
-import { createJsonRpcProvider, probeProvider } from "../../../../services/evm/providerFactory";
 import { LOG_CATEGORY } from "../../../../config/categories.js";
 import { useChainRpc } from "../../../../hooks/useChainRpc.js";
 import { useI18n } from "../../../../lib/i18n.jsx";
 import { useTaskLog } from "../../../../state/TaskLogContext";
+import { formatNativeUnits, inspectAccount, startAccountInspection, waitForOperation } from "../../../../native/client.js";
 import ChainRpcSelector from "../../../shared/ChainRpcSelector.jsx";
 
 const { Text } = Typography;
@@ -70,8 +69,12 @@ export default function GetBalanceByEther() {
 
   const checkRpcStatus = async () => {
     try {
-      const { provider } = createJsonRpcProvider(chain.chainKey, chain.rpc, true);
-      await probeProvider(provider);
+      const operation = await startAccountInspection({
+        endpoint: chain.rpc,
+        expectedNetwork: String(chain.chainId),
+        method: "chain_id",
+      });
+      await waitForOperation(operation);
       setRpcStatus("available");
       return true;
     } catch {
@@ -81,11 +84,6 @@ export default function GetBalanceByEther() {
   };
 
   const getBalance = async () => {
-    if (!ethers.isAddress(walletAddress)) {
-      message.error(text.invalidAddress);
-      return;
-    }
-
     setIsLoading(true);
     addLog({
       level: "info",
@@ -95,21 +93,25 @@ export default function GetBalanceByEther() {
     });
 
     try {
-      const { provider, chain: chainInfo } = createJsonRpcProvider(chain.chainKey, chain.rpc, true);
-      await probeProvider(provider);
+      const completed = await inspectAccount({
+        endpoint: chain.rpc,
+        address: walletAddress,
+        expectedNetwork: String(chain.chainId),
+      });
       setRpcStatus("available");
-      const [rawBalance, txCount] = await Promise.all([
-        provider.getBalance(walletAddress),
-        provider.getTransactionCount(walletAddress),
-      ]);
-      const value = ethers.formatEther(rawBalance);
-      setBalance(`${value} ${chainInfo.symbol}`);
-      setNonce(txCount);
+      const value = formatNativeUnits(completed.balance.result?.value, 18);
+      setBalance(`${value} ${chain.symbol}`);
+      setNonce(BigInt(completed.nonce.result?.value || "0x0").toString());
       addLog({
         level: "success",
         category: LOG_CATEGORY.EVM_BALANCE,
         message: text.logSuccess,
-        meta: { chainKey: chain.chainKey, walletAddress, balance: value, nonce: txCount },
+        meta: {
+          chainKey: chain.chainKey,
+          walletAddress,
+          balance: value,
+          operationIds: [completed.balance.id, completed.nonce.id],
+        },
       });
       message.success(text.querySuccess);
     } catch (error) {
