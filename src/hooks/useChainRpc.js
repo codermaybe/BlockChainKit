@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { EVM_CHAIN_OPTIONS } from "../config/chainRegistry";
+import { EVM_CHAIN_OPTIONS, getEvmChainByKey } from "../config/chainRegistry";
 import { useAppSettings } from "../state/AppSettingsContext";
 
 export function useChainRpc() {
@@ -29,9 +29,12 @@ export function useChainRpc() {
     settings.setEvmRpcOverride(chainKey, value);
   };
 
+  const selectedChain = getEvmChainByKey(chainKey);
   return {
     chainKey,
-    rpc,
+    rpc: settings.getResolvedEvmRpc(chainKey, rpc),
+    chainId: selectedChain.chainId,
+    symbol: selectedChain.symbol,
     chainOptions: EVM_CHAIN_OPTIONS,
     onChangeChain,
     onChangeRpc,

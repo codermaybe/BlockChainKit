@@ -10,14 +10,14 @@ export function startAccountInspection({ endpoint, address, expectedNetwork = nu
   const methodPayload = method === "chain_id"
     ? { kind: "chain_id" }
     : method === "contract_call"
-      ? { kind: "contract_call", to, abi, function: functionName, args }
+      ? { kind: "contract_call", to, abi: typeof abi === "string" ? abi : JSON.stringify(abi), function: functionName, args }
       : { kind: method, address };
   return invoke("start_account_inspection", {
     request: {
       request_id: globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random()}`,
       adapter: { kind: "json_rpc", endpoint, credential_ref: null },
       method: methodPayload,
-      expected_network: expectedNetwork,
+      expected_network: expectedNetwork == null || expectedNetwork === "" ? null : `0x${BigInt(expectedNetwork).toString(16)}`,
       source_operation_id: null,
     },
   });
@@ -48,6 +48,23 @@ export function rpcRead({ endpoint, method, params = [] }) {
 
 export function sendEvmTransaction(request) {
   return invoke("send_evm_transaction", request);
+}
+
+// Transitional receipt projection until the Rust Write lifecycle owns reconciliation.
+// A timeout or lost response never proves that a submitted transaction failed.
+export async function waitForTransactionReceipt({ endpoint, txHash, attempts = 60, intervalMs = 1000 }) {
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    let receipt;
+    try {
+      receipt = await rpcRead({ endpoint, method: "eth_getTransactionReceipt", params: [txHash] });
+    } catch {
+      return { status: "pending", txHash };
+    }
+    if (receipt?.status === "0x1") return { status: "succeeded", txHash, receipt };
+    if (receipt?.status === "0x0") return { status: "failed", txHash, receipt };
+    if (attempt + 1 < attempts) await new Promise((resolve) => setTimeout(resolve, intervalMs));
+  }
+  return { status: "pending", txHash };
 }
 
 export async function rebuildOperationSnapshot({ afterId = null, limit = 100 } = {}) {

@@ -14,8 +14,8 @@
 | 阶段 | 状态 | 交付及完成条件 |
 |---|---|---|
 | M00 计划与提交边界 | DONE | 持久化本计划；选择性跟踪文档；本地 .env 停止跟踪并保留磁盘文件；明确检查 staged diff |
-| M01 接线与基线 | IN_PROGRESS | 默认 RPC 与网络标识一致；ABI JSON/重载/多返回值完整；无回执不显示成功；补齐 IPC fixtures；离线前后端检查 |
-| M02 秘密与写入生命周期 | BLOCKED（依赖 M01） | Rust 会话身份；Native prepare/fees/nonce/ABI；冻结计划；持久化 broadcast intent；最多一次广播；不确定结果与显式 reconcile；重复/崩溃/秘密扫描 |
+| M01 接线与基线 | DONE | 默认 RPC 与网络标识一致；ABI JSON/重载/多返回值完整；无回执不显示成功；补齐 IPC fixtures；离线前后端检查 |
+| M02 秘密与写入生命周期 | IN_PROGRESS | Rust 会话身份；Native prepare/fees/nonce/ABI；冻结计划；持久化 broadcast intent；最多一次广播；不确定结果与显式 reconcile；重复/崩溃/秘密扫描 |
 | M03 Operation/Batch/Observation | BLOCKED（依赖 M02） | UI 重建、取消、Trace；不可变 Batch 和子记录；Rust 有界调度与观察游标；删除执行旁路 |
 | M04 外部数据与 Solana | BLOCKED（依赖 M03） | Explorer 与 Solana HTTP 在 Rust；凭据与设置分离；原生网络身份；独立协议语义与离线 stub 验证 |
 | M05 依赖与旧入口收尾 | BLOCKED（依赖 M04） | 去掉 JS 链/密钥 SDK 权威调用；依架构移除不属于核心的旧密钥工具；统一用户可见失败/待确认状态 |
@@ -35,14 +35,19 @@
 - M00：计划与 staged diff 已核验；.env 仅从索引移除，磁盘文件存在；.env.example 只有空值；其他本地 docs/ 和工具配置仍忽略。
 - 上轮最小复现：默认 RPC 空、expected_network=undefined、预设 ABI JSON.parse SyntaxError。
 - 基线 cargo test --offline --locked：18 unit + 5 artifact 通过；contract_fixtures 的 5 个 golden 测试因缺失 fixtures/ipc/*.json 失败（其余 3 个通过）。前端检查仍进行中。
-- 最后已验证位置：计划与生产边界。
-- 下一精确动作：修复 useChainRpc/native client/ABI，补 IPC fixture 并执行针对性回归。
+- M00 本地提交：51069a2。
+- M01：默认 RPC/网络元数据、IPC ABI 序列化、human-readable ABI、重载选择、多返回值、回执 pending 语义已修复；fixtures/ipc 的 5 个文件恢复。
+- M01 验证：前端 lint 通过；5 文件/13 测试通过；Vite build 通过（4873 modules，仍有大 chunk 提示）；Rust 72 测试通过，1 live 测试未启用；Rust fmt/clippy(-D warnings) 通过；Tauri cargo check --offline --locked 通过。
+- Rust secret_scan 本机 bind 在沙箱内 PermissionDenied；同一套离线测试在批准的沙箱外执行后 6 项全部通过，未访问真实链。
+- 已新增 scripts/check-staged.js：必须提供精确 allowlist，拒绝本地配置/构建产物/数据库及已知凭据格式，最后执行 staged diff --check；仍需人工审阅内容。
+- 最后已验证位置：M01 生产接线与完整离线检查。
+- 下一精确动作：M02，Session Identity + Native prepare/execute/reconcile；写入广播前必须持久化 hash/intent，旧 Tauri 写入口在替代路径验证后删除。
 
 ---
 
 # 历史阶段图（SUPERSEDED，2026-10-06）
 
-状态：`ACTIVE`
+状态：`SUPERSEDED`
 计划前沿：Phase 01 详细可执行；Phase 02 以后只定义依赖和出口，等待原型证据后展开。
 
 本文件是唯一阶段状态表。阶段任务书不得自行改变阶段顺序；发现新依赖时先更新本图。

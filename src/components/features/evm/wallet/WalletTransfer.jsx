@@ -2,7 +2,7 @@ import { useState } from "react";
 import { ethers } from "ethers";
 import { Alert, Button, Card, Input, Space, Typography, message } from "antd";
 import { SendOutlined } from "@ant-design/icons";
-import { rpcRead, sendEvmTransaction, startAccountInspection, waitForOperation } from "../../../../native/client.js";
+import { rpcRead, sendEvmTransaction, startAccountInspection, waitForOperation, waitForTransactionReceipt } from "../../../../native/client.js";
 import { LOG_CATEGORY } from "../../../../config/categories.js";
 import { useChainRpc } from "../../../../hooks/useChainRpc.js";
 import { useSensitiveInput } from "../../../../hooks/useSensitiveInput.js";
@@ -32,6 +32,7 @@ const TEXT = {
     transferring: "转账中...",
     submit: "发起转账",
     txHash: "交易哈希",
+    pending: "交易已提交，结果待确认。请保留交易哈希并查询回执。",
   },
   en: {
     invalidPrivateKey: "Enter a valid private key",
@@ -52,6 +53,7 @@ const TEXT = {
     transferring: "Transferring...",
     submit: "Send Transfer",
     txHash: "Transaction Hash",
+    pending: "Transaction submitted; confirmation is pending. Keep the hash and check its receipt.",
   },
 };
 
@@ -65,6 +67,7 @@ export default function WalletTransfer() {
   const [amount, setAmount] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [txHash, setTxHash] = useState("");
+  const [txStatus, setTxStatus] = useState("");
 
   const validateInputs = () => {
     if (!privateKey.value || privateKey.value.length < 64) {
@@ -87,6 +90,7 @@ export default function WalletTransfer() {
 
     setIsLoading(true);
     setTxHash("");
+    setTxStatus("");
     addLog({
       level: "info",
       category: LOG_CATEGORY.WALLET_TRANSFER,
@@ -124,18 +128,19 @@ export default function WalletTransfer() {
         input: "0x",
       });
 
-      message.loading({ content: text.processing, key: "tx", duration: 0 });
-      for (let attempt = 0; attempt < 60; attempt += 1) {
-        const receipt = await rpcRead({ endpoint: chain.rpc, method: "eth_getTransactionReceipt", params: [txHash] });
-        if (receipt) {
-          if (receipt.status === "0x0") throw new Error(text.failed);
-          break;
-        }
-        await new Promise((resolve) => setTimeout(resolve, 1000));
-      }
-      message.destroy("tx");
-      message.success(text.success);
       setTxHash(txHash);
+      setTxStatus("pending");
+      message.loading({ content: text.processing, key: "tx", duration: 0 });
+      const outcome = await waitForTransactionReceipt({ endpoint: chain.rpc, txHash });
+      setTxStatus(outcome.status);
+      message.destroy("tx");
+      if (outcome.status === "failed") throw new Error(text.failed);
+      if (outcome.status === "pending") {
+        addLog({ level: "warning", category: LOG_CATEGORY.WALLET_TRANSFER, message: text.pending, meta: { txHash } });
+        message.warning(text.pending);
+        return;
+      }
+      message.success(text.success);
       addLog({
         level: "success",
         category: LOG_CATEGORY.WALLET_TRANSFER,
@@ -152,6 +157,7 @@ export default function WalletTransfer() {
       });
       message.error(`${text.failed}: ${errorMsg}`);
     } finally {
+      message.destroy("tx");
       setIsLoading(false);
     }
   };
@@ -197,6 +203,7 @@ export default function WalletTransfer() {
             {text.txHash}: {txHash}
           </Text>
         )}
+        {txStatus && <Alert type={txStatus === "succeeded" ? "success" : txStatus === "failed" ? "error" : "warning"} title={txStatus === "succeeded" ? text.success : txStatus === "failed" ? text.failed : text.pending} />}
       </Space>
     </Card>
   );

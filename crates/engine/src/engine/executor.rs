@@ -3,8 +3,7 @@
 
 use std::sync::Arc;
 
-use alloy_dyn_abi::{FunctionExt, JsonAbiExt, Specifier};
-use alloy_json_abi::JsonAbi;
+use crate::adapters::evm_abi::{decode_contract_result, encode_contract_call};
 use serde_json::json;
 
 use crate::domain::error::{ErrorCode, StructuredError, error};
@@ -651,120 +650,6 @@ fn read_kind_of(method: &InspectionMethod) -> ReadKind {
     }
 }
 
-fn encode_contract_call(
-    abi_json: &str,
-    function_name: &str,
-    args: &[String],
-) -> Result<String, StructuredError> {
-    let abi = JsonAbi::from_json_str(abi_json).map_err(|reason| {
-        error(
-            ErrorCode::InvalidRequest,
-            "contract ABI is not valid JSON ABI",
-            json!({ "reason": reason.to_string() }),
-        )
-    })?;
-    let function = abi
-        .functions
-        .get(function_name)
-        .and_then(|functions| functions.first())
-        .ok_or_else(|| {
-            error(
-                ErrorCode::InvalidRequest,
-                "contract function was not found in ABI",
-                json!({ "function": function_name }),
-            )
-        })?;
-    if function.inputs.len() != args.len() {
-        return Err(error(
-            ErrorCode::InvalidRequest,
-            "contract argument count does not match ABI",
-            json!({ "expected": function.inputs.len(), "actual": args.len() }),
-        ));
-    }
-    let values = function
-        .inputs
-        .iter()
-        .zip(args)
-        .map(|(param, value)| {
-            let ty = param.resolve().map_err(|reason| {
-                error(
-                    ErrorCode::InvalidRequest,
-                    "contract ABI type is invalid",
-                    json!({ "reason": reason.to_string() }),
-                )
-            })?;
-            ty.coerce_str(value).map_err(|reason| {
-                error(
-                    ErrorCode::InvalidRequest,
-                    "contract argument is invalid",
-                    json!({ "reason": reason.to_string() }),
-                )
-            })
-        })
-        .collect::<Result<Vec<_>, StructuredError>>()?;
-    let encoded = function.abi_encode_input(&values).map_err(|reason| {
-        error(
-            ErrorCode::InvalidRequest,
-            "contract arguments could not be ABI encoded",
-            json!({ "reason": reason.to_string() }),
-        )
-    })?;
-    Ok(format!("0x{}", hex::encode(encoded)))
-}
-
-fn decode_contract_result(
-    abi_json: &str,
-    function_name: &str,
-    encoded: &str,
-) -> Result<String, StructuredError> {
-    let abi = JsonAbi::from_json_str(abi_json).map_err(|reason| {
-        error(
-            ErrorCode::InvalidRequest,
-            "contract ABI is not valid JSON ABI",
-            json!({ "reason": reason.to_string() }),
-        )
-    })?;
-    let function = abi
-        .functions
-        .get(function_name)
-        .and_then(|items| items.first())
-        .ok_or_else(|| {
-            error(
-                ErrorCode::InvalidRequest,
-                "contract function was not found in ABI",
-                json!({ "function": function_name }),
-            )
-        })?;
-    let bytes = hex::decode(encoded.strip_prefix("0x").unwrap_or(encoded)).map_err(|reason| {
-        error(
-            ErrorCode::InvalidRequest,
-            "contract response is not valid hex",
-            json!({ "reason": reason.to_string() }),
-        )
-    })?;
-    let values = function.abi_decode_output(&bytes).map_err(|reason| {
-        error(
-            ErrorCode::InvalidRequest,
-            "contract response could not be ABI decoded",
-            json!({ "reason": reason.to_string() }),
-        )
-    })?;
-    let Some(value) = values.first() else {
-        return Ok(format!("0x{}", hex::encode(bytes)));
-    };
-    Ok(match value {
-        alloy_dyn_abi::DynSolValue::Uint(value, _) => value.to_string(),
-        alloy_dyn_abi::DynSolValue::Int(value, _) => value.to_string(),
-        alloy_dyn_abi::DynSolValue::Bool(value) => value.to_string(),
-        alloy_dyn_abi::DynSolValue::Address(value) => {
-            format!("0x{}", hex::encode(value.as_slice()))
-        }
-        alloy_dyn_abi::DynSolValue::String(value) => value.clone(),
-        alloy_dyn_abi::DynSolValue::Bytes(value) => format!("0x{}", hex::encode(value)),
-        other => format!("{other:?}"),
-    })
-}
-
 /// Inline preview for oversized evidence, explicitly labelled and capped.
 fn preview(body: &str, cap: usize) -> String {
     let mut taken: String = body.chars().take(cap).collect();
@@ -784,39 +669,6 @@ fn bounded_detail_value(value: &serde_json::Value) -> serde_json::Value {
         })
     } else {
         value.clone()
-    }
-}
-
-#[cfg(test)]
-mod contract_call_tests {
-    use super::{decode_contract_result, encode_contract_call};
-
-    const BALANCE_OF_ABI: &str = r#"[
-        {"inputs":[{"internalType":"address","name":"owner","type":"address"}],
-         "name":"balanceOf","outputs":[{"internalType":"uint256","name":"","type":"uint256"}],
-         "stateMutability":"view","type":"function"}
-    ]"#;
-
-    #[test]
-    fn encodes_contract_arguments_using_json_abi() {
-        let encoded = encode_contract_call(
-            BALANCE_OF_ABI,
-            "balanceOf",
-            &["0x000000000000000000000000000000000000dEaD".to_string()],
-        )
-        .expect("valid ABI call");
-        assert_eq!(
-            encoded,
-            "0x70a08231000000000000000000000000000000000000000000000000000000000000dead"
-        );
-    }
-
-    #[test]
-    fn decodes_uint256_contract_result_to_decimal() {
-        let encoded = format!("0x{:064x}", 42u64);
-        let decoded = decode_contract_result(BALANCE_OF_ABI, "balanceOf", &encoded)
-            .expect("valid ABI result");
-        assert_eq!(decoded, "42");
     }
 }
 
@@ -953,4 +805,37 @@ fn chain_error_to_structured(call_error: &ChainCallError) -> StructuredError {
         ChainCallError::Internal { .. } => "adapter construction or invariant failure".into(),
     };
     structured.with_source("chain_adapter", source)
+}
+
+#[cfg(test)]
+mod contract_call_tests {
+    use super::{decode_contract_result, encode_contract_call};
+
+    const BALANCE_OF_ABI: &str = r#"[
+        {"inputs":[{"internalType":"address","name":"owner","type":"address"}],
+         "name":"balanceOf","outputs":[{"internalType":"uint256","name":"","type":"uint256"}],
+         "stateMutability":"view","type":"function"}
+    ]"#;
+
+    #[test]
+    fn encodes_contract_arguments_using_json_abi() {
+        let encoded = encode_contract_call(
+            BALANCE_OF_ABI,
+            "balanceOf",
+            &["0x000000000000000000000000000000000000dEaD".to_string()],
+        )
+        .expect("valid ABI call");
+        assert_eq!(
+            encoded,
+            "0x70a08231000000000000000000000000000000000000000000000000000000000000dead"
+        );
+    }
+
+    #[test]
+    fn decodes_uint256_contract_result_to_decimal() {
+        let encoded = format!("0x{:064x}", 42u64);
+        let decoded = decode_contract_result(BALANCE_OF_ABI, "balanceOf", &encoded)
+            .expect("valid ABI result");
+        assert_eq!(decoded, "42");
+    }
 }

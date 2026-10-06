@@ -1,0 +1,13 @@
+{
+  "code": "rpc_rejected",
+  "message": "the node rejected the call",
+  "detail": {
+    "code": -32000
+  },
+  "sources": [
+    {
+      "origin": "alloy",
+      "text": "classified by variant"
+    }
+  ]
+}

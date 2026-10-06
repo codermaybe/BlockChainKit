@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { ERC20_MIN_ABI } from '../../config/abis';
 import { parseAbi } from './abiService';
 

@@ -15,6 +15,7 @@
   "dependencies": {
     "@ant-design/icons": "^6.3.2",
     "@solana/web3.js": "1.95.4",
+    "@tauri-apps/api": "^2.11.1",
     "@testing-library/jest-dom": "^6.9.1",
     "@testing-library/react": "^16.3.2",
     "antd": "^6.4.3",
@@ -34,6 +35,7 @@
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
     "lint": "eslint src --ext .js,.jsx",
+    "check:staged": "node scripts/check-staged.js",
     "lint:fix": "eslint src --ext .js,.jsx --fix",
     "verify:ci": "npm ci --ignore-scripts && npm run lint && npm test && npm run build:vite",
     "prepare": "husky",

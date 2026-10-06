@@ -1,6 +1,7 @@
 //! Adapter implementations of the engine's ports.
 
 pub mod credentials;
+pub mod evm_abi;
 pub mod evmjson;
 pub mod factory;
 pub mod fake;

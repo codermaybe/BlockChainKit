@@ -1,8 +1,8 @@
 # Native Core 开发计划入口
 
 状态：`IN_PROGRESS`
-当前阶段：M01 — 生产接线与验证基线。
-下一动作：修复默认 RPC、网络标识、ABI 边界、交易结果误报和缺失契约 fixture。
+当前阶段：M02 — 会话身份与写入生命周期。
+下一动作：实现 Rust Session Identity、固定写入计划、广播唯一性与显式 reconciliation。
 
 2026-10-06：用户授权按审计结果继续生产迁移并按阶段创建本地 Git 提交。旧有“迁移 DONE”结论撤回；当前可验证事实和验收条件见 implementation-map.md。
 

@@ -1,0 +1,16 @@
+{
+  "operation_id": 7,
+  "entries": [
+    {
+      "seq": 1,
+      "at_ms": 1500,
+      "kind": "identity_probed",
+      "detail": {
+        "observed_chain_id": "0x1",
+        "expected_network": null,
+        "matches": true
+      }
+    }
+  ],
+  "next_after": 1
+}

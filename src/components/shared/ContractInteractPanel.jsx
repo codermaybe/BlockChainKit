@@ -144,7 +144,7 @@ export default function ContractInteractPanel({ presets = CONTRACT_PRESETS }) {
           method: "contract_call",
           to: contractAddress,
           abi: abiInput,
-          functionName: selectedFunction.name,
+          functionName: selectedFunction.signature,
           args: params,
         });
         const completed = await waitForOperation(operation);
@@ -152,7 +152,7 @@ export default function ContractInteractPanel({ presets = CONTRACT_PRESETS }) {
       } else {
         const signingKey = privateKey.getOnce();
         const wallet = new ethers.Wallet(signingKey);
-        const iface = new ethers.Interface(JSON.parse(abiInput));
+        const iface = new ethers.Interface(parsed.abi);
         const input = iface.encodeFunctionData(selectedFunction.signature, params);
         const chainId = Number(BigInt(await rpcRead({ endpoint: chain.rpc, method: "eth_chainId" })));
         const nonce = Number(BigInt(await rpcRead({ endpoint: chain.rpc, method: "eth_getTransactionCount", params: [wallet.address, "pending"] })));

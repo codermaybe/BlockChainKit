@@ -8,6 +8,8 @@
 
 当前阶段、验收和提交证据以 docs/plan/implementation-map.md 为准。下列 2026-09-19 清单是历史迁移声明，不作为本轮验收通过证据。
 
+M01 已验证完成：RPC/网络/ABI 接线修复、回执 pending 语义、契约 fixtures；前端 13 测试、Rust 72 测试、lint/build/fmt/clippy/Tauri check 通过。M02 正在实现，不能据 M01 推断写入生命周期完成。
+
 生产目录结构见 [`production-repository-structure.md`](production-repository-structure.md)。
 
 ## 已迁移能力
