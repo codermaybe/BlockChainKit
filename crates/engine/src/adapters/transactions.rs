@@ -18,7 +18,7 @@ use crate::ports::transactions::{SignedTransaction, TransactionPort, WriteConnec
 use super::evm_abi::{decode_contract_result, encode_contract_call};
 use super::rpc::JsonRpcChain;
 
-const TOKEN_ABI: &str = r#"["function decimals() view returns (uint8)","function transfer(address,uint256) returns (bool)"]"#;
+const TOKEN_ABI: &str = r#"["function decimals() view returns (uint8)","function transfer(address,uint256) returns (bool)","function balanceOf(address) view returns (uint256)"]"#;
 
 struct IdentityEntry {
     secret: Zeroizing<String>,
@@ -131,6 +131,87 @@ fn maximum_fee(plan: &TransactionPlan) -> Result<U256, StructuredError> {
 
 #[async_trait]
 impl TransactionPort for EvmTransactions {
+    async fn validate_batch(
+        &self,
+        connection: &WriteConnection,
+        plans: &[TransactionPlan],
+        intents: &[WriteIntent],
+    ) -> Result<(), StructuredError> {
+        let first = plans
+            .first()
+            .ok_or_else(|| invalid("batch has no transaction plans"))?;
+        if plans.len() != intents.len() {
+            return Err(invalid("batch plans do not match their intents"));
+        }
+        self.validate(connection, first).await?;
+        let chain = self.chain(connection)?;
+        let mut cost = U256::ZERO;
+        let mut tokens = U256::ZERO;
+        for (index, (plan, intent)) in plans.iter().zip(intents).enumerate() {
+            if plan.chain_id != first.chain_id
+                || plan.from != first.from
+                || Some(plan.nonce) != first.nonce.checked_add(index as u64)
+            {
+                return Err(invalid(
+                    "batch plans must share a network and sender with consecutive nonces",
+                ));
+            }
+            let fee = maximum_fee(plan)?
+                .checked_mul(U256::from(plan.gas_limit))
+                .ok_or_else(|| invalid("batch fees overflow"))?;
+            let value = U256::from_str_radix(&plan.value, 10)
+                .map_err(|_| invalid("batch value is invalid"))?;
+            cost = cost
+                .checked_add(fee)
+                .and_then(|cost| cost.checked_add(value))
+                .ok_or_else(|| invalid("batch cost overflows"))?;
+            if matches!(intent, WriteIntent::TokenTransfer { .. }) {
+                if plan.to != first.to
+                    || plan.input.len() != 138
+                    || !plan.input.starts_with("0xa9059cbb")
+                    || !plan.input[2..].bytes().all(|byte| byte.is_ascii_hexdigit())
+                {
+                    return Err(invalid("batch token plan is invalid"));
+                }
+                let amount = U256::from_str_radix(&plan.input[74..], 16)
+                    .map_err(|_| invalid("batch token amount is invalid"))?;
+                tokens = tokens
+                    .checked_add(amount)
+                    .ok_or_else(|| invalid("batch token amount overflows"))?;
+            }
+        }
+        let balance = quantity(
+            &chain,
+            &call(&chain, "eth_getBalance", json!([first.from, "pending"])).await?,
+        )?;
+        if balance < cost {
+            return Err(invalid(
+                "balance is insufficient for the entire batch and maximum fees",
+            ));
+        }
+        if let WriteIntent::TokenTransfer { token, .. } = &intents[0] {
+            let data = encode_contract_call(
+                TOKEN_ABI,
+                "balanceOf(address)",
+                std::slice::from_ref(&first.from),
+            )?;
+            let balance = quantity(
+                &chain,
+                &call(
+                    &chain,
+                    "eth_call",
+                    json!([{ "to": token, "data": data }, "pending"]),
+                )
+                .await?,
+            )?;
+            if balance < tokens {
+                return Err(invalid(
+                    "token balance is insufficient for the entire batch",
+                ));
+            }
+        }
+        Ok(())
+    }
     async fn import_identity(&self, secret: String) -> Result<SessionIdentity, StructuredError> {
         let secret = Zeroizing::new(secret);
         if secret.len() > 4096 {

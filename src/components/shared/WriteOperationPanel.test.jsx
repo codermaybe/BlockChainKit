@@ -45,6 +45,12 @@ it("keeps authorization errors visible and does not automatically retry", async 
   await waitFor(() => expect(executeEvmWrite).toHaveBeenCalledTimes(1));
 });
 
+it("requires parent authorization for a managed batch child", () => {
+  render(<WriteOperationPanel operation={{ ...prepared, plan_snapshot: { ...prepared.plan_snapshot, batch_request_id: "parent-request" } }} onChange={vi.fn()} />);
+  expect(screen.getByText("此子任务由固定批次统一授权，请查看父批次。")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "确认此计划并广播" })).not.toBeInTheDocument();
+});
+
 it("does not deliver an old authorization response after closing and reopening the view", async () => {
   let complete;
   executeEvmWrite.mockImplementation(() => new Promise((resolve) => { complete = resolve; }));

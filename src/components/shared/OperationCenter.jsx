@@ -3,6 +3,8 @@ import { Alert, Button, Descriptions, Space, Table, Tag, Typography } from "antd
 import { cancelOperation, getTracePage, watchOperationPage } from "../../native/client.js";
 import { useI18n } from "../../lib/i18n.jsx";
 import WriteOperationPanel from "./WriteOperationPanel.jsx";
+import BatchOperationPanel from "./BatchOperationPanel.jsx";
+import { getEvmWriteBatch } from "../../native/client.js";
 
 const PAGE_SIZE = 50;
 const CANCELLABLE = new Set(["prepared", "running", "cancel_requested"]);
@@ -11,6 +13,7 @@ const json = (value) => JSON.stringify(value, null, 2);
 
 function operationLabel(record) {
   const plan = record.plan_snapshot;
+  if (plan.kind === "evm_write_batch") return "EVM Batch";
   if (plan.intent?.kind) return plan.intent.kind;
   if (typeof plan.method === "string") return plan.method;
   if (plan.method?.kind) return plan.method.kind;
@@ -65,8 +68,16 @@ export default function OperationCenter({ active }) {
 }
 
 function OperationDetail({ operation, onChange, active, zh }) {
-  const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
+  const isBatch = operation.plan_snapshot.kind === "evm_write_batch";
+  const [batch, setBatch] = useState(null);
+  useEffect(() => {
+    if (!active || !isBatch) return;
+    let closed = false;
+    void getEvmWriteBatch(operation.id).then((next) => { if (!closed) setBatch(next); }).catch((cause) => { if (!closed) setNotice(cause.message); });
+    return () => { closed = true; };
+  }, [active, isBatch, operation.id]);
+  const [busy, setBusy] = useState(false);
   const [traceCursor, setTraceCursor] = useState(null);
   const [trace, setTrace] = useState(null);
   const [traceError, setTraceError] = useState("");
@@ -97,9 +108,9 @@ function OperationDetail({ operation, onChange, active, zh }) {
       { key: "network", label: zh ? "实际网络" : "Observed network", children: operation.observed_chain_id || "—" },
       { key: "state", label: zh ? "状态" : "State", children: operation.state },
     ]} />
-    {CANCELLABLE.has(operation.state) && <Button loading={busy} onClick={cancel}>{zh ? "取消任务" : "Cancel task"}</Button>}
+    {!isBatch && CANCELLABLE.has(operation.state) && <Button loading={busy} onClick={cancel}>{zh ? "取消任务" : "Cancel task"}</Button>}
     {notice && <Alert title={notice} type="info" showIcon />}
-    {operation.effect_class === "broadcast" && operation.plan_snapshot.transaction
+    {isBatch ? (batch && <BatchOperationPanel key={operation.id} batch={batch} active={active} />) : operation.effect_class === "broadcast" && operation.plan_snapshot.transaction
       ? <WriteOperationPanel operation={operation} onChange={onChange} active={active} />
       : <>
         {operation.error && <Alert type="error" title={operation.error.message} description={json(operation.error)} />}

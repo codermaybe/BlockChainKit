@@ -63,7 +63,8 @@ export default function WriteOperationPanel({ operation, onChange, active = true
     <Descriptions size="small" column={1} items={items} />
     {operation.result?.value && <Typography.Text copyable>{operation.result.value}</Typography.Text>}
     {(error || operation.error?.message) && <Alert type="error" title={error || operation.error.message} />}
-    {operation.state === "prepared" && <Button danger type="primary" loading={busy} onClick={() => run(() => executeEvmWrite(operation))}>{zh ? "确认此计划并广播" : "Authorize this plan and broadcast"}</Button>}
+    {operation.state === "prepared" && plan.batch_request_id && <Alert type="info" title={zh ? "此子任务由固定批次统一授权，请查看父批次。" : "This child requires authorization through its frozen parent batch."} />}
+    {operation.state === "prepared" && !plan.batch_request_id && <Button danger type="primary" loading={busy} onClick={() => run(() => executeEvmWrite(operation))}>{zh ? "确认此计划并广播" : "Authorize this plan and broadcast"}</Button>}
     {["submitted", "indeterminate"].includes(operation.state) && <Button loading={busy} onClick={() => run(() => reconcileEvmWrite(operation.id))}>{zh ? "核对链上回执" : "Check on-chain receipt"}</Button>}
   </Space>;
 }

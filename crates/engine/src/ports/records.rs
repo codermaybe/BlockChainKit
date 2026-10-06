@@ -87,6 +87,11 @@ pub struct Claimed {
     pub last_seq: i64,
 }
 
+pub struct ClaimedBatch {
+    pub parent: Claimed,
+    pub children: Vec<OperationRecord>,
+}
+
 #[derive(Debug, Clone)]
 pub struct CommitReceipt {
     pub record: OperationRecord,
@@ -109,6 +114,17 @@ pub trait RecordsPort: Send + Sync {
     /// `Prepared`, appending `first_entries`. A repeated request id returns
     /// the existing record with `existed: true` and makes no change.
     async fn claim_and_create(&self, request: ClaimRequest) -> Result<Claimed, StorageError>;
+    /// Atomically persist the parent, ordered child plans, claims and ownership.
+    async fn claim_batch(
+        &self,
+        parent: ClaimRequest,
+        children: Vec<ClaimRequest>,
+    ) -> Result<ClaimedBatch, StorageError>;
+    async fn batch_children(
+        &self,
+        parent: OperationId,
+    ) -> Result<Vec<OperationRecord>, StorageError>;
+    async fn batch_parent(&self, child: OperationId) -> Result<Option<OperationId>, StorageError>;
 
     /// Guarded state transition: applies only while the record is still in
     /// `expected_from`. On guard failure returns the current record with

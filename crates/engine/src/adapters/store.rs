@@ -27,11 +27,12 @@ use crate::domain::operation::{
 };
 use crate::domain::trace::{TraceEntry, TraceKind, TracePage};
 use crate::ports::records::{
-    ClaimRequest, Claimed, CommitReceipt, NewEntry, RecordPatchFields, RecordsPort, StorageError,
+    ClaimRequest, Claimed, ClaimedBatch, CommitReceipt, NewEntry, RecordPatchFields, RecordsPort,
+    StorageError,
 };
 
 /// Current schema version. Bump only with a migration step in [`migrate`].
-const SCHEMA_VERSION: i64 = 4;
+const SCHEMA_VERSION: i64 = 5;
 const MAX_MANAGED_ARTIFACT_BYTES: u64 = 16 * 1024 * 1024;
 
 const SCHEMA_V1: &str = "
@@ -223,6 +224,9 @@ fn migrate(conn: &mut Connection) -> Result<(), StorageError> {
     if found < 3 {
         tx.execute_batch("CREATE TABLE IF NOT EXISTS nonce_claim (chain_id TEXT NOT NULL, address TEXT NOT NULL, nonce TEXT NOT NULL, operation_id INTEGER NOT NULL, PRIMARY KEY(chain_id, address, nonce))").map_err(sqlite_err)?;
     }
+    if found < 5 {
+        tx.execute_batch("CREATE TABLE IF NOT EXISTS batch_child (parent_id INTEGER NOT NULL REFERENCES operation(id), child_index INTEGER NOT NULL, child_id INTEGER NOT NULL UNIQUE REFERENCES operation(id), PRIMARY KEY(parent_id, child_index))").map_err(sqlite_err)?;
+    }
     // V4 expands the persisted method/result grammar with RPC reads. There
     // is no physical DDL change from V3; advancing this marker in the same
     // transaction keeps V3 binaries from opening records they cannot decode.
@@ -386,6 +390,13 @@ fn claim_and_create_sync(
     request: ClaimRequest,
 ) -> Result<Claimed, StorageError> {
     let tx = conn.transaction().map_err(sqlite_err)?;
+    let claimed = claim_in_transaction(&tx, request)?;
+    tx.commit().map_err(sqlite_err)?;
+    Ok(claimed)
+}
+
+fn claim_in_transaction(conn: &Connection, request: ClaimRequest) -> Result<Claimed, StorageError> {
+    let tx = conn;
     if let Some(existing_id) = tx
         .query_row(
             "SELECT operation_id FROM request_claim WHERE request_id = ?1",
@@ -395,12 +406,12 @@ fn claim_and_create_sync(
         .optional()
         .map_err(sqlite_err)?
     {
-        let record = load_record(&tx, OperationId(existing_id))?.ok_or_else(|| {
+        let record = load_record(tx, OperationId(existing_id))?.ok_or_else(|| {
             StorageError::InvalidData {
                 reason: "claim references a missing operation row".into(),
             }
         })?;
-        let last_seq = last_seq(&tx, record.id)?;
+        let last_seq = last_seq(tx, record.id)?;
         return Ok(Claimed {
             record,
             existed: true,
@@ -434,13 +445,12 @@ fn claim_and_create_sync(
         params![request.request_id, id, request.plan_digest, request.now_ms],
     )
     .map_err(sqlite_err)?;
-    let last_seq = append_entries(&tx, OperationId(id), &request.first_entries)?;
+    let last_seq = append_entries(tx, OperationId(id), &request.first_entries)?;
     tx.execute(
         "UPDATE operation SET last_event_seq = ?2 WHERE id = ?1",
         params![id, last_seq],
     )
     .map_err(sqlite_err)?;
-    tx.commit().map_err(sqlite_err)?;
     let record = load_record(conn, OperationId(id))?.ok_or_else(|| StorageError::InvalidData {
         reason: "created operation row disappeared".into(),
     })?;
@@ -545,6 +555,33 @@ fn commit_transition_sync(
         last_seq: last,
         applied: true,
     })
+}
+
+fn batch_children_sync(
+    conn: &Connection,
+    parent: OperationId,
+) -> Result<Vec<OperationRecord>, StorageError> {
+    let ids = conn
+        .prepare(
+            "SELECT child_id FROM batch_child WHERE parent_id = ?1 ORDER BY child_index LIMIT 51",
+        )
+        .map_err(sqlite_err)?
+        .query_map([parent.0], |row| row.get::<_, i64>(0))
+        .map_err(sqlite_err)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(sqlite_err)?;
+    if ids.len() > crate::domain::batch::MAX_BATCH_CHILDREN {
+        return Err(StorageError::InvalidData {
+            reason: "stored batch exceeds child limit".into(),
+        });
+    }
+    ids.into_iter()
+        .map(|id| {
+            load_record(conn, OperationId(id))?.ok_or_else(|| StorageError::InvalidData {
+                reason: "batch child record is missing".into(),
+            })
+        })
+        .collect()
 }
 
 fn append_entries_sync(
@@ -725,6 +762,54 @@ where
 
 #[async_trait]
 impl RecordsPort for SqliteStore {
+    async fn claim_batch(
+        &self,
+        parent: ClaimRequest,
+        children: Vec<ClaimRequest>,
+    ) -> Result<ClaimedBatch, StorageError> {
+        let conn = self.conn.clone();
+        run_blocking(move || {
+            if children.is_empty() || children.len() > crate::domain::batch::MAX_BATCH_CHILDREN {
+                return Err(StorageError::InvalidData { reason: "invalid batch child count".into() });
+            }
+            let mut guard = conn.blocking_lock();
+            let tx = guard.transaction().map_err(sqlite_err)?;
+            let claimed = claim_in_transaction(&tx, parent)?;
+            if !claimed.existed {
+                for (index, mut request) in children.into_iter().enumerate() {
+                    request.request_id = format!("bk-batch:{}:{index}", claimed.record.id.0);
+                    let child = claim_in_transaction(&tx, request)?;
+                    if child.existed { return Err(StorageError::InvalidData { reason: "batch child request already belongs to another operation".into() }); }
+                    tx.execute("INSERT INTO batch_child (parent_id, child_index, child_id) VALUES (?1, ?2, ?3)", params![claimed.record.id.0, index as i64, child.record.id.0]).map_err(sqlite_err)?;
+                }
+            }
+            let children = batch_children_sync(&tx, claimed.record.id)?;
+            tx.commit().map_err(sqlite_err)?;
+            Ok(ClaimedBatch { parent: claimed, children })
+        }).await
+    }
+    async fn batch_children(
+        &self,
+        parent: OperationId,
+    ) -> Result<Vec<OperationRecord>, StorageError> {
+        let conn = self.conn.clone();
+        run_blocking(move || batch_children_sync(&conn.blocking_lock(), parent)).await
+    }
+    async fn batch_parent(&self, child: OperationId) -> Result<Option<OperationId>, StorageError> {
+        let conn = self.conn.clone();
+        run_blocking(move || {
+            conn.blocking_lock()
+                .query_row(
+                    "SELECT parent_id FROM batch_child WHERE child_id = ?1",
+                    [child.0],
+                    |row| row.get::<_, i64>(0),
+                )
+                .optional()
+                .map(|id| id.map(OperationId))
+                .map_err(sqlite_err)
+        })
+        .await
+    }
     async fn get_by_request_id(
         &self,
         request_id: &str,

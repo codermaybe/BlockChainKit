@@ -17,7 +17,7 @@ use crate::engine::{CancelOutcome, EngineEvent, StartRequest};
 /// Exact protocol handshake between bundled Interaction Layer and Native
 /// Core (architecture-plan B14): versions must match exactly; there is no
 /// compatibility matrix.
-pub const PROTOCOL_VERSION: u32 = 3;
+pub const PROTOCOL_VERSION: u32 = 4;
 pub const CORE_IDENTITY: &str = "blockchainkit-native-core";
 pub const CAPABILITY_ACCOUNT_INSPECTION: &str = "account-inspection";
 
@@ -36,6 +36,7 @@ pub fn handshake() -> HandshakeDto {
             CAPABILITY_ACCOUNT_INSPECTION.to_string(),
             "evm-write".into(),
             "rpc-inspection".into(),
+            "evm-write-batch".into(),
         ],
     }
 }
@@ -301,6 +302,18 @@ pub struct OperationDto {
     pub last_event_seq: i64,
     pub created_at_ms: i64,
     pub updated_at_ms: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BatchDto {
+    pub operation: OperationDto,
+    pub children: Vec<OperationDto>,
+}
+pub fn batch_dto(batch: &crate::domain::batch::BatchRecord) -> BatchDto {
+    BatchDto {
+        operation: operation_dto(&batch.operation),
+        children: batch.children.iter().map(operation_dto).collect(),
+    }
 }
 
 pub fn operation_dto(record: &OperationRecord) -> OperationDto {

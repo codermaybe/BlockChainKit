@@ -18,14 +18,14 @@ use super::{Engine, credential_error, now_ms, storage_error};
 
 #[derive(Clone)]
 pub(super) struct WriteRuntime {
-    connection: WriteConnection,
-    identity_ref: String,
-    valid_until_ms: i64,
-    _preparation_slot: Arc<tokio::sync::OwnedSemaphorePermit>,
+    pub(super) connection: WriteConnection,
+    pub(super) identity_ref: String,
+    pub(super) valid_until_ms: i64,
+    pub(super) _preparation_slot: Arc<tokio::sync::OwnedSemaphorePermit>,
 }
 
 impl Engine {
-    fn transactions(&self) -> Result<Arc<dyn TransactionPort>, StructuredError> {
+    pub(super) fn transactions(&self) -> Result<Arc<dyn TransactionPort>, StructuredError> {
         self.inner.transactions.clone().ok_or_else(|| {
             StructuredError::new(ErrorCode::Unsupported, "EVM write services are unavailable")
         })
@@ -42,7 +42,7 @@ impl Engine {
         self.transactions()?.revoke_identity(reference).await
     }
 
-    async fn write_connection(
+    pub(super) async fn write_connection(
         &self,
         endpoint: &str,
         credential_ref: Option<&str>,
@@ -150,6 +150,7 @@ impl Engine {
         })??;
         let now = now_ms();
         let plan = WritePlan {
+            batch_request_id: None,
             endpoint: canonical_endpoint,
             intent_digest: intent_digest.clone(),
             intent: request.intent,
@@ -189,7 +190,24 @@ impl Engine {
     ) -> Result<OperationRecord, StructuredError> {
         let _authorization = self.inner.write_authorization_gate.lock().await;
         let op = OperationId(request.operation_id);
+        if self
+            .inner
+            .store
+            .batch_parent(op)
+            .await
+            .map_err(storage_error)?
+            .is_some()
+        {
+            return Err(invalid_request(
+                "batch children require authorization of their immutable parent plan",
+            ));
+        }
         let record = self.write_record(op).await?;
+        if crate::domain::batch::is_write_batch(&record) {
+            return Err(invalid_request(
+                "authorize a batch through its batch lifecycle",
+            ));
+        }
         if record.plan_digest != request.plan_digest {
             return Err(StructuredError::new(
                 ErrorCode::RequestIdConflict,
@@ -270,6 +288,14 @@ impl Engine {
     ) -> Result<(), StructuredError> {
         // One bounded submission lane preserves nonce ordering inside this core.
         let _lane = self.inner.write_gate.lock().await;
+        self.run_write_in_lane(op, runtime).await
+    }
+
+    pub(super) async fn run_write_in_lane(
+        &self,
+        op: OperationId,
+        runtime: WriteRuntime,
+    ) -> Result<(), StructuredError> {
         let record = self.write_record(op).await?;
         if record.state != OperationState::Running {
             self.finish_write_cancel(op, &record).await?;
@@ -511,7 +537,10 @@ impl Engine {
         }
     }
 
-    async fn write_record(&self, op: OperationId) -> Result<OperationRecord, StructuredError> {
+    pub(super) async fn write_record(
+        &self,
+        op: OperationId,
+    ) -> Result<OperationRecord, StructuredError> {
         let record = self
             .inner
             .store
@@ -527,7 +556,7 @@ impl Engine {
         Ok(record)
     }
 
-    async fn write_transition(
+    pub(super) async fn write_transition(
         &self,
         op: OperationId,
         from: OperationState,

@@ -25,6 +25,9 @@ struct RpcStub {
 
 impl RpcStub {
     fn new() -> Self {
+        Self::with_balances(u128::MAX, 1_000_000_000_000)
+    }
+    fn with_balances(native_balance: u128, token_balance: u64) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
@@ -76,8 +79,19 @@ impl RpcStub {
                     "eth_gasPrice" => json!("0x77359400"),
                     "eth_getBlockByNumber" => json!({ "baseFeePerGas": "0x3b9aca00" }),
                     "eth_estimateGas" => json!("0x5208"),
-                    "eth_getBalance" => json!("0xffffffffffffffffffffffff"),
-                    "eth_call" => json!(format!("0x{:064x}", 6)),
+                    "eth_getBalance" => json!(format!("0x{native_balance:x}")),
+                    "eth_call" => json!(format!(
+                        "0x{:064x}",
+                        if request["params"][0]["data"]
+                            .as_str()
+                            .unwrap()
+                            .starts_with("0x70a08231")
+                        {
+                            token_balance
+                        } else {
+                            6
+                        }
+                    )),
                     "eth_sendRawTransaction" => {
                         sent.fetch_add(1, Ordering::SeqCst);
                         let raw = hex::decode(
@@ -132,6 +146,201 @@ async fn core(dir: &TempDir) -> Arc<Engine> {
     )
     .await
     .unwrap()
+}
+
+#[tokio::test]
+async fn native_batch_uses_consecutive_signed_nonces_and_reconciles_children_independently() {
+    let stub = RpcStub::new();
+    let dir = TempDir::new("real-batch");
+    let engine = core(&dir).await;
+    let identity = engine
+        .import_session_identity(format!("{:064x}", 1))
+        .await
+        .unwrap();
+    let request = engine::domain::batch::PrepareBatchRequest {
+        request_id: "real-batch".into(),
+        endpoint: stub.url.clone(),
+        credential_ref: None,
+        identity_ref: identity.reference,
+        expected_network: "0x1".into(),
+        intents: (2..4)
+            .map(|index| WriteIntent::Transfer {
+                to: format!("0x{index:040x}"),
+                amount: "0.000000000000000001".into(),
+            })
+            .collect(),
+    };
+    let batch = engine.prepare_write_batch(request).await.unwrap();
+    engine
+        .execute_write_batch(ExecuteWriteRequest {
+            operation_id: batch.operation.id.0,
+            plan_digest: batch.operation.plan_digest,
+            confirmed: true,
+        })
+        .await
+        .unwrap();
+    until_state(&engine, batch.operation.id, OperationState::Submitted).await;
+    engine.wait_for_idle().await.unwrap();
+    let sent = stub
+        .requests
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|request| request["method"] == "eth_sendRawTransaction")
+        .cloned()
+        .collect::<Vec<_>>();
+    use alloy_consensus::Transaction;
+    use alloy_network::eip2718::Decodable2718;
+    let nonces = sent
+        .iter()
+        .map(|request| {
+            let raw = hex::decode(
+                request["params"][0]
+                    .as_str()
+                    .unwrap()
+                    .trim_start_matches("0x"),
+            )
+            .unwrap();
+            let signed = alloy_consensus::TxEnvelope::decode_2718(&mut raw.as_slice()).unwrap();
+            assert_eq!(signed.value(), alloy_primitives::U256::from(1));
+            signed.nonce()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(nonces, vec![0, 1]);
+    let done = engine
+        .reconcile_write_batch(batch.operation.id, None)
+        .await
+        .unwrap();
+    assert_eq!(done.operation.state, OperationState::Succeeded);
+    assert_ne!(
+        done.children[0].result.as_ref().unwrap().value,
+        done.children[1].result.as_ref().unwrap().value
+    );
+    assert_eq!(stub.broadcasts.load(Ordering::SeqCst), 2);
+    let records = serde_json::to_string(&engine.list_operations(None, 100).await.unwrap()).unwrap();
+    assert!(!records.contains(&format!("{:064x}", 1)));
+}
+
+#[tokio::test]
+async fn batch_budget_checks_the_sum_of_values_fees_and_token_amounts_before_authorization() {
+    for scenario in ["native-value", "fees", "token"] {
+        let token = scenario == "token";
+        let stub = RpcStub::with_balances(
+            match scenario {
+                "token" => u128::MAX,
+                "fees" => 100_000_000_000_000,
+                _ => 1_500_000_000_000_000_000,
+            },
+            1_500_000,
+        );
+        let dir = TempDir::new("batch-budget");
+        let engine = core(&dir).await;
+        let identity = engine
+            .import_session_identity(format!("{:064x}", 1))
+            .await
+            .unwrap();
+        let intents = (2..4)
+            .map(|index| {
+                let to = format!("0x{index:040x}");
+                if token {
+                    WriteIntent::TokenTransfer {
+                        token: format!("0x{:040x}", 10),
+                        to,
+                        amount: "1".into(),
+                    }
+                } else {
+                    WriteIntent::Transfer {
+                        to,
+                        amount: if scenario == "fees" {
+                            "0.000000000000000001"
+                        } else {
+                            "1"
+                        }
+                        .into(),
+                    }
+                }
+            })
+            .collect();
+        let error = engine
+            .prepare_write_batch(engine::domain::batch::PrepareBatchRequest {
+                request_id: "budget".into(),
+                endpoint: stub.url.clone(),
+                credential_ref: None,
+                identity_ref: identity.reference,
+                expected_network: "0x1".into(),
+                intents,
+            })
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(error.code, engine::domain::error::ErrorCode::InvalidRequest);
+        assert!(engine.list_operations(None, 100).await.unwrap().is_empty());
+        assert_eq!(stub.broadcasts.load(Ordering::SeqCst), 0);
+    }
+}
+
+#[tokio::test]
+async fn erc20_batch_encodes_exact_amounts_in_native_core_and_broadcasts_independent_transactions()
+{
+    let stub = RpcStub::new();
+    let dir = TempDir::new("real-token-batch");
+    let engine = core(&dir).await;
+    let identity = engine
+        .import_session_identity(format!("{:064x}", 1))
+        .await
+        .unwrap();
+    let batch = engine
+        .prepare_write_batch(engine::domain::batch::PrepareBatchRequest {
+            request_id: "tokens".into(),
+            endpoint: stub.url.clone(),
+            credential_ref: None,
+            identity_ref: identity.reference,
+            expected_network: "0x1".into(),
+            intents: ["1.25", "2.5"]
+                .into_iter()
+                .enumerate()
+                .map(|(index, amount)| WriteIntent::TokenTransfer {
+                    token: format!("0x{:040x}", 10),
+                    to: format!("0x{:040x}", index + 2),
+                    amount: amount.into(),
+                })
+                .collect(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        batch.children[0].plan_snapshot["transaction"]["input"]
+            .as_str()
+            .unwrap(),
+        format!("0xa9059cbb{:064x}{:064x}", 2, 1_250_000)
+    );
+    assert_eq!(
+        batch.children[1].plan_snapshot["transaction"]["input"]
+            .as_str()
+            .unwrap(),
+        format!("0xa9059cbb{:064x}{:064x}", 3, 2_500_000)
+    );
+    engine
+        .execute_write_batch(ExecuteWriteRequest {
+            operation_id: batch.operation.id.0,
+            plan_digest: batch.operation.plan_digest,
+            confirmed: true,
+        })
+        .await
+        .unwrap();
+    until_state(&engine, batch.operation.id, OperationState::Submitted).await;
+    engine.wait_for_idle().await.unwrap();
+    let done = engine
+        .reconcile_write_batch(batch.operation.id, None)
+        .await
+        .unwrap();
+    assert_eq!(done.operation.state, OperationState::Succeeded);
+    assert!(
+        done.children
+            .iter()
+            .all(|child| child.plan_snapshot["transaction"]["value"] == "0")
+    );
+    assert_eq!(stub.broadcasts.load(Ordering::SeqCst), 2);
 }
 
 #[tokio::test]

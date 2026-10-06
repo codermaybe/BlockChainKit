@@ -1,9 +1,10 @@
 {
-  "protocol": 3,
+  "protocol": 4,
   "core": "blockchainkit-native-core",
   "capabilities": [
     "account-inspection",
     "evm-write",
-    "rpc-inspection"
+    "rpc-inspection",
+    "evm-write-batch"
   ]
 }

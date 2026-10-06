@@ -2,7 +2,7 @@
 
 状态：`IN_PROGRESS`
 当前阶段：M03 — Operation/Batch/Observation（IN_PROGRESS）。
-已完成 M03a 任务中心与 M03b RPC Finite records；下一动作：不可变 Native Batch 与子记录、有界执行及取消/恢复，再迁移 Observation 并删除旧写旁路。
+已完成 M03a 任务中心、M03b RPC Finite records、M03c 原生币/ERC20 固定写批次；旧生产写旁路已删除。下一动作：Native Read Batch、有界 Observation 与报价诊断证据。
 
 2026-10-06：用户授权按审计结果继续生产迁移并按阶段创建本地 Git 提交。旧有“迁移 DONE”结论撤回；当前可验证事实和验收条件见 implementation-map.md。
 

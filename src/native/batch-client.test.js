@@ -1,0 +1,20 @@
+// @vitest-environment node
+import { beforeEach, expect, it, vi } from "vitest";
+import { invoke } from "@tauri-apps/api/core";
+import { executeEvmWriteBatch, prepareEvmWriteBatch, reconcileEvmWriteBatch } from "./client.js";
+import fixture from "../../fixtures/ipc/batch-prepare.json";
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
+beforeEach(() => {
+  vi.resetAllMocks();
+  invoke.mockImplementation(async (command) => command === "handshake" ? { protocol: 4, core: "blockchainkit-native-core" } : {});
+});
+it("matches the Rust batch fixture and authorizes the immutable parent digest once", async () => {
+  await prepareEvmWriteBatch({ endpoint: fixture.endpoint, identityRef: fixture.identity_ref, expectedNetwork: 1, requestId: fixture.request_id, intents: fixture.intents });
+  expect(invoke).toHaveBeenLastCalledWith("prepare_evm_write_batch", { request: fixture });
+  await executeEvmWriteBatch({ id: 7, plan_digest: "frozen-parent" });
+  expect(invoke).toHaveBeenLastCalledWith("execute_evm_write_batch", { request: { operation_id: 7, plan_digest: "frozen-parent", confirmed: true } });
+  await reconcileEvmWriteBatch(7);
+  expect(invoke).toHaveBeenLastCalledWith("reconcile_evm_write_batch", { operationId: 7, credentialRef: null });
+  expect(invoke.mock.calls.some(([command]) => command === "send_evm_transaction")).toBe(false);
+});

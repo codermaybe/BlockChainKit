@@ -79,7 +79,7 @@ async fn newer_schema_is_refused_never_downgraded() {
     match refusal {
         Err(StorageError::SchemaTooNew { found, supported }) => {
             assert_eq!(found, 99);
-            assert_eq!(supported, 4);
+            assert_eq!(supported, 5);
         }
         other => panic!("expected SchemaTooNew, got {other:?}"),
     }
@@ -119,7 +119,7 @@ async fn version_two_records_survive_the_write_lifecycle_migration() {
             |row| row.get(0),
         )
         .unwrap();
-    assert_eq!(version, "4");
+    assert_eq!(version, "5");
 }
 
 #[tokio::test]
@@ -149,9 +149,43 @@ async fn version_three_migration_preserves_write_results_claims_and_nonce_owners
             |row| row.get::<_, String>(0)
         )
         .unwrap(),
-        "4"
+        "5"
     );
     assert_eq!(conn.query_row("SELECT operation_id FROM nonce_claim WHERE chain_id = '1' AND address = 'sender' AND nonce = '7'", [], |row| row.get::<_, i64>(0)).unwrap(), 7);
+}
+
+#[tokio::test]
+async fn version_four_migration_preserves_generic_rpc_results_and_installs_batch_membership() {
+    let dir = TempDir::new("store-v4-batches");
+    drop(SqliteStore::open(dir.path()).unwrap());
+    let value = r#"{"large":184467440737095516170}"#;
+    {
+        let conn = rusqlite::Connection::open(dir.path().join("records.db")).unwrap();
+        conn.execute_batch(
+            "DROP TABLE batch_child; UPDATE meta SET value = '4' WHERE key = 'schema_version';",
+        )
+        .unwrap();
+        conn.execute("INSERT INTO operation (id, request_id, plan_digest, plan_snapshot, state, effect_class, adapter_kind, result, created_at, updated_at, last_event_seq) VALUES (7, 'v4-rpc', 'digest', '{}', 'succeeded', 'read', 'json_rpc', ?1, 1, 1, 0)", [serde_json::json!({"kind":"rpc_read","value":value,"raw_size":0,"artifact":null}).to_string()]).unwrap();
+    }
+    let store = SqliteStore::open(dir.path()).unwrap();
+    assert_eq!(
+        store
+            .get_record(OperationId(7))
+            .await
+            .unwrap()
+            .unwrap()
+            .result
+            .unwrap()
+            .value,
+        value
+    );
+    assert!(
+        store
+            .batch_children(OperationId(7))
+            .await
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[tokio::test]

@@ -43,6 +43,28 @@ fn handshake_fixture_matches_dto() {
 }
 
 #[test]
+fn batch_prepare_fixture_has_only_one_opaque_identity_and_public_intents() {
+    let request = engine::domain::batch::PrepareBatchRequest {
+        request_id: "batch-fixture".into(),
+        endpoint: "https://rpc.example".into(),
+        credential_ref: None,
+        identity_ref: "session-reference".into(),
+        expected_network: "0x1".into(),
+        intents: (2..4)
+            .map(|index| engine::domain::write::WriteIntent::Transfer {
+                to: format!("0x{index:040x}"),
+                amount: (index - 1).to_string(),
+            })
+            .collect(),
+    };
+    assert_matches_fixture(
+        "batch-prepare.json",
+        serde_json::to_value(&request).unwrap(),
+    );
+    engine::domain::batch::validate_intents(&request.intents).unwrap();
+}
+
+#[test]
 fn generic_rpc_read_fixture_matches_dto_and_validates_into_the_domain() {
     let wire = json!({
         "request_id": "rpc-fixture",

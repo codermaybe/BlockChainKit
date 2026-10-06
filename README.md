@@ -10,7 +10,7 @@ Repository / 代码仓库：https://github.com/codermaybe/BlockChainKit
 
 - EVM balance and data queries: native balance, contract reads, Explorer API, unit conversion
 - EVM wallet workflows: wallet creation, wallet recovery, transfer, chain data
-- EVM advanced tools: transaction history, contract event listener, ERC20 aggregator
+- EVM advanced tools: transaction history, contract event listener
 - Generic contract interaction from ABI presets or imported ABI
 - Batch workflows: wallet generation, balance checks, token transfer, multi-chain gas board
 - Solana tools: SOL/SPL balance checks and local vanity address generation
@@ -18,7 +18,7 @@ Repository / 代码仓库：https://github.com/codermaybe/BlockChainKit
 
 - EVM 余额与基础查询：原生余额、合约查询、Explorer API、单位换算
 - EVM 钱包工作流：创建钱包、恢复钱包、转账、基础链数据
-- EVM 进阶工具：交易历史、合约事件监听、ERC20 归集
+- EVM 进阶工具：交易历史、合约事件监听
 - 通用合约交互：基于 ABI 预设或导入 ABI 生成读写面板
 - 批量任务：批量钱包生成、批量余额检查、批量转账、多链 Gas 面板
 - Solana 工具：SOL/SPL 余额查询、本地虚荣地址生成
@@ -45,8 +45,8 @@ src/
                            # 应用框架、侧栏、顶栏、设计基础组件
     features/
       evm/
-        advanced/          # Transaction history, event listener, ERC20 aggregator
-                           # 交易历史、事件监听、ERC20 归集
+        advanced/          # Transaction history, event listener
+                           # 交易历史、事件监听
         balance/           # EVM balance and Explorer queries
                            # EVM 余额与浏览器 API 查询
         tools/             # EVM utilities such as unit conversion
@@ -85,9 +85,9 @@ docs/                      # Architecture and task notes
                            # 架构与任务文档
 ```
 
-The Native Core migration is in progress. Account/ABI and generic RPC reads use the Rust Operation engine. The task center reloads durable records, shows paged traces and supports cancellation and receipt checks. Native transfers and contract writes now use session-only signing identities, immutable Rust-prepared plans, durable broadcast intent, nonce ownership and explicit receipt reconciliation. Batch writes, Observation, Explorer/Solana and legacy key utilities remain on the phased migration plan. See [the active migration plan](docs/plan/implementation-map.md) for verified checkpoints and remaining work.
+The Native Core migration is in progress. Account/ABI and generic RPC reads use the Rust Operation engine. The task center reloads durable records, shows paged traces and supports cancellation and receipt checks. Native transfers, native/ERC20 transfer batches and contract writes now use session-only signing identities, immutable Rust-prepared plans, durable broadcast intent, nonce ownership and explicit receipt reconciliation. Read batch scheduling, Observation, Explorer/Solana and legacy key utilities remain on the phased migration plan. Multi-source ERC20 aggregation is excluded from the initial workbench under ADR-0004. See [the active migration plan](docs/plan/implementation-map.md) for verified checkpoints and remaining work.
 
-Native Core 迁移正在进行。账户/ABI 与通用 RPC 查询已进入 Rust Operation 引擎；任务中心支持持久化记录重建、Trace 分页、取消与回执核对。单笔原生币转账与合约写入已接入会话签名身份、Rust 固定计划、持久化广播意图、nonce 归属及显式回执核对。批量写入、观察任务、Explorer/Solana 和旧密钥工具仍在后续阶段；真实进度与证据见[当前迁移计划](docs/plan/implementation-map.md)。
+Native Core 迁移正在进行。账户/ABI 与通用 RPC 查询已进入 Rust Operation 引擎；任务中心支持持久化记录重建、Trace 分页、取消与回执核对。单笔原生币转账、原生币/ERC20 固定转账批次与合约写入已接入会话签名身份、Rust 固定计划、持久化广播意图、nonce 归属及显式回执核对。批量读取调度、观察任务、Explorer/Solana 和旧密钥工具仍在后续阶段；依据 ADR-0004，初期工作台不包含多身份 ERC20 归集。真实进度与证据见[当前迁移计划](docs/plan/implementation-map.md)。
 
 ## Requirements / 环境要求
 

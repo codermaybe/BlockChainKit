@@ -12,7 +12,7 @@ M01 已验证完成：RPC/网络/ABI 接线修复、回执 pending 语义、契�
 
 生产目录结构见 [`production-repository-structure.md`](production-repository-structure.md)。
 
-## 当前可验证范围（M02 + M03a/M03b）
+## 当前可验证范围（M02 + M03a/M03b/M03c）
 
 - Rust Session Identity、不可变 quote/digest、Native fee/nonce/ABI/amount 校验。
 - 广播前原子持久化 hash/intent/nonce ownership，重复确认至多一次广播。
@@ -20,9 +20,13 @@ M01 已验证完成：RPC/网络/ABI 接线修复、回执 pending 语义、契�
 - 单笔转账和通用合约写界面已接入。
 - 通用 EVM RPC queries 已进入同一 Finite Operation 引擎，含方法白名单、身份核对、trace、取消、错误分类、大小限制、恢复与请求幂等；旧 rpc_read command 已删除。
 
-任务中心已接 Native 持久化任务/Trace 分页、取消及写回执核对。M03b 最终 Rust 92 测试通过（2 ignored）；前端完整 29 项及最后 RPC 精度/fixture 回归 5 项通过，lint/build/fmt/clippy/Tauri check 通过。IPC 当前为 v3，SQLite schema v4（保留 v1/v2/v3 records，拒绝新版本倒退）；未做 packaged GUI 核验。
+任务中心已接持久化任务/Trace 分页、取消及写回执核对；原生币/ERC20 写 Batch 已接 Native 固定父/子计划、总预算预检、有序 nonce、取消/不确定停止与显式回执核对。重启后未提交子任务保持停止；已提交项只核对回执。
 
-剩余：报价细粒度 trace、Batch、Observation、连接凭据 UI、Explorer/Solana、旧密钥工具、CI Rust gates 和 packaged GUI 核验。旧 batch/aggregator 写入口临时保留，须在对应切片通过后删除。
+M03c：Rust 完整 103 项通过（3 ignored），最后写批次/实际签名/总预算专项通过；前端完整 36 项与最后面板 8 项通过；lint/build/fmt/clippy/Tauri check 通过。IPC v4，SQLite schema v5（保留 v1/v2/v3/v4 records，拒绝倒退打开）。没有真实链或 packaged GUI 核验。
+
+旧 send_evm_transaction/sign_transaction 与 Tauri 重复 HTTP 依赖已删除；依据 ADR-0004，移除初期范围之外的多身份 ERC20 归集入口。
+
+剩余：Native Read Batch、Observation、准备失败记录及报价/核验细粒度 trace、连接凭据 UI、Explorer/Solana、旧密钥工具、CI Rust gates 和 packaged GUI 核验。M03 仍为 IN_PROGRESS。
 
 ## 2026-09-19 历史迁移声明
 

@@ -26,6 +26,14 @@ struct FakeTransactions {
 
 #[async_trait]
 impl TransactionPort for FakeTransactions {
+    async fn validate_batch(
+        &self,
+        _connection: &WriteConnection,
+        _plans: &[TransactionPlan],
+        _intents: &[WriteIntent],
+    ) -> Result<(), StructuredError> {
+        Ok(())
+    }
     async fn import_identity(&self, _secret: String) -> Result<SessionIdentity, StructuredError> {
         self.identity("test-session").await
     }
@@ -338,6 +346,7 @@ async fn authorization_refuses_a_corrupted_snapshot_even_when_the_supplied_diges
         .await
         .unwrap();
     let plan = WritePlan {
+        batch_request_id: None,
         endpoint: "http://rpc.test".into(),
         intent_digest: "intent".into(),
         intent,

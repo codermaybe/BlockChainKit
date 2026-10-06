@@ -2,6 +2,7 @@
 //! cancellation, recovery, and diagnostic evidence. It reaches the outside
 //! world only through the ports (code-constraints §2, §3).
 
+mod batches;
 mod executor;
 mod writes;
 
@@ -196,7 +197,9 @@ impl Engine {
             } else {
                 Transition::Interrupt
             };
-            let target = if record.effect_class == EffectClass::Broadcast {
+            let target = if crate::domain::batch::is_write_batch(&record) {
+                crate::domain::batch::advance_batch(record.state, transition)?
+            } else if record.effect_class == EffectClass::Broadcast {
                 crate::domain::operation::advance_write(record.state, transition)?
             } else {
                 advance(record.state, transition)?
@@ -552,6 +555,25 @@ impl Engine {
     /// Request cancellation. Cooperative and state-dependent: if a definite
     /// outcome already exists it stands and the race is journalled.
     pub async fn cancel(&self, op: OperationId) -> Result<CancelOutcome, StructuredError> {
+        let record = self
+            .inner
+            .store
+            .get_record(op)
+            .await
+            .map_err(storage_error)?;
+        if record
+            .as_ref()
+            .is_some_and(crate::domain::batch::is_write_batch)
+        {
+            return self.cancel_write_batch(op).await;
+        }
+        self.cancel_single(op).await
+    }
+
+    pub(super) async fn cancel_single(
+        &self,
+        op: OperationId,
+    ) -> Result<CancelOutcome, StructuredError> {
         for _ in 0..4 {
             let record = self
                 .inner

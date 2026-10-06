@@ -10,12 +10,14 @@ use engine::adapters::credentials::SessionCredentialVault;
 use engine::adapters::factory::DefaultChainFactory;
 use engine::adapters::store::SqliteStore;
 use engine::adapters::transactions::EvmTransactions;
+use engine::domain::batch::PrepareBatchRequest;
 use engine::domain::error::StructuredError;
 use engine::domain::operation::OperationId;
 use engine::domain::write::{ExecuteWriteRequest, PrepareWriteRequest, SessionIdentity};
 use engine::engine::{Engine, EngineConfig};
 use engine::interface::{
-    self, CancelDto, EngineEventDto, ErrorDto, HandshakeDto, OperationDto, StartDto, TracePageDto,
+    self, BatchDto, CancelDto, EngineEventDto, ErrorDto, HandshakeDto, OperationDto, StartDto,
+    TracePageDto,
 };
 use tauri::{Emitter, Manager};
 use tokio::sync::broadcast;
@@ -86,18 +88,71 @@ pub fn run() -> tauri::Result<()> {
             get_operation,
             list_operations,
             get_trace_page,
-            send_evm_transaction,
             import_session_identity,
             revoke_session_identity,
             prepare_evm_write,
             execute_evm_write,
-            reconcile_evm_write
+            reconcile_evm_write,
+            prepare_evm_write_batch,
+            execute_evm_write_batch,
+            get_evm_write_batch,
+            reconcile_evm_write_batch
         ])
         .run(tauri::generate_context!())
 }
 
 fn structured_to_dto(error: StructuredError) -> ErrorDto {
     ErrorDto::from_structured(&error)
+}
+
+#[tauri::command]
+async fn prepare_evm_write_batch(
+    state: tauri::State<'_, AppState>,
+    request: PrepareBatchRequest,
+) -> Result<BatchDto, ErrorDto> {
+    let batch = state
+        .engine
+        .prepare_write_batch(request)
+        .await
+        .map_err(structured_to_dto)?;
+    Ok(interface::batch_dto(&batch))
+}
+#[tauri::command]
+async fn execute_evm_write_batch(
+    state: tauri::State<'_, AppState>,
+    request: ExecuteWriteRequest,
+) -> Result<BatchDto, ErrorDto> {
+    let batch = state
+        .engine
+        .execute_write_batch(request)
+        .await
+        .map_err(structured_to_dto)?;
+    Ok(interface::batch_dto(&batch))
+}
+#[tauri::command]
+async fn get_evm_write_batch(
+    state: tauri::State<'_, AppState>,
+    operation_id: i64,
+) -> Result<BatchDto, ErrorDto> {
+    let batch = state
+        .engine
+        .get_write_batch(OperationId(operation_id))
+        .await
+        .map_err(structured_to_dto)?;
+    Ok(interface::batch_dto(&batch))
+}
+#[tauri::command]
+async fn reconcile_evm_write_batch(
+    state: tauri::State<'_, AppState>,
+    operation_id: i64,
+    credential_ref: Option<String>,
+) -> Result<BatchDto, ErrorDto> {
+    let batch = state
+        .engine
+        .reconcile_write_batch(OperationId(operation_id), credential_ref.as_deref())
+        .await
+        .map_err(structured_to_dto)?;
+    Ok(interface::batch_dto(&batch))
 }
 
 #[tauri::command]
@@ -260,55 +315,4 @@ async fn get_trace_page(
         .await
         .map_err(structured_to_dto)?;
     Ok(page.as_ref().map(interface::trace_page_dto))
-}
-
-#[tauri::command]
-async fn send_evm_transaction(
-    endpoint: String,
-    private_key: String,
-    chain_id: u64,
-    nonce: u64,
-    gas_limit: u64,
-    to: String,
-    value: String,
-    input: Option<String>,
-) -> Result<String, String> {
-    let to = to
-        .parse()
-        .map_err(|error| format!("invalid recipient: {error}"))?;
-    let value = alloy_primitives::U256::from_str_radix(value.trim_start_matches("0x"), 16)
-        .map_err(|error| format!("invalid transaction value: {error}"))?;
-    let input = input.unwrap_or_default();
-    let input = alloy_primitives::Bytes::from(
-        hex::decode(input.trim_start_matches("0x")).map_err(|error| error.to_string())?,
-    );
-    let raw = engine::signing::sign_transaction(
-        &private_key,
-        chain_id,
-        nonce,
-        gas_limit,
-        to,
-        value,
-        input,
-    )
-    .await
-    .map_err(|error| error.to_string())?;
-    let body = serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": "eth_sendRawTransaction", "params": [format!("0x{}", hex::encode(raw))] });
-    let response: serde_json::Value = reqwest::Client::new()
-        .post(endpoint)
-        .json(&body)
-        .send()
-        .await
-        .map_err(|error| error.to_string())?
-        .json()
-        .await
-        .map_err(|error| error.to_string())?;
-    if let Some(error) = response.get("error") {
-        return Err(error.to_string());
-    }
-    response
-        .get("result")
-        .and_then(|value| value.as_str())
-        .map(str::to_owned)
-        .ok_or_else(|| "RPC response did not contain transaction hash".into())
 }

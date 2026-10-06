@@ -1,0 +1,11 @@
+{
+  "request_id": "batch-fixture",
+  "endpoint": "https://rpc.example",
+  "credential_ref": null,
+  "identity_ref": "session-reference",
+  "expected_network": "0x1",
+  "intents": [
+    { "kind": "transfer", "to": "0x0000000000000000000000000000000000000002", "amount": "1" },
+    { "kind": "transfer", "to": "0x0000000000000000000000000000000000000003", "amount": "2" }
+  ]
+}

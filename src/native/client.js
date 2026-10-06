@@ -10,7 +10,7 @@ let protocolReady;
 export async function assertNativeProtocol() {
   if (!protocolReady) {
     protocolReady = invoke("handshake").then((reply) => {
-      if (reply.protocol !== 3 || reply.core !== "blockchainkit-native-core") {
+      if (reply.protocol !== 4 || reply.core !== "blockchainkit-native-core") {
         throw new Error("Native Core protocol mismatch. Restart with matching application files.");
       }
       return reply;
@@ -99,10 +99,30 @@ export function cancelOperation(operationId) {
   return nativeInvoke("cancel_operation", { operationId });
 }
 
+export function prepareEvmWriteBatch({ endpoint, identityRef, expectedNetwork, intents, credentialRef = null, requestId = globalThis.crypto.randomUUID() }) {
+  return nativeInvoke("prepare_evm_write_batch", { request: { request_id: requestId, endpoint, identity_ref: identityRef, credential_ref: credentialRef, expected_network: `0x${BigInt(expectedNetwork).toString(16)}`, intents } });
+}
+export function executeEvmWriteBatch(operation) {
+  return nativeInvoke("execute_evm_write_batch", { request: { operation_id: operation.id, plan_digest: operation.plan_digest, confirmed: true } });
+}
+export function getEvmWriteBatch(operationId) {
+  return nativeInvoke("get_evm_write_batch", { operationId });
+}
+export function reconcileEvmWriteBatch(operationId, credentialRef = null) {
+  return nativeInvoke("reconcile_evm_write_batch", { operationId, credentialRef });
+}
+export function watchEvmWriteBatch({ operationId, ...options }) {
+  return watchSnapshot({ ...options, query: () => getEvmWriteBatch(operationId) });
+}
+
 // Each view owns one bounded page. Events only invalidate its durable query;
 // coalesce bursts, but repeat a query if an event arrived during hydration.
 // The periodic query repairs event loss without replaying any execution.
 export function watchOperationPage({ afterId = null, limit = 50, onSnapshot, onError, intervalMs = 5000 }) {
+  return watchSnapshot({ query: () => rebuildOperationSnapshot({ afterId, limit }), onSnapshot, onError, intervalMs });
+}
+
+function watchSnapshot({ query, onSnapshot, onError, intervalMs = 5000 }) {
   let closed = false;
   let refreshing = false;
   let dirty = false;
@@ -117,7 +137,7 @@ export function watchOperationPage({ afterId = null, limit = 50, onSnapshot, onE
       while (dirty && !closed) {
         dirty = false;
         try {
-          const records = await rebuildOperationSnapshot({ afterId, limit });
+          const records = await query();
           if (!closed) onSnapshot(records);
         } catch (error) { if (!closed) onError(error); }
       }
@@ -169,10 +189,6 @@ export async function rpcRead(request, { signal } = {}) {
     }
     return value;
   });
-}
-
-export function sendEvmTransaction(request) {
-  return invoke("send_evm_transaction", request);
 }
 
 export async function rebuildOperationSnapshot({ afterId = null, limit = 100 } = {}) {

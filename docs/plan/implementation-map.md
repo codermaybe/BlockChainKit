@@ -48,9 +48,9 @@
 - M02：发现已有 reopen 测试在终态与执行器 teardown 间竞争；增加 wait_for_idle 确保资源交接，保留单 writer lock。
 - M02 验证：Rust 86 passed / 0 failed / 2 ignored（live RPC 未启用；crash fixture 由父测试实际执行）；前端完整 8 文件/20 测试通过，最后设置/客户端/确认面板改动的 10 项针对性回归通过；lint、Vite build、Rust fmt/clippy(-D warnings)、Tauri cargo check --offline --locked 通过。
 - HTTP/signature 测试仅连接 loopback stub，核对实际已签名交易的 chain/nonce/gas/maxFee/value，并扫描 DB/trace/request 无测试密钥；没有连接真实链。
-- 剩余：batch sender 与多身份 aggregator 仍调用旧 send_evm_transaction/sign_transaction，M03/M05 必须替代/移除；其他 RPC reads 尚未纳入 Finite record；报价的细粒度 RPC trace、Operation Center、Native observation 仍待 M03。
+- M02 结束时剩余：batch sender 与多身份 aggregator 仍调用旧 send_evm_transaction/sign_transaction，M03/M05 必须替代/移除；其他 RPC reads 尚未纳入 Finite record；报价的细粒度 RPC trace、Operation Center、Native observation 仍待 M03。
 - 完整连接凭据 UI、Explorer、Solana、旧密钥工具与 SDK 清理仍待 M04/M05；本次没有 packaged GUI/IPC/a11y 实机核验，M06 不能宣称 DONE。
-- 最后已验证位置：M03a/M03b 持久化任务中心、通用 RPC Finite records，以及单笔/通用合约写生命周期。
+- 最后已验证位置：M03a/M03b 任务中心与 RPC records，M03c 原生币/ERC20 固定写批次垂直切片；单笔/合约写与所有生产 EVM 广播均走 Native lifecycle。
 - M03a：任务中心从 Native journal 分页重建；Trace 分页；取消响应显示 too_late；固定写计划确认/回执核对沿用 Native 面板；关闭视图释放订阅，旧异步响应不会覆盖新视图。订阅先于查询，resync/5 秒查询修复事件丢失；列表按 last_event_seq 拒绝旧状态。
 - M03a 验证：前端完整 10 文件/27 测试通过，lint、Vite build 通过；包括订阅/查询竞争、晚到监听器清理、取消竞争、Trace cursor、重新打开待核对写记录。尚未做 packaged GUI 演练。
 - M03a 本地提交：a87f9ed。
@@ -59,7 +59,15 @@
 - M03b：IPC v3 + rpc-inspection capability，Rust/JS 共用 rpc-start fixture；查询/账户 IPC 均核对 protocol；取消/中断不投影为成功，StructuredError 保留 code/detail/sources。Native JSON 保存精确大整数；JS 遇到无法精确表示的整数明确报错，可在任务中心检查原文。
 - M03b：嵌套 JSON/键/十六进制及十进制等值凭据回显在持久化前拒绝；本机 stub 验证读取复用 request_id、参数变更冲突、错误/身份不符、取消、大小上限、重启不重发。
 - M03b 验证：最终完整 Rust 92 passed / 0 failed / 2 ignored；前端完整 11 文件/29 测试通过，最后 RPC 精度/fixture 回归 5 项通过；lint、Vite build、Rust fmt/clippy(-D warnings)、Tauri cargo check --offline --locked 通过。构建仍有既有大 chunk 提示；没有真实链请求或 packaged GUI 核验。
-- 下一精确动作：M03c，先迁移 Native 不可变 Batch/子记录和有界调度，替换 BatchTokenSender 的 JS Wallet/nonce/gas/队列；验证单身份/单网络、重复确认、取消、逐子项崩溃与待核对状态。按既定 ADR 处理多身份 aggregator，随后删除 send_evm_transaction/sign_transaction 旧旁路及多余 HTTP 依赖；接着迁移 Observation checkpoint/停止/重启 dormant。
+- 2026-10-06 Codex 继续 M03c：工作区基线干净（538d59f），开始 Native 固定转账批次、原子父/子记录、nonce 顺序、有界执行和取消/恢复。
+- M03b 本地提交：538d59f。
+- M03c：Native 固定转账批次（1..=50 子项、单签名身份/网络/资产），总 value/最高 gas fee/代币余额预检；冻结有序 nonce、独立 child digest。SQLite schema v5 原子保存父/子 plan、request claim 和 membership；v1/v2/v3/v4 记录保留。
+- M03c：父计划一次确认，子任务禁止通过单笔接口单独授权；有界 Native submission lane；每笔重验 network/nonce/gas/fee/balance 后复用单笔 write lifecycle。回应丢失立即停止后续发送；取消只停止未提交子任务，已提交记录保留。重启未提交项 Interrupted，已有广播意图项 Indeterminate；不会重放或自动继续。
+- M03c：BatchTokenSender 移除 JS Wallet/ABI/nonce/gas/queue；固定评审、持续状态、CSV 导出、批次/子任务在任务中心重建与显式回执核对；晚到响应及过期 snapshot 不覆盖新视图。IPC v4 + evm-write-batch capability；Rust/JS 共用 batch-prepare fixture。
+- M03c：依 ADR-0004 移除初期范围之外的多身份 ERC20 aggregator；删除 send_evm_transaction、旧 sign_transaction（固定 1 Gwei）和 Tauri 的 reqwest 0.12/hex/alloy-primitives 直接依赖。锁文件仅删旧依赖链，无无关升级；signing 模块不再公开，所有生产 EVM 广播唯一 owner 在 engine adapter。
+- M03c 验证：完整 Rust 103 passed / 0 failed / 3 ignored（两项 crash fixtures 由父测试实际执行，live RPC 未启用）；最后父/子及实际签名回归 13 项、总预算专项通过。前端完整 13 文件/36 项，最后面板 8 项通过；fmt/clippy(-D warnings)、lint/build、Tauri cargo check --offline --locked 通过。本机 stub 核验原生币/ERC20 实际签名、不同 hash、有序 nonce、预算金额/费用/代币不足；无真实链或 packaged GUI 演练。
+- 剩余：Read Batch（BatchBalanceChecker）仍由 JS 调度；Observation（ContractEventListener）仍在 React 轮询；quote/validate 的细粒度 RPC trace 与失败准备的记录仍待补齐。因此 M03 维持 IN_PROGRESS，不宣称全部 Batch/Observation 完成。
+- 下一精确动作：M03d，从 BatchBalanceChecker 迁移 Native Read Batch 的不可变地址列表、原子父/子记录、有界并发、取消/恢复；随后迁移 Observation checkpoint/停止/重启 dormant，再补齐报价证据。
 
 ---
 

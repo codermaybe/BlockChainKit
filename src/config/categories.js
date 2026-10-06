@@ -12,5 +12,4 @@ export const LOG_CATEGORY = {
   SOLANA_VANITY: "solana-vanity",
   BASIC_CHAIN_DATA: "basic-chain-data",
   ETHERSCAN_BALANCE: "etherscan-balance",
-  ERC20_AGGREGATE: "erc20-aggregate",
 };
