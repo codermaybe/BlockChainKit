@@ -11,6 +11,8 @@ pub const TOKEN_BALANCE_ABI: &str = r#"["function symbol() view returns (string)
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ReadAsset {
+    NetworkData,
+    AccountInspection,
     Native,
     Erc20 { token: String },
 }
@@ -57,10 +59,39 @@ pub fn read_methods(
     asset: &ReadAsset,
     addresses: &[Address],
 ) -> Result<Vec<InspectionMethod>, StructuredError> {
+    if matches!(asset, ReadAsset::NetworkData) {
+        if !addresses.is_empty() {
+            return Err(invalid_request(
+                "network diagnostics do not accept addresses",
+            ));
+        }
+        return Ok([
+            super::diagnostics::DiagnosticQuery::LatestBlock,
+            super::diagnostics::DiagnosticQuery::GasPrice,
+            super::diagnostics::DiagnosticQuery::PriorityFee,
+        ]
+        .into_iter()
+        .map(|query| InspectionMethod::DiagnosticRead { query })
+        .collect());
+    }
+    if matches!(asset, ReadAsset::AccountInspection) {
+        if addresses.len() != 1 {
+            return Err(invalid_request(
+                "account inspection requires exactly one address",
+            ));
+        }
+        return Ok(vec![
+            InspectionMethod::Balance(addresses[0].clone()),
+            InspectionMethod::TransactionCount(addresses[0].clone()),
+        ]);
+    }
     if addresses.is_empty() || addresses.len() > MAX_READ_ADDRESSES {
         return Err(invalid_request("read batches require 1..=50 addresses"));
     }
     match asset {
+        ReadAsset::NetworkData | ReadAsset::AccountInspection => {
+            Err(invalid_request("invalid diagnostic group"))
+        }
         ReadAsset::Native => Ok(addresses
             .iter()
             .cloned()

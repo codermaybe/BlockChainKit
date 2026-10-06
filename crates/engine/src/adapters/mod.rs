@@ -18,3 +18,5 @@ mod http;
 pub mod solana;
 
 pub mod evm_units;
+
+mod evm_diagnostics;

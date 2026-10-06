@@ -28,3 +28,10 @@ it("stops queued reads and shows native cancellation results without rerunning q
   expect(cancelOperation).toHaveBeenCalledWith(7);
   view.rerender(<ReadBatchOperationPanel batch={initial} active={false}/>);expect(stop).toHaveBeenCalledTimes(1);
 });
+it("renders exact diagnostics with explicit per-child failure and rejects old metric snapshots",()=>{
+ const diagnostic={...initial,operation:{...initial.operation,plan_snapshot:{...initial.operation.plan_snapshot,asset:{kind:"network_data"}}},rows:[],diagnostics:[{operation_id:10,key:"gas_price",state:"succeeded",observed_chain_id:"0x1",values:[{name:"gas_price",value:"9007199.254740993",unit:"Gwei"}]},{operation_id:11,key:"priority_fee",state:"failed",observed_chain_id:"0x1",values:[],error:{message:"method unsupported"}}]};
+ render(<ReadBatchOperationPanel batch={diagnostic}/>);
+ expect(screen.getByText(/9007199.254740993/)).toBeInTheDocument();expect(screen.getByText("method unsupported")).toBeInTheDocument();
+ act(()=>snapshot({...diagnostic,operation:{...diagnostic.operation,last_event_seq:1},diagnostics:[]}));
+ expect(screen.getByText(/9007199.254740993/)).toBeInTheDocument();
+});

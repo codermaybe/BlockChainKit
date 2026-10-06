@@ -1,0 +1,20 @@
+import React from "react";
+import {act,fireEvent,render,screen} from "@testing-library/react";
+import {beforeEach,expect,it,vi} from "vitest";
+import GetBalanceByEther from "./GetBalanceByEther.jsx";
+import {startEvmDiagnostics} from "../../../../native/client.js";
+let chain;
+vi.mock("../../../../hooks/useChainRpc.js",()=>({useChainRpc:()=>chain}));
+vi.mock("../../../../lib/i18n.jsx",()=>({useI18n:()=>({locale:"zh"})}));
+vi.mock("../../../../native/client.js",()=>({startEvmDiagnostics:vi.fn(),startAccountInspection:vi.fn(),waitForOperation:vi.fn()}));
+vi.mock("../../../shared/ChainRpcSelector.jsx",()=>({default:()=>null}));
+vi.mock("../../../shared/ReadBatchOperationPanel.jsx",()=>({default:({batch})=><span>#{batch.operation.id}</span>}));
+vi.mock("antd",()=>({Card:({children})=><div>{children}</div>,Space:({children})=><div>{children}</div>,Alert:({title})=><div>{title}</div>,Button:({children,onClick,loading,disabled})=><button onClick={onClick} disabled={loading||disabled}>{children}</button>,Input:({id,value,onChange})=><input id={id} value={value} onChange={onChange}/>}));
+beforeEach(()=>{vi.clearAllMocks();chain={chainKey:"eth",chainId:1,rpc:"https://rpc.example"};});
+it("groups balance and nonce in Native, keeps errors visible, and rejects late replies after switching chain",async()=>{
+ let finish;startEvmDiagnostics.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));
+ const view=render(<GetBalanceByEther/>);fireEvent.change(screen.getByLabelText("目标地址"),{target:{value:"public-draft"}});fireEvent.click(screen.getByText("查询余额与交易次数"));
+ expect(startEvmDiagnostics).toHaveBeenCalledWith({endpoint:chain.rpc,expectedNetwork:1,address:"public-draft"});
+ chain={...chain,chainKey:"other",chainId:2};view.rerender(<GetBalanceByEther/>);await act(async()=>finish({operation:{id:7}}));expect(screen.queryByText("#7")).toBeNull();
+ startEvmDiagnostics.mockRejectedValueOnce(new Error("invalid address"));await act(async()=>fireEvent.click(screen.getByText("查询余额与交易次数")));expect(screen.getByText("invalid address")).toBeTruthy();
+});

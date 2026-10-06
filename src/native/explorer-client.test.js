@@ -7,7 +7,7 @@ import { startExplorerRead, bindConnectionCredential, getConnectionStatus, forge
 import { fetchNativeBalance, fetchTxList } from "../services/explorer/explorerApiService.js";
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
-beforeEach(() => { vi.resetAllMocks(); invoke.mockImplementation(async (command) => command === "handshake" ? { protocol: 10, core: "blockchainkit-native-core" } : { id: 9, state: "succeeded", result: { kind: "explorer", value: '{"kind":"balance","amount":"184467440737095516170000"}' } }); });
+beforeEach(() => { vi.resetAllMocks(); invoke.mockImplementation(async (command) => command === "handshake" ? { protocol: 11, core: "blockchainkit-native-core" } : { id: 9, state: "succeeded", result: { kind: "explorer", value: '{"kind":"balance","amount":"184467440737095516170000"}' } }); });
 it("carries only public Explorer inputs and preserves exact decimal results", async () => {
   const data = await fetchNativeBalance({ chainKey: "eth-sepolia", address: "public-address" });
   expect(data.result).toBe("184467440737095516170000");
@@ -17,7 +17,7 @@ it("carries only public Explorer inputs and preserves exact decimal results", as
   expect(request).not.toHaveProperty("credential_ref");
 });
 it("uses the explicit bounded page and keeps failures as failures", async () => {
-  invoke.mockImplementation(async (command) => command === "handshake" ? { protocol: 10, core: "blockchainkit-native-core" } : { id: 9, state: "failed", error: { code: "explorer_rejected", message: "Explorer rejected query" } });
+  invoke.mockImplementation(async (command) => command === "handshake" ? { protocol: 11, core: "blockchainkit-native-core" } : { id: 9, state: "failed", error: { code: "explorer_rejected", message: "Explorer rejected query" } });
   await expect(fetchTxList({ chainKey: "base-mainnet", address: "public-address", offset: 500 })).rejects.toMatchObject({ code: "explorer_rejected" });
   expect(invoke.mock.calls.find(([command]) => command === "start_explorer_read")[1].request.query).toEqual({ kind: "transactions", page: 1, limit: 500 });
 });
@@ -31,7 +31,7 @@ it("keeps profile status and revocation separate from the secret-bearing import 
   ]);
 });
 it("validates the Native Explorer result kind before displaying it", async () => {
-  invoke.mockImplementation(async (command) => command === "handshake" ? { protocol: 10, core: "blockchainkit-native-core" } : { id: 9, state: "succeeded", result: { kind: "rpc_read", value: "1" } });
+  invoke.mockImplementation(async (command) => command === "handshake" ? { protocol: 11, core: "blockchainkit-native-core" } : { id: 9, state: "succeeded", result: { kind: "rpc_read", value: "1" } });
   await expect(fetchNativeBalance({ chainKey: "eth-mainnet", address: "public-address" })).rejects.toThrow("no Explorer result");
   await startExplorerRead({ endpoint: "https://explorer.example", chainId: 1, address: "public-address", query: { kind: "balance" }, requestId: "reviewed" });
   expect(invoke.mock.calls.at(-1)[1].request.request_id).toBe("reviewed");

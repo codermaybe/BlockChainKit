@@ -35,6 +35,9 @@ pub struct ReadEvidence {
 /// Which read to execute. Chain id is covered by [`ChainPort::probe_identity`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReadCall {
+    DiagnosticRead {
+        query: crate::domain::diagnostics::DiagnosticQuery,
+    },
     Balance(Address),
     TransactionCount(Address),
     ContractCall {
@@ -50,6 +53,7 @@ pub enum ReadCall {
 impl ReadCall {
     pub fn rpc_method(&self) -> &'static str {
         match self {
+            ReadCall::DiagnosticRead { query } => query.rpc_method(),
             ReadCall::Balance(_) => "eth_getBalance",
             ReadCall::TransactionCount(_) => "eth_getTransactionCount",
             ReadCall::ContractCall { .. } => "eth_call",

@@ -1,0 +1,21 @@
+import React from "react";
+import {act,fireEvent,render,screen} from "@testing-library/react";
+import {beforeEach,expect,it,vi} from "vitest";
+import EthereumBasicData from "./EthereumBasicData.jsx";
+import {startEvmDiagnostics} from "../../../../native/client.js";
+let chain;
+vi.mock("../../../../hooks/useChainRpc.js",()=>({useChainRpc:()=>chain}));
+vi.mock("../../../../lib/i18n.jsx",()=>({useI18n:()=>({locale:"zh"})}));
+vi.mock("../../../../native/client.js",()=>({startEvmDiagnostics:vi.fn()}));
+vi.mock("../../../shared/ChainRpcSelector.jsx",()=>({default:()=>null}));
+vi.mock("../../../shared/ReadBatchOperationPanel.jsx",()=>({default:({batch})=><span>#{batch.operation.id}</span>}));
+vi.mock("antd",()=>({Card:({children})=><div>{children}</div>,Space:({children})=><div>{children}</div>,Alert:({title})=><div>{title}</div>,Button:({children,onClick,loading})=><button onClick={onClick} disabled={loading}>{children}</button>}));
+beforeEach(()=>{vi.clearAllMocks();chain={chainKey:"eth",chainId:1,rpc:"https://rpc.example"};});
+it("does not execute on mount; preserves Native failures and hides stale startup responses on RPC change",async()=>{
+ let finish;startEvmDiagnostics.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));
+ const view=render(<EthereumBasicData/>);expect(startEvmDiagnostics).not.toHaveBeenCalled();
+ fireEvent.click(screen.getByText("创建网络查询"));chain={...chain,rpc:"https://new.example"};view.rerender(<EthereumBasicData/>);
+ await act(async()=>finish({operation:{id:7}}));expect(screen.queryByText("#7")).toBeNull();
+ startEvmDiagnostics.mockRejectedValueOnce(new Error("wrong network"));await act(async()=>fireEvent.click(screen.getByText("创建网络查询")));
+ expect(screen.getByText("wrong network")).toBeTruthy();expect(startEvmDiagnostics).toHaveBeenLastCalledWith({endpoint:"https://new.example",expectedNetwork:1});
+});

@@ -32,7 +32,7 @@ use crate::ports::records::{
 };
 
 /// Current schema version. Bump only with a migration step in [`migrate`].
-const SCHEMA_VERSION: i64 = 10;
+const SCHEMA_VERSION: i64 = 11;
 const MAX_MANAGED_ARTIFACT_BYTES: u64 = 16 * 1024 * 1024;
 
 const SCHEMA_V1: &str = "
@@ -227,6 +227,7 @@ fn migrate(conn: &mut Connection) -> Result<(), StorageError> {
     if found < 5 {
         tx.execute_batch("CREATE TABLE IF NOT EXISTS batch_child (parent_id INTEGER NOT NULL REFERENCES operation(id), child_index INTEGER NOT NULL, child_id INTEGER NOT NULL UNIQUE REFERENCES operation(id), PRIMARY KEY(parent_id, child_index))").map_err(sqlite_err)?;
     }
+    // V11 adds typed diagnostic children and network/account read group assets.
     // V8 adds linked, read-only Write Preparation records/results.
     // V7 adds resumable Observation plans, checkpoints, and Dormant state.
     // V6 adds the persisted read-batch grammar; its table layout is V5.

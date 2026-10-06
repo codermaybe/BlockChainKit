@@ -498,6 +498,7 @@ impl ExecContext {
         observed: &IdentityObservation,
     ) -> Result<(), StructuredError> {
         let params = match &self.method {
+            InspectionMethod::DiagnosticRead { query } => query.params(),
             InspectionMethod::RpcRead { params, .. } => params.clone(),
             InspectionMethod::ChainId => json!([]),
             InspectionMethod::Balance(address) | InspectionMethod::TransactionCount(address) => {
@@ -585,6 +586,7 @@ async fn run_work(
         };
     }
     let read_call = match method {
+        InspectionMethod::DiagnosticRead { query } => ReadCall::DiagnosticRead { query: *query },
         InspectionMethod::RpcRead { method, params } => ReadCall::RpcRead {
             method: *method,
             params: params.clone(),
@@ -682,6 +684,7 @@ async fn run_work(
 
 fn read_kind_of(method: &InspectionMethod) -> ReadKind {
     match method {
+        InspectionMethod::DiagnosticRead { .. } => ReadKind::Diagnostic,
         InspectionMethod::RpcRead { .. } => ReadKind::RpcRead,
         InspectionMethod::ChainId => ReadKind::ChainId,
         InspectionMethod::Balance(_) => ReadKind::Balance,

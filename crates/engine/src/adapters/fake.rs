@@ -81,7 +81,17 @@ impl ChainPort for FakeChain {
                 self.delay(*delay_ms).await;
                 let body = format!("{{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":\"{value_hex}\"}}");
                 let result = evmjson::parse_response(&body)?;
-                let value = if matches!(call, ReadCall::RpcRead { .. }) {
+                let value = if let ReadCall::DiagnosticRead { query } = call {
+                    super::evm_diagnostics::decode(
+                        query,
+                        &result,
+                        &RawResponse {
+                            body: body.clone(),
+                            size: body.len() as u64,
+                            decoded_form: false,
+                        },
+                    )?
+                } else if matches!(call, ReadCall::RpcRead { .. }) {
                     result.to_string()
                 } else if matches!(call, ReadCall::ContractCall { .. }) {
                     result.as_str().unwrap_or_default().to_ascii_lowercase()

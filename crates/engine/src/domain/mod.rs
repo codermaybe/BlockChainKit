@@ -19,3 +19,5 @@ pub mod explorer;
 pub mod solana;
 
 pub mod evm_tools;
+
+pub mod diagnostics;

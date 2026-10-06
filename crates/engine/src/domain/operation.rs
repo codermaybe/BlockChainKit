@@ -195,6 +195,7 @@ pub fn advance_write(
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ReadKind {
+    Diagnostic,
     ChainId,
     Balance,
     TransactionCount,
@@ -210,6 +211,7 @@ pub enum ReadKind {
 impl ReadKind {
     pub fn as_str(&self) -> &'static str {
         match self {
+            ReadKind::Diagnostic => "diagnostic",
             ReadKind::ChainId => "chain_id",
             ReadKind::Balance => "balance",
             ReadKind::TransactionCount => "transaction_count",

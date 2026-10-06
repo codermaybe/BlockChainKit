@@ -17,7 +17,7 @@ use crate::engine::{CancelOutcome, EngineEvent, StartRequest};
 /// Exact protocol handshake between bundled Interaction Layer and Native
 /// Core (architecture-plan B14): versions must match exactly; there is no
 /// compatibility matrix.
-pub const PROTOCOL_VERSION: u32 = 10;
+pub const PROTOCOL_VERSION: u32 = 11;
 pub const CORE_IDENTITY: &str = "blockchainkit-native-core";
 pub const CAPABILITY_ACCOUNT_INSPECTION: &str = "account-inspection";
 
@@ -44,6 +44,7 @@ pub fn handshake() -> HandshakeDto {
             "explorer-read".into(),
             "solana-read-batch".into(),
             "evm-draft-tools".into(),
+            "evm-diagnostics".into(),
         ],
     }
 }
@@ -327,12 +328,23 @@ pub struct BalanceRowDto {
     pub error: Option<ErrorDto>,
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DiagnosticRowDto {
+    pub operation_id: i64,
+    pub key: String,
+    pub state: String,
+    pub observed_chain_id: Option<String>,
+    pub values: Vec<crate::domain::diagnostics::DiagnosticValue>,
+    pub error: Option<ErrorDto>,
+}
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ReadBatchDto {
     pub operation: OperationDto,
     pub children: Vec<OperationDto>,
     pub symbol: Option<String>,
     pub decimals: Option<u8>,
     pub rows: Vec<BalanceRowDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diagnostics: Option<Vec<DiagnosticRowDto>>,
 }
 pub fn read_batch_dto(
     batch: &crate::domain::batch::BatchRecord,
@@ -342,6 +354,95 @@ pub fn read_batch_dto(
         .map_err(|_| {
             crate::domain::error::invalid_request("read batch projection has an invalid plan")
         })?;
+    if matches!(
+        plan.asset,
+        ReadAsset::NetworkData | ReadAsset::AccountInspection
+    ) {
+        use crate::domain::diagnostics::DiagnosticValue;
+        let diagnostics = batch
+            .children
+            .iter()
+            .enumerate()
+            .map(|(index, child)| {
+                let key = match &plan
+                    .children
+                    .get(index)
+                    .ok_or_else(|| {
+                        crate::domain::error::invalid_request("diagnostic child missing")
+                    })?
+                    .method
+                {
+                    crate::domain::plan::InspectionMethod::DiagnosticRead { query } => {
+                        query.key().into()
+                    }
+                    crate::domain::plan::InspectionMethod::Balance(_) => "balance".into(),
+                    crate::domain::plan::InspectionMethod::TransactionCount(_) => {
+                        "transaction_count".into()
+                    }
+                    _ => {
+                        return Err(crate::domain::error::invalid_request(
+                            "diagnostic child method invalid",
+                        ));
+                    }
+                };
+                let values = if child.state == OperationState::Succeeded {
+                    let result = child.result.as_ref().ok_or_else(|| {
+                        crate::domain::error::invalid_request("diagnostic result missing")
+                    })?;
+                    if result.kind == ReadKind::Diagnostic {
+                        serde_json::from_str(&result.value).map_err(|_| {
+                            crate::domain::error::invalid_request("diagnostic result invalid")
+                        })?
+                    } else if result.kind == ReadKind::Balance {
+                        vec![
+                            DiagnosticValue {
+                                name: "balance".into(),
+                                value: format_units(&result.value, 18).ok_or_else(|| {
+                                    crate::domain::error::invalid_request(
+                                        "account balance result invalid",
+                                    )
+                                })?,
+                                unit: "native".into(),
+                            },
+                            DiagnosticValue {
+                                name: "balance_raw".into(),
+                                value: result.value.clone(),
+                                unit: "Wei".into(),
+                            },
+                        ]
+                    } else if result.kind == ReadKind::TransactionCount {
+                        vec![DiagnosticValue {
+                            name: "transaction_count".into(),
+                            value: result.value.clone(),
+                            unit: "".into(),
+                        }]
+                    } else {
+                        return Err(crate::domain::error::invalid_request(
+                            "diagnostic result kind invalid",
+                        ));
+                    }
+                } else {
+                    vec![]
+                };
+                Ok(DiagnosticRowDto {
+                    operation_id: child.id.0,
+                    key,
+                    state: child.state.as_str().into(),
+                    observed_chain_id: child.observed_chain_id.clone(),
+                    values,
+                    error: child.error.as_ref().map(ErrorDto::from_structured),
+                })
+            })
+            .collect::<Result<Vec<_>, StructuredError>>()?;
+        return Ok(ReadBatchDto {
+            operation: operation_dto(&batch.operation),
+            children: batch.children.iter().map(operation_dto).collect(),
+            symbol: None,
+            decimals: None,
+            rows: vec![],
+            diagnostics: Some(diagnostics),
+        });
+    }
     let value = |index: usize| {
         batch
             .children
@@ -351,6 +452,11 @@ pub fn read_batch_dto(
             .map(|result| result.value.clone())
     };
     let (offset, symbol, decimals) = match plan.asset {
+        ReadAsset::NetworkData | ReadAsset::AccountInspection => {
+            return Err(crate::domain::error::invalid_request(
+                "diagnostic projection invalid",
+            ));
+        }
         ReadAsset::Native => (0, None, Some(18)),
         ReadAsset::Erc20 { .. } => (
             2,
@@ -387,6 +493,7 @@ pub fn read_batch_dto(
         symbol,
         decimals,
         rows,
+        diagnostics: None,
     })
 }
 pub fn batch_dto(batch: &crate::domain::batch::BatchRecord) -> BatchDto {
@@ -418,6 +525,7 @@ pub fn operation_dto(record: &OperationRecord) -> OperationDto {
 fn read_result_dto(result: &ReadResult) -> ReadResultDto {
     ReadResultDto {
         kind: match result.kind {
+            ReadKind::Diagnostic => "diagnostic",
             ReadKind::ChainId => "chain_id",
             ReadKind::Balance => "balance",
             ReadKind::TransactionCount => "transaction_count",

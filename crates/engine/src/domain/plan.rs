@@ -35,6 +35,9 @@ impl Address {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum InspectionMethod {
+    DiagnosticRead {
+        query: super::diagnostics::DiagnosticQuery,
+    },
     ChainId,
     Balance(Address),
     TransactionCount(Address),
@@ -53,6 +56,7 @@ pub enum InspectionMethod {
 impl InspectionMethod {
     pub fn rpc_method(&self) -> &'static str {
         match self {
+            InspectionMethod::DiagnosticRead { query } => query.rpc_method(),
             InspectionMethod::ChainId => "eth_chainId",
             InspectionMethod::Balance(_) => "eth_getBalance",
             InspectionMethod::TransactionCount(_) => "eth_getTransactionCount",

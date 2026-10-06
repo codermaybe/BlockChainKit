@@ -79,7 +79,7 @@ async fn newer_schema_is_refused_never_downgraded() {
     match refusal {
         Err(StorageError::SchemaTooNew { found, supported }) => {
             assert_eq!(found, 99);
-            assert_eq!(supported, 10);
+            assert_eq!(supported, 11);
         }
         other => panic!("expected SchemaTooNew, got {other:?}"),
     }
@@ -119,7 +119,7 @@ async fn version_two_records_survive_the_write_lifecycle_migration() {
             |row| row.get(0),
         )
         .unwrap();
-    assert_eq!(version, "10");
+    assert_eq!(version, "11");
 }
 
 #[tokio::test]
@@ -149,7 +149,7 @@ async fn version_three_migration_preserves_write_results_claims_and_nonce_owners
             |row| row.get::<_, String>(0)
         )
         .unwrap(),
-        "10"
+        "11"
     );
     assert_eq!(conn.query_row("SELECT operation_id FROM nonce_claim WHERE chain_id = '1' AND address = 'sender' AND nonce = '7'", [], |row| row.get::<_, i64>(0)).unwrap(), 7);
 }
@@ -328,7 +328,7 @@ async fn version_six_read_result_trace_and_request_claim_survive_observation_mig
             |r| r.get::<_, String>(0)
         )
         .unwrap(),
-        "10"
+        "11"
     );
 }
 
@@ -403,7 +403,7 @@ async fn version_seven_dormant_observation_and_checkpoint_survive_preparation_mi
             |r| r.get::<_, String>(0)
         )
         .unwrap(),
-        "10"
+        "11"
     );
 }
 
@@ -585,5 +585,33 @@ async fn version_nine_explorer_results_traces_and_claims_survive_solana_migratio
             .entries
             .len(),
         2
+    );
+}
+
+#[tokio::test]
+async fn version_ten_records_and_claims_survive_diagnostic_grammar_migration() {
+    let dir = TempDir::new("store-v10-diagnostic");
+    drop(SqliteStore::open(dir.path()).unwrap());
+    {
+        let conn = rusqlite::Connection::open(dir.path().join("records.db")).unwrap();
+        conn.execute_batch("INSERT INTO operation (id,request_id,plan_digest,plan_snapshot,state,effect_class,adapter_kind,result,created_at,updated_at,last_event_seq) VALUES (7,'v10-solana','digest','{}','succeeded','read','solana','{\"kind\":\"solana\",\"value\":\"exact-public-result\",\"raw_size\":20,\"artifact\":null}',1,1,0); INSERT INTO request_claim(request_id,operation_id,plan_digest,created_at) VALUES ('v10-solana',7,'digest',1); UPDATE meta SET value='10' WHERE key='schema_version';").unwrap();
+    }
+    let store = SqliteStore::open(dir.path()).unwrap();
+    let record = store
+        .get_by_request_id("v10-solana")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(record.result.unwrap().value, "exact-public-result");
+    drop(store);
+    let conn = rusqlite::Connection::open(dir.path().join("records.db")).unwrap();
+    assert_eq!(
+        conn.query_row(
+            "SELECT value FROM meta WHERE key='schema_version'",
+            [],
+            |row| row.get::<_, String>(0)
+        )
+        .unwrap(),
+        "11"
     );
 }

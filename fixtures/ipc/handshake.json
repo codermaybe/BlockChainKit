@@ -1,5 +1,5 @@
 {
-  "protocol": 10,
+  "protocol": 11,
   "core": "blockchainkit-native-core",
   "capabilities": [
     "account-inspection",
@@ -12,6 +12,7 @@
     "connection-credentials",
     "explorer-read",
     "solana-read-batch",
-    "evm-draft-tools"
+    "evm-draft-tools",
+    "evm-diagnostics"
   ]
 }

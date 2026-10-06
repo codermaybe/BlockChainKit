@@ -333,3 +333,18 @@ fn solana_batch_fixture_preserves_full_genesis_and_solana_native_asset_semantics
             .is_none()
     );
 }
+
+#[test]
+fn diagnostic_fixture_freezes_one_network_and_a_typed_bounded_read_group() {
+    let fixture: serde_json::Value =
+        serde_json::from_str(include_str!("../../../fixtures/ipc/diagnostic-start.json")).unwrap();
+    let request: engine::domain::read_batch::StartReadBatchRequest =
+        serde_json::from_value(fixture.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&request).unwrap(), fixture);
+    assert_eq!(
+        engine::domain::read_batch::read_methods(&request.asset, &[])
+            .unwrap()
+            .len(),
+        3
+    );
+}

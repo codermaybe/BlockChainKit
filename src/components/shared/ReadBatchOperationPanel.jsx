@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Alert, Button, Descriptions, Space, Table, Typography } from "antd";
 import { cancelOperation, getEvmReadBatch, watchEvmReadBatch } from "../../native/client.js";
 import { useI18n } from "../../lib/i18n.jsx";
+import DiagnosticRows from "./DiagnosticRows.jsx";
 import { downloadCsv } from "../../utils/presentation.js";
 
 export default function ReadBatchOperationPanel({ batch, active = true }) {
@@ -35,7 +36,7 @@ export default function ReadBatchOperationPanel({ batch, active = true }) {
     } catch (cause) { if (!signal.aborted) setError(cause.message); }
     finally { if (!signal.aborted) setBusy(false); }
   };
-  const { operation, rows, children, decimals, symbol } = snapshot;
+  const { operation, rows, children, decimals, symbol, diagnostics } = snapshot;
   const plan = operation.plan_snapshot;
   const labels = zh ? { prepared:"固定查询已记录",running:"Rust 正在执行查询",cancel_requested:"正在停止查询",succeeded:"全部查询完成",failed:"部分任务未成功，请查看详情",cancelled:"查询已停止，完成结果已保留",interrupted:"查询已中断，不会自动重跑" }
     : { prepared:"Frozen reads recorded",running:"Native Core is executing reads",cancel_requested:"Stopping reads",succeeded:"All reads completed",failed:"Some tasks failed; inspect details",cancelled:"Stopped; completed results preserved",interrupted:"Interrupted; no automatic rerun" };
@@ -46,24 +47,25 @@ export default function ReadBatchOperationPanel({ batch, active = true }) {
       { key:"id",label:zh ? "批次 ID" : "Batch ID",children:operation.id },
       { key:"rpc",label:"RPC",children:plan.endpoint.replace("__bk_session_credential__","{credential}") },
       { key:"network",label:zh ? "预期网络 ID" : "Expected network",children:plan.expected_network },
-      { key:"asset",label:zh ? "资产" : "Asset",children:plan.asset.kind === "native" ? (zh ? "原生币" : "Native asset") : plan.asset.token },
+      { key:"asset",label:zh ? "资产" : "Asset",children:diagnostics ? (plan.asset.kind === "network_data" ? (zh ? "网络 / Gas" : "Network / gas") : (zh ? "账户" : "Account")) : plan.asset.kind === "native" ? (zh ? "原生币" : "Native asset") : plan.asset.token },
+      ...(diagnostics && plan.asset.kind === "account_inspection" ? [{key:"address",label:zh ? "固定目标地址" : "Frozen target address",children:plan.addresses.join(", ")}] : []),
       { key:"concurrency",label:zh ? "Native 并发上限" : "Native concurrency limit",children:plan.concurrency },
     ]} />
-    <Typography.Text>{zh ? `共 ${rows.length} 项；成功 ${rows.filter((row) => row.state === "succeeded").length}` : `${rows.length} rows; ${rows.filter((row) => row.state === "succeeded").length} succeeded`}</Typography.Text>
+    {!diagnostics && <Typography.Text>{zh ? `共 ${rows.length} 项；成功 ${rows.filter((row) => row.state === "succeeded").length}` : `${rows.length} rows; ${rows.filter((row) => row.state === "succeeded").length} succeeded`}</Typography.Text>}
     {decimals == null && plan.asset.kind === "erc20" && <Alert type="warning" title={zh ? "代币精度尚未取得，仅保留原始数值，不默认使用 18。" : "Token decimals unavailable. Raw values are preserved without assuming 18."} />}
     {metadataErrors.map((child) => <Alert key={child.id} type="error" title={`#${child.id} ${child.error.message}`} />)}
     {(error || operation.error?.message) && <Alert type="error" title={error || operation.error.message} />}
     <Space wrap>
       {["prepared","running","cancel_requested"].includes(operation.state) && <Button loading={busy} onClick={cancel}>{zh ? "停止查询" : "Stop reads"}</Button>}
-      <Button onClick={() => downloadCsv(`read-batch-${id}.csv`, [["batch_id","operation_id","address","state","raw_value","display_value","symbol","error"],...rows.map((row) => [id,row.operation_id,row.address,row.state,row.raw_value ?? "",row.display_value ?? "",symbol || "",row.error?.message || ""])])}>{zh ? "导出当前记录 CSV" : "Export current records as CSV"}</Button>
+      {!diagnostics && <Button onClick={() => downloadCsv(`read-batch-${id}.csv`, [["batch_id","operation_id","address","state","raw_value","display_value","symbol","error"],...rows.map((row) => [id,row.operation_id,row.address,row.state,row.raw_value ?? "",row.display_value ?? "",symbol || "",row.error?.message || ""])])}>{zh ? "导出当前记录 CSV" : "Export current records as CSV"}</Button>}
     </Space>
-    <Table rowKey="operation_id" dataSource={rows} size="small" pagination={{pageSize:10}} scroll={{x:"max-content"}} columns={[
+    {diagnostics ? <DiagnosticRows rows={diagnostics} /> : <Table rowKey="operation_id" dataSource={rows} size="small" pagination={{pageSize:10}} scroll={{x:"max-content"}} columns={[
       {title:"ID",dataIndex:"operation_id"},
       {title:zh ? "地址" : "Address",dataIndex:"address"},
       {title:zh ? "状态" : "State",dataIndex:"state"},
       {title:zh ? "余额" : "Balance",render:(_,row) => row.display_value == null ? "—" : `${row.display_value} ${symbol || ""}`.trim()},
       {title:zh ? "原始数值" : "Raw value",dataIndex:"raw_value",render:(value) => value ?? "—"},
       {title:zh ? "错误" : "Error",render:(_,row) => row.error?.message || "—"},
-    ]} />
+    ]} />}
   </Space>;
 }

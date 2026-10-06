@@ -44,8 +44,7 @@ impl Engine {
                 "read batch request id or credential reference exceeds limits",
             ));
         }
-        if request.addresses.is_empty()
-            || request.addresses.len() > MAX_READ_ADDRESSES
+        if request.addresses.len() > MAX_READ_ADDRESSES
             || request.addresses.iter().any(|value| value.len() > 128)
             || !(1..=MAX_READ_CONCURRENCY).contains(&request.concurrency)
         {
@@ -61,6 +60,8 @@ impl Engine {
             .collect::<Result<Vec<_>, _>>()?;
         let asset = match request.asset {
             ReadAsset::Native => ReadAsset::Native,
+            ReadAsset::NetworkData => ReadAsset::NetworkData,
+            ReadAsset::AccountInspection => ReadAsset::AccountInspection,
             ReadAsset::Erc20 { token } => {
                 if token.len() > 128 {
                     return Err(invalid_request("token address exceeds its input limit"));

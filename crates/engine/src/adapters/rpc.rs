@@ -161,6 +161,18 @@ impl ChainPort for JsonRpcChain {
 
     async fn read(&self, call: ReadCall) -> Result<ReadEvidence, ChainCallError> {
         match call {
+            ReadCall::DiagnosticRead { query } => {
+                let (result, raw) = self.call(query.rpc_method(), query.params()).await?;
+                if self.guard.json_conflicts_with_credential(&result) {
+                    return Err(ChainCallError::Malformed {
+                        reason: "credential-active diagnostic was omitted".into(),
+                        raw: self.guard.omitted_body().into(),
+                    });
+                }
+                let value = super::evm_diagnostics::decode(query, &result, &raw)?;
+                self.validate_decoded_value(&value)?;
+                Ok(ReadEvidence { value, raw })
+            }
             ReadCall::RpcRead { method, params } => {
                 let (result, raw) = self.call(method.as_str(), params).await?;
                 if self.guard.json_conflicts_with_credential(&result) {

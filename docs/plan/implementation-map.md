@@ -123,6 +123,14 @@
 - M05b 提交边界：40 个明确源码/测试/fixture/依赖清理/进度文档路径；新文件 mode 100644。完整 diff、人审与 allowlist/秘密模式/whitespace gate；不提交 .env、node_modules、target、dist、数据库、日志和本地配置。主 JS 1125.06 kB，仍有既有 >500 kB chunk/Browserslist 数据提示；无真实链或 packaged GUI/跨平台实机核验。
 - 当前最后已验证：M05b。M05 维持 IN_PROGRESS，下一精确动作：M05c 收尾 Gas/链数据页的自动刷新/JS fan-out、Native 网络核验、精确数量与 gasLimit 单位、持续失败和切链/关闭后的视图清理。M06 CI 与平台验收尚未开始。
 
+- M05b 本地提交：ec03f1d。2026-10-06 Codex：用户授权完成 M05 所有剩余部分；基线干净。开始 M05c Native 固定网络/Gas 与账户读取组，随后 M05d 完整异步视图/秘密控件/旧边界审计并完成 M05 验收。不跳到 M06 或声明平台已验证。
+
+- 2026-10-07 M05c（DONE，CLI/离线切片）：复用现有 Read Batch/Finite 引擎，新增固定 network_data（最新区块/Gas/优先费 3 子项）及 account_inspection（余额/交易次数 2 子项）。同一网络、不可变父/子记录，Native 有界调度、逐项网络核验、timeout/取消/恢复/请求 claim 和 Trace/artifact 继续由原 owner 管理；失败没有自动重试。UI 每次显式启动、串行上限 1，不再自动联网、无限轮询或拼接多链 RPC。
+- M05c：新增 DiagnosticRead/diagnostic result 与 typed DTO。Rust 在成功落盘前验证必填区块字段、32 字节 hash、交易 hash 数组上限 10000、uint256 数量；数量保持精确字符串，gasLimit 用 gas、价格分别给出 Gwei/Wei，不用 gasPrice 冒充交易 maxFee，不猜缺失值/不吞优先费失败。各子请求独立，不宣称原子快照；父/子/错误/已核验网络可在任务中心重建。
+- M05c：协议 v11（evm-diagnostics），schema v11 显式标记新计划/结果语法；v1–v10 旧记录、claim、nonce、membership、Observation 与准备关联保留。共享 diagnostic-start fixture 由 Rust/JS 验证。删除 MultiChainGasBoard 的 JS fan-out/自动循环，Gas 入口复用所选链固定查询；账户入口也删除 JS 两次启动/拼接与零值回退。
+- M05c 验证：完整 Rust 182 passed / 0 failed / 7 ignored（6 个 crash fixtures 由父测试实际执行）；诊断 5 项实际 HTTP 验证精确量值/大网络 ID/参数 false、畸形/不支持/错误网络、取消后不发排队请求、重开/replay 不重发、已知凭据数字碰撞及 DB/Trace/artifact 扫描。schema v10 和既有迁移回归通过；fmt/clippy(all-targets/all-features -D warnings)/Tauri check 通过。当前工作区前端 32 文件/85 项、lint/build 通过；界面最终收尾另存 M05d。
+- 当前最后已验证：M05c。M05d 在同一授权会话内继续完成旧合约余额入口、视图/签名草稿清理、统一状态标签与构建环境入口关闭；M05 尚不标 DONE，M06 不提前执行。全部检查只用离线/loopback，packaged GUI/跨平台/a11y 尚待 M06。
+
 ---
 
 # 历史阶段图（SUPERSEDED，2026-10-06）

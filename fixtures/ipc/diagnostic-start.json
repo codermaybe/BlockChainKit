@@ -1,0 +1,11 @@
+{
+  "request_id": "network-diagnostic-fixture",
+  "endpoint": "https://rpc.example",
+  "credential_ref": null,
+  "expected_network": "0x100000001",
+  "addresses": [],
+  "asset": {
+    "kind": "network_data"
+  },
+  "concurrency": 1
+}

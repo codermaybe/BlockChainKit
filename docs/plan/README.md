@@ -2,7 +2,7 @@
 
 状态：`IN_PROGRESS`
 最后完成：M04 — 外部数据与 Solana（DONE，CLI/离线切片）；当前 M05 IN_PROGRESS。
-M03a–M03f 的 CLI/离线切片已完成：任务中心、固定读写批次、观察、准备记录和 RPC 诊断证据。M04a/M04b 的 CLI/离线切片已完成：Native 会话凭据 UI、Explorer V2 查询、恢复/取消/秘密扫描及阶段提交检查。M04c 也已完成独立 Solana HTTP、genesis 核验、SOL/SPL/Token-2022 固定读批次及取消/恢复。M05a 已移除旧密钥入口、秘密导出、孤立队列和 Solana JS SDK/bip39 依赖，前端 69 项及 lint/build 通过。M05b 已完成 CLI/离线切片：ABI/单位工具改由 Native，旧 RPC 历史扫描和 ethers 依赖已移除；Rust 175 项、前端 75 项及 fmt/clippy/lint/build/Tauri check 通过。下一动作：M05c 处理 Gas/链数据页自动刷新、网络核验、精度、错误和视图清理。整体迁移及桌面实机验证未完成。
+M03a–M03f 的 CLI/离线切片已完成：任务中心、固定读写批次、观察、准备记录和 RPC 诊断证据。M04a/M04b 的 CLI/离线切片已完成：Native 会话凭据 UI、Explorer V2 查询、恢复/取消/秘密扫描及阶段提交检查。M04c 也已完成独立 Solana HTTP、genesis 核验、SOL/SPL/Token-2022 固定读批次及取消/恢复。M05a 已移除旧密钥入口、秘密导出、孤立队列和 Solana JS SDK/bip39 依赖，前端 69 项及 lint/build 通过。M05b 已完成 CLI/离线切片：ABI/单位工具改由 Native，旧 RPC 历史扫描和 ethers 依赖已移除；Rust 175 项、前端 75 项及 fmt/clippy/lint/build/Tauri check 通过。M05c 已完成 Native 固定网络/Gas 与账户读取组、持久化/网络核验/精确数量和取消/恢复，Rust 182 项通过，IPC/schema v11。当前 M05d 收尾视图/签名草稿、旧合约入口与构建环境；本会话将完成 M05 全部剩余部分。整体迁移及桌面实机验证未完成。
 
 2026-10-06：用户授权按审计结果继续生产迁移并按阶段创建本地 Git 提交。旧有“迁移 DONE”结论撤回；当前可验证事实和验收条件见 implementation-map.md。
 

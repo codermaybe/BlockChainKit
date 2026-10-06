@@ -10,7 +10,7 @@ let protocolReady;
 export async function assertNativeProtocol() {
   if (!protocolReady) {
     protocolReady = invoke("handshake").then((reply) => {
-      if (reply.protocol !== 10 || reply.core !== "blockchainkit-native-core") {
+      if (reply.protocol !== 11 || reply.core !== "blockchainkit-native-core") {
         throw new Error("Native Core protocol mismatch. Restart with matching application files.");
       }
       return reply;
@@ -73,16 +73,6 @@ export function startAccountInspection({ endpoint, address, expectedNetwork = nu
   });
 }
 
-export async function inspectAccount({ endpoint, address, expectedNetwork = null }) {
-  const [balance, nonce] = await Promise.all([
-    startAccountInspection({ endpoint, address, expectedNetwork, method: "balance" }),
-    startAccountInspection({ endpoint, address, expectedNetwork, method: "transaction_count" }),
-  ]);
-  return {
-    balance: await waitForOperation(balance),
-    nonce: await waitForOperation(nonce),
-  };
-}
 
 export function getOperation(operationId) {
   return nativeInvoke("get_operation", { operationId });
@@ -255,9 +245,8 @@ export async function waitForOperation(operation, { signal } = {}) {
         if (settled) { unlistenResync(); return; }
         await refresh();
         } catch {
-          // Browser previews and older shells may not expose event IPC yet.
-          // The authoritative query path remains usable as a compatibility
-          // fallback while the bundled desktop shell is upgraded.
+          // Snapshot queries repair an unavailable event bridge. This does
+          // not restart, retry, or authorize any Native operation.
         }
       })();
 
@@ -273,19 +262,23 @@ export async function waitForOperation(operation, { signal } = {}) {
     error.detail = current.error.detail;
     error.sources = current.error.sources;
     error.operationId = current.id;
+    error.operation = current;
     error.message = `${error.message} (Operation #${current.id})`;
     throw error;
   }
   if (["failed", "cancelled", "interrupted"].includes(current.state)) {
     const error = new Error(`Operation ${current.state}`);
     error.code = `operation_${current.state}`;
+    error.operationId = current.id;
+    error.operation = current;
     throw error;
   }
   return current;
 }
 
 export function formatNativeUnits(value, decimals = 18) {
-  const raw = BigInt(value || "0");
+  if (value == null || value === "") return "—";
+  const raw = BigInt(value);
   const base = 10n ** BigInt(decimals);
   const integer = raw / base;
   const fraction = raw % base;
@@ -350,4 +343,8 @@ export function describeEvmAbi(abi) {
 }
 export function convertEvmUnits(value, unit) {
   return nativeInvoke("convert_evm_units", { request: { value, unit } });
+}
+
+export function startEvmDiagnostics({ endpoint, expectedNetwork, address, requestId = globalThis.crypto.randomUUID() }) {
+  return startEvmReadBatch({ endpoint, expectedNetwork, requestId, addresses: address == null ? [] : [address], asset: {kind: address == null ? "network_data" : "account_inspection"}, concurrency: 1 });
 }
