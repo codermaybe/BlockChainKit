@@ -1,0 +1,194 @@
+# Native Core 生产迁移计划
+
+状态：IN_PROGRESS；执行者：Codex；开始：2026-10-06。
+基线：e552404。用户授权阶段本地提交；不推送，不重写历史。
+
+## 审计结论与边界
+
+读取引擎已有实现，生产接线不完整；写入绕过 Operation；React 仍持有秘密、队列和轮询。
+本计划替代旧生产 DONE 标记和下方历史阶段依赖，不把未验证项目计为完成。
+遵循现有 CONTEXT/ADR 的秘密不持久化、不可变计划、禁止自动重广播等不变量。
+
+## 阶段与验收
+
+| 阶段 | 状态 | 交付及完成条件 |
+|---|---|---|
+| M00 计划与提交边界 | DONE | 持久化本计划；选择性跟踪文档；本地 .env 停止跟踪并保留磁盘文件；明确检查 staged diff |
+| M01 接线与基线 | IN_PROGRESS | 默认 RPC 与网络标识一致；ABI JSON/重载/多返回值完整；无回执不显示成功；补齐 IPC fixtures；离线前后端检查 |
+| M02 秘密与写入生命周期 | BLOCKED（依赖 M01） | Rust 会话身份；Native prepare/fees/nonce/ABI；冻结计划；持久化 broadcast intent；最多一次广播；不确定结果与显式 reconcile；重复/崩溃/秘密扫描 |
+| M03 Operation/Batch/Observation | BLOCKED（依赖 M02） | UI 重建、取消、Trace；不可变 Batch 和子记录；Rust 有界调度与观察游标；删除执行旁路 |
+| M04 外部数据与 Solana | BLOCKED（依赖 M03） | Explorer 与 Solana HTTP 在 Rust；凭据与设置分离；原生网络身份；独立协议语义与离线 stub 验证 |
+| M05 依赖与旧入口收尾 | BLOCKED（依赖 M04） | 去掉 JS 链/密钥 SDK 权威调用；依架构移除不属于核心的旧密钥工具；统一用户可见失败/待确认状态 |
+| M06 质量与平台验证 | BLOCKED（依赖 M05） | Rust fmt/clippy/test + 前端 lint/test/build 纳入 CI；恢复与秘密扫描；桌面打包/IPC 演练。GUI/平台未核验时维持 VERIFYING |
+
+## 每阶段提交规程
+
+1. 保留用户既有改动；本次已有 package 的 Tauri API 依赖是生产所需，核验后在 M01 明确纳入。
+2. 检查 git status、完整 diff、diff --check、untracked 与 ignored 文件。
+3. 仅 git add 明确路径；禁止 add . 或 add -A；不要暂存依赖目录、target、dist、数据库、日志、.env、credentials 或本地工具配置。
+4. 检查 git diff --cached --name-status/--stat/--check 及完整内容；核对 allowlist。
+5. 通过阶段检查后本地 commit。未完成验证如实记录，不写“全部迁移完成”。
+
+## 会话接力与证据
+
+- 2026-10-06 Codex：审计与基线差异核验完成。开始 M00/M01。
+- M00：计划与 staged diff 已核验；.env 仅从索引移除，磁盘文件存在；.env.example 只有空值；其他本地 docs/ 和工具配置仍忽略。
+- 上轮最小复现：默认 RPC 空、expected_network=undefined、预设 ABI JSON.parse SyntaxError。
+- 基线 cargo test --offline --locked：18 unit + 5 artifact 通过；contract_fixtures 的 5 个 golden 测试因缺失 fixtures/ipc/*.json 失败（其余 3 个通过）。前端检查仍进行中。
+- 最后已验证位置：计划与生产边界。
+- 下一精确动作：修复 useChainRpc/native client/ABI，补 IPC fixture 并执行针对性回归。
+
+---
+
+# 历史阶段图（SUPERSEDED，2026-10-06）
+
+状态：`ACTIVE`
+计划前沿：Phase 01 详细可执行；Phase 02 以后只定义依赖和出口，等待原型证据后展开。
+
+本文件是唯一阶段状态表。阶段任务书不得自行改变阶段顺序；发现新依赖时先更新本图。
+
+## 总览
+
+| 阶段 | 状态 | 依赖 | 主要产物 |
+|---|---|---|---|
+| P00 架构边界收敛 | `DONE` | — | ADR、术语、Native Core 架构图、候选目录 |
+| P01 Foundation Prototype | `VERIFYING` | P00 | 隔离的读取/恢复/诊断垂直原型与证据；非 GUI 整改完成，等待平台补验 |
+| P02 基础决策冻结 | `BLOCKED` | P01 | Finite 状态机、威胁模型、依赖与 Interface 结论 |
+| P03 Write Lifecycle Prototype | `BLOCKED` | P02 | 写入唯一性、崩溃注入、reconcile 证据 |
+| P04 Interaction Layout Prototype | `BLOCKED` | P02 | 三种布局、场景对比和选型证据 |
+| P05 生产结构与质量门槛冻结 | `BLOCKED` | P03, P04 | 正式模块、schema、IPC、迁移切片和 gates |
+| P06 EVM Inspection 生产切片 | `BLOCKED` | P05 | 首个替代 Legacy Feature 的完整生产路径 |
+| P07 EVM Write 生产切片 | `BLOCKED` | P06 | Transaction/Contract write 完整生命周期 |
+| P08 Batch 与 Observation | `BLOCKED` | P07 | 有界批处理与观察能力 |
+| P09 Solana Read | `BLOCKED` | P08 | 独立语义的 Solana 读取能力 |
+| P10 收尾与平台核验 | `BLOCKED` | P09 | Legacy 删除、打包核验、恢复演练 |
+
+## #P00：架构边界收敛
+
+Blocked by: —
+Type: Discuss
+Status: `DONE`
+
+### 结果
+
+B01–B16、ADR-0001 至 ADR-0015、规范术语、当前产品审计和候选仓库结构已经形成。候选结构仍需原型验证，不能按 `DONE` 理解为生产结构已冻结。
+
+## #P01：Foundation Prototype
+
+Blocked by: #P00
+Type: Prototype
+Status: `VERIFYING`
+
+### 问题
+
+一个隔离的 Rust Native Core + Tauri + React 只读垂直切片，能否证明 Finite Operation、durable record、request idempotency、Diagnostic Trace、取消、重启、migration、Managed Artifact 和事件丢失重建？
+
+### 完成条件
+
+按 [phase-01-foundation.md](phase-01-foundation.md) 完成全部强制检查及 §12 审计整改，给出真实与 fake adapter 证据，并明确记录候选结构中需要保留、改变或继续观察的 seam。
+
+## #P02：基础决策冻结
+
+Blocked by: #P01
+Type: Discuss + Research
+Status: `BLOCKED`
+
+### 问题
+
+结合 P01 证据，能否完成架构 ticket #10–#13 和 #16 的读取侧结论：精确 Finite 状态机、威胁边界、生产依赖候选、Engine/IPC Interface 和持久化规则？
+
+### 出口
+
+更新既有 architecture tickets；形成 P03/P04 可依赖的稳定接口约束。不得直接创建生产 crates。
+
+## #P03：Write Lifecycle Prototype
+
+Blocked by: #P02
+Type: Prototype
+Status: `BLOCKED`
+
+### 问题
+
+在 fake adapter 与隔离本地开发链中，prepare、simulate、freeze、sign、broadcast、crash recovery 和 reconcile 能否保证一个执行意图只产生一个 Write Operation 且最多广播一次？
+
+### 出口
+
+覆盖 broadcast intent 前后故障注入、重复 IPC、响应丢失、重启 reconcile、秘密扫描和禁止自动 rebroadcast。
+
+## #P04：Interaction Layout Prototype
+
+Blocked by: #P02
+Type: Prototype
+Status: `BLOCKED`
+
+### 问题
+
+哪一种布局能同时表达 Capability-first、多个 dormant Chain Sessions、Operation Center、确认策略、Diagnostic Trace、Batch 与 Observation，而不让 Operator 先学习内部状态机？
+
+### 出口
+
+同一路由提供至少三种实质不同布局，使用 architecture ticket #14 的统一场景对比，并记录选型矩阵。
+
+## #P05：生产结构与质量门槛冻结
+
+Blocked by: #P03, #P04
+Type: Discuss
+Status: `BLOCKED`
+
+### 问题
+
+原型证据是否足够冻结 production crates、依赖方向、schema、IPC DTO、质量 gates 和垂直迁移切片？
+
+### 出口
+
+完成 architecture tickets #17–#20；只有此阶段完成才允许创建正式根 Cargo workspace。
+
+## #P06：EVM Inspection 生产切片
+
+Blocked by: #P05
+Type: Implementation
+Status: `BLOCKED`
+
+### 目标
+
+实现 Connection/Chain Inspector、EVM account/block/transaction/receipt/log 的首个生产垂直切片，并在通过 gate 后删除对应 Legacy 实现。
+
+## #P07：EVM Write 生产切片
+
+Blocked by: #P06
+Type: Implementation
+Status: `BLOCKED`
+
+### 目标
+
+交付 Transaction Lab 与 Contract Lab 写入路径，包含 Session Identity、Prepared Plan、Guarded/Unrestricted、broadcast uniqueness 与 reconcile。
+
+## #P08：Batch 与 Observation
+
+Blocked by: #P07
+Type: Implementation
+Status: `BLOCKED`
+
+### 目标
+
+交付单 Chain Session/Protocol Family 的有界 Batch，以及可停止、可继续、可恢复为 dormant 的 Observation。
+
+## #P09：Solana Read
+
+Blocked by: #P08
+Type: Implementation
+Status: `BLOCKED`
+
+### 目标
+
+在不强迫 EVM 对称的前提下交付 Solana connection、accounts、SOL/SPL/Token-2022、slot/block/transaction/confirmation 与有界 observation。
+
+## #P10：收尾与平台核验
+
+Blocked by: #P09
+Type: Verification
+Status: `BLOCKED`
+
+### 目标
+
+移除被替代的 Legacy 代码和临时迁移开关，完成数据恢复演练、Windows/Linux packaged runtime 核验及 macOS Build-Only 检查。

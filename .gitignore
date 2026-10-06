@@ -28,4 +28,29 @@ npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 
-/docs/
+# Local architecture history stays private; persist only the active migration plan.
+/docs/*
+!/docs/plan/
+/docs/plan/*
+!/docs/plan/README.md
+!/docs/plan/implementation-map.md
+!/docs/architecture/
+/docs/architecture/*
+!/docs/architecture/native-core/
+/docs/architecture/native-core/*
+!/docs/architecture/native-core/migration-status.md
+
+# Local configuration, credentials and runtime data
+.env
+.env.*
+!.env.example
+/records/
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+*.db-wal
+*.db-shm
+/.aws/
+/.codex/
+/.agents/
