@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 export function useSensitiveInput(initialValue = "") {
   const [value, setValue] = useState(initialValue);
@@ -15,11 +15,11 @@ export function useSensitiveInput(initialValue = "") {
     []
   );
 
-  const clear = () => {
+  const clear = useCallback(() => {
     setValue("");
     valueRef.current = "";
     setRevealed(false);
-  };
+  }, []);
 
   const getOnce = () => {
     const current = valueRef.current;

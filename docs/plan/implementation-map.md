@@ -5,7 +5,7 @@
 
 ## 审计结论与边界
 
-读取引擎已有实现，生产接线不完整；写入绕过 Operation；React 仍持有秘密、队列和轮询。
+2026-10-06 初始审计发现：读取引擎已有实现但生产接线不完整，写入绕过 Operation，React 持有秘密、队列和轮询。M00–M05 已完成相应生产接线与旧入口收尾；当前剩余验收为 M06。
 本计划替代旧生产 DONE 标记和下方历史阶段依赖，不把未验证项目计为完成。
 遵循现有 CONTEXT/ADR 的秘密不持久化、不可变计划、禁止自动重广播等不变量。
 
@@ -18,8 +18,8 @@
 | M02 秘密与写入生命周期 | DONE | Rust 会话身份；Native prepare/fees/nonce/ABI；冻结计划；持久化 broadcast intent；最多一次广播；不确定结果与显式 reconcile；重复/崩溃/秘密扫描 |
 | M03 Operation/Batch/Observation | DONE | UI 重建、取消、Trace；不可变 Batch 和子记录；Rust 有界调度与观察游标；删除执行旁路 |
 | M04 外部数据与 Solana | DONE（CLI/离线切片） | Explorer 与 Solana HTTP 在 Rust；凭据与设置分离；原生网络身份；独立协议语义与离线 stub 验证 |
-| M05 依赖与旧入口收尾 | IN_PROGRESS | 去掉 JS 链/密钥 SDK 权威调用；依架构移除不属于核心的旧密钥工具；统一用户可见失败/待确认状态 |
-| M06 质量与平台验证 | BLOCKED（依赖 M05） | Rust fmt/clippy/test + 前端 lint/test/build 纳入 CI；恢复与秘密扫描；桌面打包/IPC 演练。GUI/平台未核验时维持 VERIFYING |
+| M05 依赖与旧入口收尾 | DONE（CLI/离线验收） | 去掉 JS 链/密钥 SDK 权威调用；依架构移除不属于核心的旧密钥工具；统一用户可见失败/待确认状态 |
+| M06 质量与平台验证 | READY | Rust fmt/clippy/test + 前端 lint/test/build 纳入 CI；恢复与秘密扫描；桌面打包/IPC 演练。GUI/平台未核验时维持 VERIFYING |
 
 ## 每阶段提交规程
 
@@ -130,6 +130,21 @@
 - M05c：协议 v11（evm-diagnostics），schema v11 显式标记新计划/结果语法；v1–v10 旧记录、claim、nonce、membership、Observation 与准备关联保留。共享 diagnostic-start fixture 由 Rust/JS 验证。删除 MultiChainGasBoard 的 JS fan-out/自动循环，Gas 入口复用所选链固定查询；账户入口也删除 JS 两次启动/拼接与零值回退。
 - M05c 验证：完整 Rust 182 passed / 0 failed / 7 ignored（6 个 crash fixtures 由父测试实际执行）；诊断 5 项实际 HTTP 验证精确量值/大网络 ID/参数 false、畸形/不支持/错误网络、取消后不发排队请求、重开/replay 不重发、已知凭据数字碰撞及 DB/Trace/artifact 扫描。schema v10 和既有迁移回归通过；fmt/clippy(all-targets/all-features -D warnings)/Tauri check 通过。当前工作区前端 32 文件/85 项、lint/build 通过；界面最终收尾另存 M05d。
 - 当前最后已验证：M05c。M05d 在同一授权会话内继续完成旧合约余额入口、视图/签名草稿清理、统一状态标签与构建环境入口关闭；M05 尚不标 DONE，M06 不提前执行。全部检查只用离线/loopback，packaged GUI/跨平台/a11y 尚待 M06。
+
+- M05c 本地提交：027ae44，44 个明确路径经完整 diff/allowlist/秘密模式/whitespace 审查保存。
+- 2026-10-07 M05d（DONE，CLI/离线验收）：页签隐藏销毁视图；转账/批量转账/合约交互/事件观察/余额/Explorer 在切链或换 RPC 后释放旧视图、清空派生结果并拒绝迟到回复。写计划视图切换按 operation ID 清理；任务中心取消回复也受视图生命周期约束。关闭页面不撤销已授权 Native 执行，记录仍可从任务中心重建。
+- M05d：签名草稿一次导入后立即清空，clear callback 稳定；切链清草稿，准备期间禁止修改/显示/复制，输入替换草稿时隐藏旧计划确认。任务中心状态只作统一展示映射，执行判断仍使用 Native 原状态；合约读取缺失结果显式失败，空字符串有明确展示；Explorer 时间只在精确 Date 范围内转 Number，超范围保留原始 Unix 秒。
+- M05d：删除手动解析 ABI、把任意合约结果猜作 ETH/18 位的旧合约余额页；通用 Native 合约交互和固定代币余额批次保留。清除已无调用方的钱包、加密持久化和自动刷新文案。前端移除 RPC 构建环境覆盖，Vite envDir=false/envPrefix=[]，公开 RPC 由运行时设置提供，凭据绑定 Native 会话；.env.example 仅说明，无环境值，磁盘 .env 保留且不读取/提交。Tauri binary root 增加 forbid(unsafe_code)。
+- M05 最终验证：完整 Rust 182 passed / 0 failed / 7 ignored（6 个 crash fixtures 由父测试实际执行，live RPC 未启用）；完整前端 32 文件/85 项（maxWorkers=2）通过。engine/Tauri fmt、engine clippy(all-targets/all-features -D warnings)、Tauri check --offline --locked、前端 lint/build 全部通过。合成 VITE 秘密哨兵构建后扫描 4 个产物无匹配；JS 主包 1105.86 kB，既有 >500 kB chunk/Browserslist 数据提示保留。全部链/外部数据验证仅离线 mock/loopback。
+- M05d 提交边界：29 个明确源码/测试/模板/进度文档路径，新文件 100644；完整 diff 与精确 allowlist/秘密模式/whitespace gate 后本地保存。排除实际 .env、本地工具配置、node_modules、target、dist、数据库及日志，不推送。
+
+### M05 最终验收与接力
+
+- [x] JS 链/密钥 SDK 权威执行与依赖已移除；初期范围外的旧密钥/虚荣地址/多身份归集入口依 ADR 移除。
+- [x] ABI/单位、固定网络/Gas/账户读取由 Native 校验与执行；UI 没有链请求队列或自动无限刷新，结果精确且失败可重建。
+- [x] 用户可见失败/待确认状态、视图订阅/迟到回复和签名草稿清理完成 CLI/离线验证；构建环境不注入凭据。
+
+当前最后已验证：M05a–M05d 全部完成，M05 DONE；整体迁移仍 IN_PROGRESS。下一精确动作：开始 M06，将 Rust/前端 gates 纳入 CI，准备并执行桌面打包/IPC、恢复/秘密扫描与平台/a11y 核验。Windows/Linux 实机与 macOS build-only 尚无本轮证据；未核验时 M06 不得标 DONE。
 
 ---
 

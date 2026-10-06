@@ -13,6 +13,7 @@ export default function BatchTokenSender() {
   const zh = locale === "zh";
   const chain = useChainRpc();
   const privateKey = useSensitiveInput();
+  const clearPrivateKey = privateKey.clear;
   const [identity, setIdentity] = useState(null);
   const [assetType, setAssetType] = useState("native");
   const [token, setToken] = useState("");
@@ -22,7 +23,8 @@ export default function BatchTokenSender() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const view=useRef(null);
-  useEffect(() => {const controller=new AbortController();view.current=controller;return () => controller.abort();}, []);
+  useEffect(() => {const controller=new AbortController();view.current=controller;return () => controller.abort();}, [chain.chainKey, chain.rpc]);
+  useEffect(() => {setBusy(false);setError("");setBatch(null);clearPrivateKey();}, [chain.chainKey, chain.rpc, clearPrivateKey]);
   const context = JSON.stringify([chain.rpc, chain.chainId, assetType, token, recipients]);
   const prepare = async () => {
     const signal=view.current.signal;
@@ -48,7 +50,7 @@ export default function BatchTokenSender() {
     <Space orientation="vertical" style={{ width: "100%" }}>
       <Alert type="warning" showIcon title={zh ? "一次确认固定批次，每笔交易独立记录" : "Authorize a frozen batch; each transaction has its own record"} description={zh ? "每批最多 50 项，使用同一签名身份和网络。结果不确定时停止后续发送；停止批次不会撤回已广播交易。离开此页面后，可在任务中心查看记录和核对回执。" : "Up to 50 children, one signing identity and network. Uncertain outcomes stop further sends. Stopping cannot recall submitted transactions. Reopen records and check receipts in the task center."} />
       <ChainRpcSelector {...chain} disabled={busy} />
-      <SensitiveField {...privateKey} label={zh ? "会话签名私钥" : "Session signing key"} showWarning={false} />
+      <SensitiveField disabled={busy} {...privateKey} label={zh ? "会话签名私钥" : "Session signing key"} showWarning={false} />
       {identity && <Typography.Text copyable>{identity.address}</Typography.Text>}
       <Radio.Group value={assetType} onChange={(event) => setAssetType(event.target.value)} disabled={busy} options={[{ label: zh ? "原生币" : "Native asset", value: "native" }, { label: "ERC20", value: "erc20" }]} />
       {assetType === "erc20" && <Input aria-label={zh ? "代币合约" : "Token contract"} value={token} onChange={(event) => setToken(event.target.value)} disabled={busy} placeholder="0x..." />}

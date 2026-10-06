@@ -1,8 +1,8 @@
 # Native Core 开发计划入口
 
 状态：`IN_PROGRESS`
-最后完成：M04 — 外部数据与 Solana（DONE，CLI/离线切片）；当前 M05 IN_PROGRESS。
-M03a–M03f 的 CLI/离线切片已完成：任务中心、固定读写批次、观察、准备记录和 RPC 诊断证据。M04a/M04b 的 CLI/离线切片已完成：Native 会话凭据 UI、Explorer V2 查询、恢复/取消/秘密扫描及阶段提交检查。M04c 也已完成独立 Solana HTTP、genesis 核验、SOL/SPL/Token-2022 固定读批次及取消/恢复。M05a 已移除旧密钥入口、秘密导出、孤立队列和 Solana JS SDK/bip39 依赖，前端 69 项及 lint/build 通过。M05b 已完成 CLI/离线切片：ABI/单位工具改由 Native，旧 RPC 历史扫描和 ethers 依赖已移除；Rust 175 项、前端 75 项及 fmt/clippy/lint/build/Tauri check 通过。M05c 已完成 Native 固定网络/Gas 与账户读取组、持久化/网络核验/精确数量和取消/恢复，Rust 182 项通过，IPC/schema v11。当前 M05d 收尾视图/签名草稿、旧合约入口与构建环境；本会话将完成 M05 全部剩余部分。整体迁移及桌面实机验证未完成。
+最后完成：M05 — 依赖与旧入口收尾（DONE，CLI/离线验收）；下一阶段 M06 READY。
+M03a–M03f 已完成任务中心、固定读写批次、观察、准备记录和 RPC 诊断证据。M04 已完成 Native 会话凭据、Explorer V2 和 genesis 核验后的 Solana SOL/SPL/Token-2022 固定余额批次。M05a–M05d 全部完成：旧密钥入口、JS 链/密钥 SDK 和孤立队列移除；ABI/单位改由 Native；网络/Gas/账户固定读取组持久化；异步视图、签名草稿、错误状态和构建环境收尾。IPC/schema v11；最终 Rust 182 项、前端 32 文件/85 项及 fmt/clippy/lint/build/Tauri check 通过，构建秘密哨兵扫描通过。整体迁移仍 IN_PROGRESS：M06 CI 和桌面打包/IPC/跨平台/a11y 验收未执行。
 
 2026-10-06：用户授权按审计结果继续生产迁移并按阶段创建本地 Git 提交。旧有“迁移 DONE”结论撤回；当前可验证事实和验收条件见 implementation-map.md。
 

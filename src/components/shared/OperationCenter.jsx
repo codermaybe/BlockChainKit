@@ -1,3 +1,4 @@
+import { operationStateLabel } from "../../utils/presentation.js";
 import { useEffect, useRef, useState } from "react";
 import { Alert, Button, Descriptions, Space, Table, Tag, Typography } from "antd";
 import { cancelOperation, getTracePage, watchOperationPage } from "../../native/client.js";
@@ -65,7 +66,7 @@ export default function OperationCenter({ active }) {
     <Table rowKey="id" size="small" loading={loading} dataSource={records} pagination={false} scroll={{ x: "max-content" }} columns={[
       { title: "ID", dataIndex: "id" },
       { title: zh ? "任务" : "Task", render: (_, record) => operationLabel(record) },
-      { title: zh ? "状态" : "State", dataIndex: "state", render: (state) => <Tag color={COLORS[state]}>{state}</Tag> },
+      { title: zh ? "状态" : "State", dataIndex: "state", render: (state) => <Tag color={COLORS[state]}>{operationStateLabel(state, locale)}</Tag> },
       { title: zh ? "更新时间" : "Updated", dataIndex: "updated_at_ms", render: (at) => new Date(at).toLocaleString() },
       { title: zh ? "详情" : "Details", render: (_, record) => <Button onClick={() => setSelectedId(record.id)}>{zh ? "查看" : "View"} #{record.id}</Button> },
     ]} />
@@ -78,9 +79,10 @@ export default function OperationCenter({ active }) {
 }
 
 function OperationDetail({ operation, onChange, onContinuation, active, zh }) {
+  const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const view=useRef(null);
-  useEffect(() => {const controller=new AbortController();view.current=controller;if (!active) controller.abort();return () => controller.abort();},[active,operation.id]);
+  useEffect(() => {const controller=new AbortController();view.current=controller;setBusy(false);if (!active) controller.abort();return () => controller.abort();},[active,operation.id]);
   let preparedReference;
   if (operation.state === "succeeded" && operation.result?.kind === "write_preparation") {
     try { preparedReference=JSON.parse(operation.result.value); } catch { /* An invalid reference remains inspectable in the durable result. */ }
@@ -108,7 +110,6 @@ function OperationDetail({ operation, onChange, onContinuation, active, zh }) {
     void query(operation.id).then((next) => { if (!closed) setBatch(next); }).catch((cause) => { if (!closed) setNotice(cause.message); });
     return () => { closed = true; };
   }, [active, isBatch, isReadBatch, isObservation, isSolana, operation.id]);
-  const [busy, setBusy] = useState(false);
   const [traceCursor, setTraceCursor] = useState(null);
   const [trace, setTrace] = useState(null);
   const [traceError, setTraceError] = useState("");
@@ -122,15 +123,18 @@ function OperationDetail({ operation, onChange, onContinuation, active, zh }) {
     return () => { closed = true; };
   }, [operation.id, operation.last_event_seq, traceCursor, active, zh]);
   const cancel = async () => {
+    const signal=view.current.signal;
+    if(signal.aborted)return;
     setBusy(true); setNotice("");
     try {
       const outcome = await cancelOperation(operation.id);
+      if(signal.aborted)return;
       onChange(outcome.operation);
       setNotice(outcome.too_late ? (zh ? "交易已进入广播，无法取消；请核对回执。" : "Broadcast has begun; cancellation is too late. Check the receipt.")
         : outcome.already_terminal ? (zh ? "任务已结束。" : "Task has already ended.")
           : (zh ? "取消请求已记录；正在执行的任务会在安全检查点停止。" : "Cancellation recorded; running work stops at a safe checkpoint."));
-    } catch (cause) { setNotice(cause.message); }
-    finally { setBusy(false); }
+    } catch (cause) { if(!signal.aborted)setNotice(cause.message); }
+    finally { if(!signal.aborted)setBusy(false); }
   };
   return <Space orientation="vertical" style={{ width: "100%" }}>
     <Typography.Title level={5}>{zh ? "任务详情" : "Task details"} #{operation.id}</Typography.Title>

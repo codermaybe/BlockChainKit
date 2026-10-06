@@ -65,6 +65,7 @@ const TEXT = {
 };
 
 function stringifyResult(value) {
+  if (value === "") return '""';
   if (typeof value === "bigint") return value.toString();
   if (Array.isArray(value)) return value.map((item) => stringifyResult(item)).join(", ");
   if (value && typeof value === "object") {
@@ -79,6 +80,7 @@ export default function ContractInteractPanel({ presets = CONTRACT_PRESETS }) {
   const isEn = locale === "en";
   const chain = useChainRpc();
   const privateKey = useSensitiveInput();
+  const clearPrivateKey = privateKey.clear;
   const { addLog } = useTaskLog();
   const [presetKey, setPresetKey] = useState(presets[0]?.key || "general");
   const [contractAddress, setContractAddress] = useState("");
@@ -88,12 +90,13 @@ export default function ContractInteractPanel({ presets = CONTRACT_PRESETS }) {
   const [result, setResult] = useState("-");
   const [loading, setLoading] = useState(false);
   const view=useRef(null);
-  useEffect(() => {const controller=new AbortController();view.current=controller;return () => controller.abort();}, []);
+  useEffect(() => {const controller=new AbortController();view.current=controller;return () => controller.abort();}, [chain.chainKey, chain.rpc]);
   const [sessionIdentity, setSessionIdentity] = useState(null);
   const [writeOperation, setWriteOperation] = useState(null);
   const [writeContext, setWriteContext] = useState("");
   const [callError, setCallError] = useState("");
 
+  useEffect(() => {setLoading(false);setCallError("");setResult("-");setWriteOperation(null);clearPrivateKey();}, [chain.chainKey, chain.rpc, clearPrivateKey]);
   const selectedPreset = presets.find((item) => item.key === presetKey) || presets[0];
   const abiInput = selectedPreset?.abi || customAbi;
   const draftContext = JSON.stringify([chain.rpc, chain.chainId, contractAddress, abiInput, selectedSignature, params]);
@@ -131,6 +134,7 @@ export default function ContractInteractPanel({ presets = CONTRACT_PRESETS }) {
 
     setLoading(true);
     setCallError("");
+    setResult("-"); setWriteOperation(null);
     addLog({
       level: "info",
       category: LOG_CATEGORY.CONTRACT,
@@ -151,7 +155,8 @@ export default function ContractInteractPanel({ presets = CONTRACT_PRESETS }) {
           args: params,
         });
         const completed = await waitForOperation(operation, {signal});
-        value = completed.result?.value;
+        if (completed.result?.kind !== "contract_call") throw new Error(isEn ? "Contract read result missing" : "合约读取结果缺失");
+        value = completed.result.value;
       } else {
         const identity = privateKey.value ? await importSessionIdentity(privateKey.getOnce()) : sessionIdentity;
         if (!identity) throw new Error(isEn ? "Import a session signing identity" : "请导入会话签名身份");
@@ -195,7 +200,7 @@ export default function ContractInteractPanel({ presets = CONTRACT_PRESETS }) {
         <ChainRpcSelector {...chain} disabled={loading} />
         {callError && <Alert type="error" title={callError} />}
         {abiError && <Alert type="error" title={abiError} />}
-        {writeContext === draftContext && <WriteOperationPanel key={writeOperation?.id} operation={writeOperation} onChange={(record) => setWriteOperation((current) => current?.id === record.id ? record : current)} />}
+        {writeContext === draftContext && !privateKey.value && <WriteOperationPanel key={writeOperation?.id} operation={writeOperation} onChange={(record) => setWriteOperation((current) => current?.id === record.id ? record : current)} />}
 
         <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
           <div className="space-y-2">
@@ -280,7 +285,7 @@ export default function ContractInteractPanel({ presets = CONTRACT_PRESETS }) {
         {selectedFunction && !selectedFunction.isReadOnly && (
           <>
             <Alert type="warning" showIcon title={text.writeWarning} />
-            <SensitiveField {...privateKey} label={text.privateKeyLabel} showWarning={false} />
+            <SensitiveField disabled={loading} {...privateKey} label={text.privateKeyLabel} showWarning={false} />
           </>
         )}
 

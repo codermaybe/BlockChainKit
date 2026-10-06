@@ -10,11 +10,12 @@ export default function WriteOperationPanel({ operation, onChange, active = true
   const [error, setError] = useState("");
   const view = useRef(null);
   useEffect(() => {
-    view.current = new AbortController();
-    if (!active) view.current.abort();
+    const controller = new AbortController();
+    view.current = controller;
+    if (!active) controller.abort();
     setBusy(false);
-    return () => view.current.abort();
-  }, [active]);
+    return () => controller.abort();
+  }, [active, operation?.id]);
   if (!operation) return null;
   const plan = operation.plan_snapshot;
   const tx = plan.transaction;

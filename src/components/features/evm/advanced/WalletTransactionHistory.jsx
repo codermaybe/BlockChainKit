@@ -98,12 +98,9 @@ const TEXT = {
 
 function formatDate(timestamp, unknownText, locale) {
   try {
-    const sec = typeof timestamp === "string" && timestamp.startsWith("0x")
-      ? Number(BigInt(timestamp))
-      : parseInt(timestamp, 10);
-    if (!Number.isFinite(sec) || sec <= 0) return unknownText;
-    const date = new Date(sec * 1000);
-    if (Number.isNaN(date.getTime())) return unknownText;
+    const millis = BigInt(timestamp) * 1000n;
+    if (millis < 0n || millis > 8640000000000000n) return `${unknownText} (${timestamp} Unix seconds)`;
+    const date = new Date(Number(millis));
     return date.toLocaleString(locale === "zh" ? "zh-CN" : "en-US");
   } catch {
     return unknownText;
@@ -127,7 +124,7 @@ export default function WalletTransactionHistory() {
     const controller = new AbortController(); view.current = controller;
     setTransactions([]); setErrorMessage(""); setOperation(null); setIsLoading(false);
     return () => controller.abort();
-  }, [chain.chainKey]);
+  }, [chain.chainKey, chain.rpc]);
 
   const columns = useMemo(
     () => [

@@ -71,3 +71,11 @@ it("opens a quoted write from its durable preparation without authorizing it", a
   getOperation.mockResolvedValue({...record,id:8,state:"prepared",source_operation_id:7,plan_digest:"frozen",effect_class:"broadcast",plan_snapshot:{transaction:{}}});
   render(<OperationCenter active />);act(() => snapshot([prep]));fireEvent.click(screen.getByRole("button",{name:"查看 #7"}));fireEvent.click(screen.getByRole("button",{name:"查看固定写计划 #8"}));await screen.findByText("write-state: prepared");expect(getOperation).toHaveBeenCalledWith(8);expect(cancelOperation).not.toHaveBeenCalled();
 });
+it("ignores a late cancellation reply after the task center closes",async()=>{
+ let finish;cancelOperation.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));
+ const view=render(<OperationCenter active/>);act(()=>snapshot([record]));fireEvent.click(screen.getByRole("button",{name:"查看 #7"}));
+ await screen.findByText("plan_prepared");fireEvent.click(screen.getByRole("button",{name:"取消任务"}));
+ view.rerender(<OperationCenter active={false}/>);
+ await act(async()=>finish({too_late:true,operation:{...record,state:"submitted",last_event_seq:12}}));
+ expect(screen.queryByText("交易已进入广播，无法取消；请核对回执。")).toBeNull();
+});

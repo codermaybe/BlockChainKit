@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Alert, Button, Card, Input, InputNumber, Radio, Space } from "antd";
 import { startEvmReadBatch } from "../../../native/client.js";
 import { useChainRpc } from "../../../hooks/useChainRpc.js";
@@ -17,13 +17,16 @@ export default function BatchBalanceChecker() {
   const [batch, setBatch] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const view=useRef(null);
+  useEffect(()=>{const controller=new AbortController();view.current=controller;setBatch(null);setError("");setBusy(false);return()=>controller.abort();},[chain.chainKey,chain.rpc]);
   const start = async () => {
+    const signal=view.current.signal;
     setBusy(true); setError("");
     try {
       const result = await startEvmReadBatch({ endpoint:chain.rpc,expectedNetwork:chain.chainId,addresses:addresses.split(/\r?\n/).map((value) => value.trim()).filter(Boolean),asset:mode === "native" ? {kind:"native"} : {kind:"erc20",token},concurrency });
-      setBatch(result);
-    } catch (cause) { setError(cause.message); }
-    finally { setBusy(false); }
+      if(!signal.aborted)setBatch(result);
+    } catch (cause) { if(!signal.aborted)setError(cause.message); }
+    finally { if(!signal.aborted)setBusy(false); }
   };
   return <Card title={zh ? "批量余额查询" : "Batch balance reads"}>
     <Space orientation="vertical" style={{width:"100%"}}>

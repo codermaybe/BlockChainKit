@@ -19,7 +19,7 @@ export default function SolanaBalanceChecker({ active = true }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const view = useRef(null);
-  useEffect(() => { const controller = new AbortController(); view.current = controller; setBusy(false); setError(""); if (!active) controller.abort(); return () => controller.abort(); }, [cluster.clusterKey, cluster.rpc, active]);
+  useEffect(() => { const controller = new AbortController(); view.current = controller; setBusy(false); setError(""); setBatch(null); if (!active) controller.abort(); return () => controller.abort(); }, [cluster.clusterKey, cluster.rpc, active]);
   useEffect(() => { setExpectedGenesis(cluster.genesisHash); }, [cluster.genesisHash]);
   const start = async () => {
     const signal = view.current.signal; setBusy(true); setError("");

@@ -56,7 +56,7 @@ export default function GetBalanceByEtherscanApi() {
     const controller = new AbortController(); view.current = controller;
     setResult(""); setErrorMessage(""); setOperation(null); setLoading(false);
     return () => controller.abort();
-  }, [chain.chainKey]);
+  }, [chain.chainKey, chain.rpc]);
 
 
   const getResult = async () => {

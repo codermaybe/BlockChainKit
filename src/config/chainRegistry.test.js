@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   EVM_CHAIN_REGISTRY,
   SOLANA_CLUSTER_REGISTRY,
@@ -41,4 +41,12 @@ describe('chainRegistry', () => {
   it('prefers custom solana rpc over default', () => {
     expect(resolveSolanaRpc('sol-mainnet', 'https://custom.sol.rpc')).toBe('https://custom.sol.rpc');
   });
+});
+
+it('uses runtime public RPC preferences without exposing build environment overrides', () => {
+  vi.stubEnv('VITE_RPC_ETH_MAINNET', 'https://credential-bearing-build.example');
+  vi.stubEnv('VITE_RPC_SOLANA_MAINNET', 'https://credential-bearing-solana-build.example');
+  expect(resolveEvmChainRpc('eth-mainnet')).toBe(getEvmChainByKey('eth-mainnet').defaultRpc);
+  expect(resolveSolanaRpc('sol-mainnet')).toBe(getSolanaClusterByKey('sol-mainnet').defaultRpc);
+  vi.unstubAllEnvs();
 });

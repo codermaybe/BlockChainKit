@@ -1,10 +1,10 @@
 # Native Core migration status
 
-更新时间：2026-10-06
+更新时间：2026-10-07
 
 状态：IN_PROGRESS。此前“生产迁移完成”结论已由审计撤回。
 
-EVM 读取、会话写入、固定读写 Batch、Observation 和任务中心已接 Native；M03f 报价记录与 RPC 证据已完成 CLI/离线切片。Native 会话连接凭据和 Explorer V2 的 CLI/离线切片已完成；Solana 余额读取也已接 Native；旧密钥工具已移除；ABI/单位描述与旧历史扫描收尾已完成 CLI/离线切片；Gas/链数据与账户读取组已接 Native；最终视图/构建入口收尾、CI 和平台验证仍在进行。
+EVM 读取、会话写入、固定读写 Batch、Observation 和任务中心已接 Native；M03f 报价记录与 RPC 证据已完成 CLI/离线切片。Native 会话连接凭据和 Explorer V2 的 CLI/离线切片已完成；Solana 余额读取也已接 Native；旧密钥工具已移除；ABI/单位描述与旧历史扫描收尾已完成 CLI/离线切片；Gas/链数据与账户读取组已接 Native；最终视图/构建入口收尾已完成，M05 DONE（CLI/离线验收）；M06 CI 和平台验证 READY。
 
 当前阶段、验收和提交证据以 docs/plan/implementation-map.md 为准。下列 2026-09-19 清单是历史迁移声明，不作为本轮验收通过证据。
 
@@ -12,7 +12,7 @@ M01 已验证完成：RPC/网络/ABI 接线修复、回执 pending 语义、契�
 
 生产目录结构见 [`production-repository-structure.md`](production-repository-structure.md)。
 
-## 当前可验证范围（M02 + M03a–M03f）
+## 当前可验证范围（M02–M05）
 
 - Rust Session Identity、不可变 quote/digest、Native fee/nonce/ABI/amount 校验。
 - 广播前原子持久化 hash/intent/nonce ownership，重复确认至多一次广播。
@@ -46,7 +46,11 @@ M05b：ABI 描述由 Native 同一 Alloy parser 生成，支持重载/tuple/事�
 
 M05c：固定网络/Gas（3 子项）和账户（2 子项）查询复用 Native Read Batch/Finite，逐项核验网络，typed diagnostics 在成功落盘前校验字段/hash/数量，上限明确。精确字符串、gasLimit 的 gas 单位和真实独立费率替代 Number 及假 maxFee。UI 显式启动单网络读取，不无限刷新/fan-out；任务中心可重建/取消，重启/replay 不重新 HTTP。IPC/schema v11 保留 v1–v10，新增共享请求 fixture。Rust 182 项/7 ignored、fmt/clippy/Tauri check 和当前前端 85 项/lint/build 通过。
 
-剩余：M05d 旧合约余额入口、异步视图/签名草稿与构建环境入口最后收尾；M06 CI Rust gates 和 packaged GUI 核验。M04 现有入口的 CLI/离线切片完成，M05 IN_PROGRESS；整体迁移仍 IN_PROGRESS。Solana 更广泛的诊断/观察/签名属于后续能力，不能从余额切片推断已完成。
+M05d：旧合约余额页（手动 ABI/猜测 ETH 18 位）移除，保留 Native 通用合约交互与代币批量余额。视图随页签隐藏/切链/换 RPC 释放并拒绝迟到回复；签名草稿导入即清、切链清理、准备期间禁改，替换草稿隐藏旧写计划；已授权 Native 执行继续保留持久化记录。任务中心统一展示状态；缺失合约结果不当成功、空字符串明确显示，历史日期转换先核验精确范围。Vite 禁止 .env 和自定义前缀环境注入，RPC 只用公开运行时配置，凭据仍在 Native 会话；Tauri binary root 禁止 unsafe。
+
+M05 最终验证：Rust 182 passed / 0 failed / 7 ignored（6 个 crash fixtures 由父测试执行），前端 32 文件/85 项；fmt/clippy(-D warnings)/lint/build/Tauri check --offline --locked 全部通过。合成 VITE 秘密哨兵未进入最终 4 个构建产物；JS 主包 1105.86 kB，既有大 chunk 提示保留。M05c 本地提交 027ae44；M05d 明确 29 路径审查后另存，不提交本地配置、依赖、产物、数据库或日志。
+
+剩余：M06 CI Rust/前端 gates 与桌面打包/IPC/跨平台/a11y 核验（READY，尚未执行）。M04 现有入口及 M05 全部 CLI/离线验收完成；整体迁移仍 IN_PROGRESS。Solana 更广泛的诊断/观察/签名属于后续能力，不能从余额切片推断已完成。
 
 ## 2026-09-19 历史迁移声明
 

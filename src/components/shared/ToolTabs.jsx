@@ -15,6 +15,7 @@ export default function ToolTabs({
         <p className="m-0 px-1 text-sm text-muted-foreground">{description}</p>
       )}
       <Tabs
+        destroyOnHidden
         activeKey={activeKey}
         onChange={onChange}
         defaultActiveKey={defaultActiveKey}

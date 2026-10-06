@@ -5,6 +5,9 @@ import react from "@vitejs/plugin-react";
 
 export default defineConfig(() => {
   return {
+    // Runtime public settings and Native credentials never come from build env.
+    envDir: false,
+    envPrefix: [],
     plugins: [react()],
     server: {
       port: 9754,

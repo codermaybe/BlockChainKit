@@ -20,6 +20,7 @@ export default function GetBalanceByEther() {
     finally{if(!signal.aborted)setBusy(false);}
   };
   return <Card title={zh?"账户余额与交易次数":"Account balance and transaction count"}><Space orientation="vertical" style={{width:"100%"}}>
+    <Alert type="info" title={zh?"固定账户查询":"Frozen account queries"} description={zh?"余额与交易次数独立读取，不代表原子快照；完成或停止后的记录可在任务中心查看。":"Balance and transaction count are independent reads, not an atomic snapshot. Completed or stopped records remain available in the task center."}/>
     <ChainRpcSelector {...chain} disabled={busy}/>
     <Button disabled={busy} onClick={()=>query(true)}>{zh?"检测 RPC":"Check RPC"}</Button>
     {probe&&<Alert type={probe.state==="succeeded"?"success":"info"} title={`#${probe.id} ${probe.state} ${probe.observed_chain_id??""}`} />}

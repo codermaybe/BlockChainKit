@@ -24,7 +24,8 @@ export default function ContractEventListener() {
   useEffect(() => {
     const controller=new AbortController();view.current=controller;
     return () => controller.abort();
-  }, []);
+  }, [chain.chainKey, chain.rpc]);
+  useEffect(() => {setBusy(false);setError("");setObservation(null);}, [chain.chainKey, chain.rpc]);
   const { description, error: abiError, loading: abiLoading } = useAbiDescription(abi);
   const rows = description.events.map((event) => ({ key: event.signature, name: event.anonymous ? `${event.name} (${zh ? "匿名事件不支持" : "anonymous events unsupported"})` : event.name, anonymous: event.anonymous, inputs: event.inputs.map((p) => `${p.type} ${p.name || ""}`).join(", ") }));
   const start = async () => {

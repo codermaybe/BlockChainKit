@@ -20,6 +20,7 @@ export default function SensitiveField({
   placeholder,
   multiline = false,
   readOnly = false,
+  disabled = false,
   showWarning = true,
 }) {
   const { t } = useI18n();
@@ -43,6 +44,9 @@ export default function SensitiveField({
     onChange: (event) => setValue?.(event.target.value),
     placeholder: placeholder || t("sensitive.placeholder"),
     readOnly,
+    disabled,
+    "aria-label": label || t("sensitive.label"),
+    autoComplete: "off",
   };
 
   return (
@@ -67,13 +71,13 @@ export default function SensitiveField({
         )}
       </div>
       <Space wrap>
-        <Button size="small" onClick={toggleReveal} disabled={!value}>
+        <Button size="small" onClick={toggleReveal} disabled={disabled || !value}>
           {revealed ? t("action.hide") : t("action.show")}
         </Button>
-        <Button size="small" onClick={handleCopy} disabled={!value}>
+        <Button size="small" onClick={handleCopy} disabled={disabled || !value}>
           {t("action.copy")}
         </Button>
-        <Button size="small" danger onClick={clear} disabled={!value}>
+        <Button size="small" danger onClick={clear} disabled={disabled || !value}>
           {t("action.clear")}
         </Button>
       </Space>
