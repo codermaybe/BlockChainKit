@@ -5,5 +5,6 @@ pub mod batch;
 pub mod error;
 pub mod operation;
 pub mod plan;
+pub mod read_batch;
 pub mod trace;
 pub mod write;

@@ -43,6 +43,25 @@ fn handshake_fixture_matches_dto() {
 }
 
 #[test]
+fn read_batch_fixture_carries_a_frozen_address_list_and_no_signing_identity() {
+    let request = engine::domain::read_batch::StartReadBatchRequest {
+        request_id: "read-batch-fixture".into(),
+        endpoint: "https://rpc.example".into(),
+        credential_ref: None,
+        expected_network: "0x1".into(),
+        addresses: vec![format!("0x{:040x}", 2)],
+        asset: engine::domain::read_batch::ReadAsset::Erc20 {
+            token: format!("0x{:040x}", 100),
+        },
+        concurrency: 2,
+    };
+    assert_matches_fixture(
+        "read-batch-start.json",
+        serde_json::to_value(request).unwrap(),
+    );
+}
+
+#[test]
 fn batch_prepare_fixture_has_only_one_opaque_identity_and_public_intents() {
     let request = engine::domain::batch::PrepareBatchRequest {
         request_id: "batch-fixture".into(),

@@ -17,7 +17,7 @@ use crate::engine::{CancelOutcome, EngineEvent, StartRequest};
 /// Exact protocol handshake between bundled Interaction Layer and Native
 /// Core (architecture-plan B14): versions must match exactly; there is no
 /// compatibility matrix.
-pub const PROTOCOL_VERSION: u32 = 4;
+pub const PROTOCOL_VERSION: u32 = 5;
 pub const CORE_IDENTITY: &str = "blockchainkit-native-core";
 pub const CAPABILITY_ACCOUNT_INSPECTION: &str = "account-inspection";
 
@@ -37,6 +37,7 @@ pub fn handshake() -> HandshakeDto {
             "evm-write".into(),
             "rpc-inspection".into(),
             "evm-write-batch".into(),
+            "evm-read-batch".into(),
         ],
     }
 }
@@ -308,6 +309,79 @@ pub struct OperationDto {
 pub struct BatchDto {
     pub operation: OperationDto,
     pub children: Vec<OperationDto>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BalanceRowDto {
+    pub operation_id: i64,
+    pub address: String,
+    pub state: String,
+    pub raw_value: Option<String>,
+    pub display_value: Option<String>,
+    pub error: Option<ErrorDto>,
+}
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReadBatchDto {
+    pub operation: OperationDto,
+    pub children: Vec<OperationDto>,
+    pub symbol: Option<String>,
+    pub decimals: Option<u8>,
+    pub rows: Vec<BalanceRowDto>,
+}
+pub fn read_batch_dto(
+    batch: &crate::domain::batch::BatchRecord,
+) -> Result<ReadBatchDto, StructuredError> {
+    use crate::domain::read_batch::{ReadAsset, ReadBatchPlan, format_units};
+    let plan: ReadBatchPlan = serde_json::from_value(batch.operation.plan_snapshot.clone())
+        .map_err(|_| {
+            crate::domain::error::invalid_request("read batch projection has an invalid plan")
+        })?;
+    let value = |index: usize| {
+        batch
+            .children
+            .get(index)
+            .filter(|child| child.state == OperationState::Succeeded)
+            .and_then(|child| child.result.as_ref())
+            .map(|result| result.value.clone())
+    };
+    let (offset, symbol, decimals) = match plan.asset {
+        ReadAsset::Native => (0, None, Some(18)),
+        ReadAsset::Erc20 { .. } => (
+            2,
+            value(0).filter(|value| value.len() <= 256),
+            value(1).and_then(|value| value.parse::<u8>().ok()),
+        ),
+    };
+    let rows = plan
+        .addresses
+        .iter()
+        .zip(batch.children.iter().skip(offset))
+        .map(|(address, child)| {
+            let raw_value = child
+                .result
+                .as_ref()
+                .filter(|_| child.state == OperationState::Succeeded)
+                .map(|result| result.value.clone());
+            BalanceRowDto {
+                operation_id: child.id.0,
+                address: address.as_str().into(),
+                state: child.state.as_str().into(),
+                display_value: raw_value
+                    .as_deref()
+                    .zip(decimals)
+                    .and_then(|(value, decimals)| format_units(value, decimals)),
+                raw_value,
+                error: child.error.as_ref().map(ErrorDto::from_structured),
+            }
+        })
+        .collect();
+    Ok(ReadBatchDto {
+        operation: operation_dto(&batch.operation),
+        children: batch.children.iter().map(operation_dto).collect(),
+        symbol,
+        decimals,
+        rows,
+    })
 }
 pub fn batch_dto(batch: &crate::domain::batch::BatchRecord) -> BatchDto {
     BatchDto {

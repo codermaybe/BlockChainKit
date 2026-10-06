@@ -5,6 +5,7 @@ use super::write::{WriteIntent, WritePlan};
 use serde::{Deserialize, Serialize};
 
 pub const MAX_BATCH_CHILDREN: usize = 50;
+pub const MAX_BATCH_RECORDS: usize = 52;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

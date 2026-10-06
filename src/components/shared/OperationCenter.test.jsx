@@ -8,6 +8,7 @@ vi.mock("../../lib/i18n.jsx", () => ({ useI18n: () => ({ locale: "zh" }) }));
 vi.mock("../../native/client.js", () => ({ cancelOperation: vi.fn(), getTracePage: vi.fn(), watchOperationPage: vi.fn() }));
 vi.mock("./WriteOperationPanel.jsx", () => ({ default: ({ operation }) => <div>write-state: {operation.state}</div> }));
 vi.mock("./BatchOperationPanel.jsx", () => ({ default: () => <div>batch detail</div> }));
+vi.mock("./ReadBatchOperationPanel.jsx", () => ({ default: () => <div>read batch detail</div> }));
 vi.mock("antd", () => ({
   Alert: ({ title }) => <div role="status">{title}</div>,
   Button: ({ children, onClick, disabled, loading }) => <button onClick={onClick} disabled={disabled || loading}>{children}</button>,

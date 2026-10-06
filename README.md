@@ -85,9 +85,9 @@ docs/                      # Architecture and task notes
                            # 架构与任务文档
 ```
 
-The Native Core migration is in progress. Account/ABI and generic RPC reads use the Rust Operation engine. The task center reloads durable records, shows paged traces and supports cancellation and receipt checks. Native transfers, native/ERC20 transfer batches and contract writes now use session-only signing identities, immutable Rust-prepared plans, durable broadcast intent, nonce ownership and explicit receipt reconciliation. Read batch scheduling, Observation, Explorer/Solana and legacy key utilities remain on the phased migration plan. Multi-source ERC20 aggregation is excluded from the initial workbench under ADR-0004. See [the active migration plan](docs/plan/implementation-map.md) for verified checkpoints and remaining work.
+The Native Core migration is in progress. Account/ABI and generic RPC reads use the Rust Operation engine. Native balance batches freeze address lists, reserve bounded concurrency and retain independent metadata/results without guessing token decimals. The task center reloads durable records, shows paged traces and supports cancellation and receipt checks. Native transfers, native/ERC20 transfer batches and contract writes now use session-only signing identities, immutable Rust-prepared plans, durable broadcast intent, nonce ownership and explicit receipt reconciliation. Observation, Explorer/Solana and legacy key utilities remain on the phased migration plan. Multi-source ERC20 aggregation is excluded from the initial workbench under ADR-0004. See [the active migration plan](docs/plan/implementation-map.md) for verified checkpoints and remaining work.
 
-Native Core 迁移正在进行。账户/ABI 与通用 RPC 查询已进入 Rust Operation 引擎；任务中心支持持久化记录重建、Trace 分页、取消与回执核对。单笔原生币转账、原生币/ERC20 固定转账批次与合约写入已接入会话签名身份、Rust 固定计划、持久化广播意图、nonce 归属及显式回执核对。批量读取调度、观察任务、Explorer/Solana 和旧密钥工具仍在后续阶段；依据 ADR-0004，初期工作台不包含多身份 ERC20 归集。真实进度与证据见[当前迁移计划](docs/plan/implementation-map.md)。
+Native Core 迁移正在进行。账户/ABI 与通用 RPC 查询已进入 Rust Operation 引擎；批量余额查询由 Native 固定地址列表并有界执行，元数据失败时不会猜测代币精度。任务中心支持持久化记录重建、Trace 分页、取消与回执核对。单笔原生币转账、原生币/ERC20 固定转账批次与合约写入已接入会话签名身份、Rust 固定计划、持久化广播意图、nonce 归属及显式回执核对。观察任务、Explorer/Solana 和旧密钥工具仍在后续阶段；依据 ADR-0004，初期工作台不包含多身份 ERC20 归集。真实进度与证据见[当前迁移计划](docs/plan/implementation-map.md)。
 
 ## Requirements / 环境要求
 

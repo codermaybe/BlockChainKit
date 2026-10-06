@@ -36,7 +36,7 @@ pub(super) struct ExecutorTask {
     pub(super) cancel_grace: std::time::Duration,
     pub(super) large_result_bytes: u64,
     pub(super) max_response_bytes: u64,
-    pub(super) _execution_permit: tokio::sync::OwnedSemaphorePermit,
+    pub(super) _execution_permit: Arc<tokio::sync::OwnedSemaphorePermit>,
 }
 
 struct CallFailure {
@@ -606,7 +606,17 @@ async fn run_work(
         } => {
             let data = match encode_contract_call(abi, function, args) {
                 Ok(data) => data,
-                Err(error) => return WorkOutcome::EngineFailed(error),
+                Err(_) => {
+                    return WorkOutcome::Failed {
+                        observed: Some(observed),
+                        failure: CallFailure {
+                            stage: "read_preparation",
+                            error: ChainCallError::Internal {
+                                reason: "contract inputs could not be ABI encoded".into(),
+                            },
+                        },
+                    };
+                }
             };
             ReadCall::ContractCall {
                 to: to.clone(),
@@ -622,7 +632,27 @@ async fn run_work(
             if let InspectionMethod::ContractCall { abi, function, .. } = method {
                 match decode_contract_result(abi, function, &evidence.value) {
                     Ok(value) => evidence.value = value,
-                    Err(error) => return WorkOutcome::EngineFailed(error),
+                    Err(_) => {
+                        return WorkOutcome::Failed {
+                            observed: Some(observed),
+                            failure: CallFailure {
+                                stage: "abi_decode",
+                                error: ChainCallError::Malformed {
+                                    reason: "contract response could not be ABI decoded".into(),
+                                    raw: evidence.raw.body.clone(),
+                                },
+                            },
+                        };
+                    }
+                }
+                if let Err(error) = chain.validate_decoded_value(&evidence.value) {
+                    return WorkOutcome::Failed {
+                        observed: Some(observed),
+                        failure: CallFailure {
+                            stage: "abi_decode",
+                            error,
+                        },
+                    };
                 }
             }
             WorkOutcome::Done {

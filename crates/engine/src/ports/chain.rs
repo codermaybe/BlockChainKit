@@ -97,11 +97,17 @@ pub enum ChainCallError {
 pub trait ChainPort: Send + Sync {
     async fn probe_identity(&self) -> Result<IdentityObservation, ChainCallError>;
     async fn read(&self, call: ReadCall) -> Result<ReadEvidence, ChainCallError>;
+    /// Guard ABI-decoded evidence while connection credentials are still
+    /// confined to the adapter. It must run before decoded data is persisted.
+    fn validate_decoded_value(&self, _value: &str) -> Result<(), ChainCallError> {
+        Ok(())
+    }
 }
 
 /// Secret-bearing, operation-scoped adapter input. It is deliberately not
 /// serializable or debug-printable: only the injected factory and the
 /// resulting adapter may observe it.
+#[derive(Clone)]
 pub enum ChainAdapterConfig {
     Fake {
         scenario: Scenario,

@@ -79,7 +79,7 @@ async fn newer_schema_is_refused_never_downgraded() {
     match refusal {
         Err(StorageError::SchemaTooNew { found, supported }) => {
             assert_eq!(found, 99);
-            assert_eq!(supported, 5);
+            assert_eq!(supported, 6);
         }
         other => panic!("expected SchemaTooNew, got {other:?}"),
     }
@@ -119,7 +119,7 @@ async fn version_two_records_survive_the_write_lifecycle_migration() {
             |row| row.get(0),
         )
         .unwrap();
-    assert_eq!(version, "5");
+    assert_eq!(version, "6");
 }
 
 #[tokio::test]
@@ -149,7 +149,7 @@ async fn version_three_migration_preserves_write_results_claims_and_nonce_owners
             |row| row.get::<_, String>(0)
         )
         .unwrap(),
-        "5"
+        "6"
     );
     assert_eq!(conn.query_row("SELECT operation_id FROM nonce_claim WHERE chain_id = '1' AND address = 'sender' AND nonce = '7'", [], |row| row.get::<_, i64>(0)).unwrap(), 7);
 }
@@ -185,6 +185,50 @@ async fn version_four_migration_preserves_generic_rpc_results_and_installs_batch
             .await
             .unwrap()
             .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn version_five_migration_preserves_existing_batch_membership_and_child_claims() {
+    use engine::domain::operation::{AdapterKind, EffectClass};
+    use engine::ports::records::ClaimRequest;
+    let dir = TempDir::new("store-v5-read-batch");
+    let store = SqliteStore::open(dir.path()).unwrap();
+    let request = |id: &str| ClaimRequest {
+        now_ms: 1,
+        request_id: id.into(),
+        plan_digest: "digest".into(),
+        plan_snapshot: serde_json::json!({"legacy":"v5"}),
+        adapter_kind: AdapterKind::JsonRpc,
+        effect_class: EffectClass::Broadcast,
+        source_operation_id: None,
+        first_entries: vec![],
+    };
+    let batch = store
+        .claim_batch(request("v5-parent"), vec![request("child")])
+        .await
+        .unwrap();
+    let parent = batch.parent.record.id;
+    let child = batch.children[0].clone();
+    drop(store);
+    {
+        let conn = rusqlite::Connection::open(dir.path().join("records.db")).unwrap();
+        conn.execute(
+            "UPDATE meta SET value = '5' WHERE key = 'schema_version'",
+            [],
+        )
+        .unwrap();
+    }
+    let store = SqliteStore::open(dir.path()).unwrap();
+    assert_eq!(store.batch_parent(child.id).await.unwrap(), Some(parent));
+    assert_eq!(store.batch_children(parent).await.unwrap()[0], child);
+    assert_eq!(
+        store
+            .get_by_request_id(&child.request_id)
+            .await
+            .unwrap()
+            .unwrap(),
+        child
     );
 }
 

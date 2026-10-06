@@ -1,0 +1,9 @@
+{
+  "request_id": "read-batch-fixture",
+  "endpoint": "https://rpc.example",
+  "credential_ref": null,
+  "expected_network": "0x1",
+  "addresses": ["0x0000000000000000000000000000000000000002"],
+  "asset": {"kind": "erc20", "token": "0x0000000000000000000000000000000000000064"},
+  "concurrency": 2
+}

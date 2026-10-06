@@ -1,0 +1,30 @@
+import React from "react";
+import { act,fireEvent,render,screen } from "@testing-library/react";
+import { beforeEach,expect,it,vi } from "vitest";
+import { cancelOperation,getEvmReadBatch,watchEvmReadBatch } from "../../native/client.js";
+import ReadBatchOperationPanel from "./ReadBatchOperationPanel.jsx";
+vi.mock("../../lib/i18n.jsx",()=>({useI18n:()=>({locale:"zh"})}));
+vi.mock("../../native/client.js",()=>({cancelOperation:vi.fn(),getEvmReadBatch:vi.fn(),watchEvmReadBatch:vi.fn()}));
+vi.mock("antd",()=>({
+  Alert:({title})=><div role="status">{title}</div>,Button:({children,onClick,loading})=><button disabled={loading} onClick={onClick}>{children}</button>,Space:({children})=><div>{children}</div>,Descriptions:()=>null,Typography:{Text:({children})=><span>{children}</span>},
+  Table:({dataSource,columns})=><div>{dataSource.map((row)=><div key={row.operation_id}>{columns.map((column,index)=><span key={index}>{column.render ? column.render(row[column.dataIndex],row) : row[column.dataIndex]}</span>)}</div>)}</div>,
+}));
+const initial={operation:{id:7,state:"running",last_event_seq:2,plan_snapshot:{endpoint:"http://rpc.test",expected_network:"0x1",concurrency:2,asset:{kind:"erc20",token:"token"}}},children:[{id:8,last_event_seq:2},{id:9,last_event_seq:2},{id:10,last_event_seq:2}],symbol:null,decimals:null,rows:[{operation_id:10,address:"recipient",state:"succeeded",raw_value:"1250000",display_value:null}]};
+const stop=vi.fn(); let snapshot;
+beforeEach(()=>{vi.resetAllMocks();watchEvmReadBatch.mockImplementation(({onSnapshot})=>{snapshot=onSnapshot;return stop;});});
+it("preserves raw values without assuming token precision and hydrates later metadata",()=>{
+  render(<ReadBatchOperationPanel batch={initial}/>);
+  expect(screen.getByText("代币精度尚未取得，仅保留原始数值，不默认使用 18。")).toBeInTheDocument();
+  expect(screen.getByText("1250000")).toBeInTheDocument();
+  act(()=>snapshot({...initial,decimals:6,symbol:"TOK",operation:{...initial.operation,state:"succeeded",last_event_seq:4},rows:[{...initial.rows[0],display_value:"1.25"}]}));
+  expect(screen.getByText("1.25 TOK")).toBeInTheDocument();
+  act(()=>snapshot(initial));expect(screen.getByText("1.25 TOK")).toBeInTheDocument();
+});
+it("stops queued reads and shows native cancellation results without rerunning queries",async()=>{
+  getEvmReadBatch.mockResolvedValue({...initial,operation:{...initial.operation,state:"cancelled",last_event_seq:4}});
+  const view=render(<ReadBatchOperationPanel batch={initial}/>);
+  fireEvent.click(screen.getByRole("button",{name:"停止查询"}));
+  await screen.findByText("查询已停止，完成结果已保留");
+  expect(cancelOperation).toHaveBeenCalledWith(7);
+  view.rerender(<ReadBatchOperationPanel batch={initial} active={false}/>);expect(stop).toHaveBeenCalledTimes(1);
+});

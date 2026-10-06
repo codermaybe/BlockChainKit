@@ -315,6 +315,18 @@ impl JsonRpcChain {
 
 #[async_trait]
 impl ChainPort for JsonRpcChain {
+    fn validate_decoded_value(&self, value: &str) -> Result<(), ChainCallError> {
+        if self.json_conflicts_with_credential(&Value::String(value.into()))
+            || serde_json::from_str::<Value>(value)
+                .is_ok_and(|decoded| self.json_conflicts_with_credential(&decoded))
+        {
+            return Err(ChainCallError::Malformed {
+                reason: "credential-active decoded value was omitted".into(),
+                raw: self.omitted_body().into(),
+            });
+        }
+        Ok(())
+    }
     async fn probe_identity(&self) -> Result<IdentityObservation, ChainCallError> {
         let (result, raw) = self.call("eth_chainId", json!([])).await?;
         let (chain_id, _decimal) = self.result_quantity(&result, &raw)?;

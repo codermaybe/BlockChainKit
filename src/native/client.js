@@ -10,7 +10,7 @@ let protocolReady;
 export async function assertNativeProtocol() {
   if (!protocolReady) {
     protocolReady = invoke("handshake").then((reply) => {
-      if (reply.protocol !== 4 || reply.core !== "blockchainkit-native-core") {
+      if (reply.protocol !== 5 || reply.core !== "blockchainkit-native-core") {
         throw new Error("Native Core protocol mismatch. Restart with matching application files.");
       }
       return reply;
@@ -113,6 +113,16 @@ export function reconcileEvmWriteBatch(operationId, credentialRef = null) {
 }
 export function watchEvmWriteBatch({ operationId, ...options }) {
   return watchSnapshot({ ...options, query: () => getEvmWriteBatch(operationId) });
+}
+
+export function startEvmReadBatch({ endpoint, expectedNetwork, addresses, asset = { kind: "native" }, concurrency = 8, credentialRef = null, requestId = globalThis.crypto.randomUUID() }) {
+  return nativeInvoke("start_evm_read_batch", { request: { request_id: requestId, endpoint, credential_ref: credentialRef, expected_network: `0x${BigInt(expectedNetwork).toString(16)}`, addresses, asset, concurrency } });
+}
+export function getEvmReadBatch(operationId) {
+  return nativeInvoke("get_evm_read_batch", { operationId });
+}
+export function watchEvmReadBatch({ operationId, ...options }) {
+  return watchSnapshot({ ...options, query: () => getEvmReadBatch(operationId) });
 }
 
 // Each view owns one bounded page. Events only invalidate its durable query;

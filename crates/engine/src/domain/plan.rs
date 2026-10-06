@@ -510,10 +510,27 @@ pub enum RawAdapterSpec {
 /// their opaque session references are excluded by design.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PreparedPlan {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub batch_request_id: Option<String>,
     pub adapter_kind: super::operation::AdapterKind,
     pub endpoint: String,
     pub method: InspectionMethod,
     pub expected_network: Option<String>,
+}
+
+pub fn normalize_network(value: &str) -> Result<String, StructuredError> {
+    let value = value.trim().to_ascii_lowercase();
+    value
+        .strip_prefix("0x")
+        .filter(|digits| !digits.is_empty() && digits.len() <= 16)
+        .and_then(|digits| u64::from_str_radix(digits, 16).ok())
+        .map(|network| format!("0x{network:x}"))
+        .ok_or_else(|| {
+            StructuredError::new(
+                ErrorCode::InvalidRequest,
+                "expected network must be a hexadecimal uint64",
+            )
+        })
 }
 
 impl PreparedPlan {
@@ -547,6 +564,7 @@ mod tests {
 
     fn plan(endpoint: &str, method: InspectionMethod, expected: Option<&str>) -> PreparedPlan {
         PreparedPlan {
+            batch_request_id: None,
             adapter_kind: super::super::operation::AdapterKind::JsonRpc,
             endpoint: endpoint.to_string(),
             method,

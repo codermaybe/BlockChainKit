@@ -32,7 +32,7 @@ use crate::ports::records::{
 };
 
 /// Current schema version. Bump only with a migration step in [`migrate`].
-const SCHEMA_VERSION: i64 = 5;
+const SCHEMA_VERSION: i64 = 6;
 const MAX_MANAGED_ARTIFACT_BYTES: u64 = 16 * 1024 * 1024;
 
 const SCHEMA_V1: &str = "
@@ -227,6 +227,7 @@ fn migrate(conn: &mut Connection) -> Result<(), StorageError> {
     if found < 5 {
         tx.execute_batch("CREATE TABLE IF NOT EXISTS batch_child (parent_id INTEGER NOT NULL REFERENCES operation(id), child_index INTEGER NOT NULL, child_id INTEGER NOT NULL UNIQUE REFERENCES operation(id), PRIMARY KEY(parent_id, child_index))").map_err(sqlite_err)?;
     }
+    // V6 adds the persisted read-batch grammar; its table layout is V5.
     // V4 expands the persisted method/result grammar with RPC reads. There
     // is no physical DDL change from V3; advancing this marker in the same
     // transaction keeps V3 binaries from opening records they cannot decode.
@@ -563,14 +564,14 @@ fn batch_children_sync(
 ) -> Result<Vec<OperationRecord>, StorageError> {
     let ids = conn
         .prepare(
-            "SELECT child_id FROM batch_child WHERE parent_id = ?1 ORDER BY child_index LIMIT 51",
+            "SELECT child_id FROM batch_child WHERE parent_id = ?1 ORDER BY child_index LIMIT 53",
         )
         .map_err(sqlite_err)?
         .query_map([parent.0], |row| row.get::<_, i64>(0))
         .map_err(sqlite_err)?
         .collect::<Result<Vec<_>, _>>()
         .map_err(sqlite_err)?;
-    if ids.len() > crate::domain::batch::MAX_BATCH_CHILDREN {
+    if ids.len() > crate::domain::batch::MAX_BATCH_RECORDS {
         return Err(StorageError::InvalidData {
             reason: "stored batch exceeds child limit".into(),
         });
@@ -769,7 +770,7 @@ impl RecordsPort for SqliteStore {
     ) -> Result<ClaimedBatch, StorageError> {
         let conn = self.conn.clone();
         run_blocking(move || {
-            if children.is_empty() || children.len() > crate::domain::batch::MAX_BATCH_CHILDREN {
+            if children.is_empty() || children.len() > crate::domain::batch::MAX_BATCH_RECORDS {
                 return Err(StorageError::InvalidData { reason: "invalid batch child count".into() });
             }
             let mut guard = conn.blocking_lock();

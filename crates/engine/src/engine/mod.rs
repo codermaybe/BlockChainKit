@@ -4,6 +4,7 @@
 
 mod batches;
 mod executor;
+mod read_batches;
 mod writes;
 
 use std::collections::HashMap;
@@ -325,28 +326,12 @@ impl Engine {
         let method = request.method.validate()?;
         // Expected network identity is optional; when present it is compared
         // with the observed identity before the read stage.
-        let expected_network = match request.expected_network.as_deref().map(str::trim) {
-            Some(value) if !value.is_empty() => {
-                let normalized = value.to_ascii_lowercase();
-                let valid = normalized.starts_with("0x")
-                    && normalized.len() >= 3
-                    && normalized.len() <= 10
-                    && normalized[2..].bytes().all(|b| b.is_ascii_hexdigit());
-                if !valid {
-                    return Err(error(
-                        ErrorCode::InvalidRequest,
-                        "expected_network must be a 0x-prefixed chain id of at most 8 hex digits",
-                        json!({ "expected_network": normalized }),
-                    ));
-                }
-                let digits = normalized[2..].trim_start_matches('0');
-                Some(format!(
-                    "0x{}",
-                    if digits.is_empty() { "0" } else { digits }
-                ))
-            }
-            _ => None,
-        };
+        let expected_network = request
+            .expected_network
+            .as_deref()
+            .filter(|value| !value.trim().is_empty())
+            .map(crate::domain::plan::normalize_network)
+            .transpose()?;
 
         let (adapter_kind, plan_endpoint, journal_endpoint, runtime_adapter) = match request.adapter
         {
@@ -411,6 +396,7 @@ impl Engine {
         // Credentials are excluded by design (they are not part of the input
         // snapshot); the journal keeps the fingerprinted display form.
         let plan = PreparedPlan {
+            batch_request_id: None,
             adapter_kind,
             endpoint: plan_endpoint,
             method: method.clone(),
@@ -541,7 +527,7 @@ impl Engine {
             cancel_grace: self.config.cancel_grace,
             large_result_bytes: self.config.large_result_bytes,
             max_response_bytes: self.config.max_response_bytes,
-            _execution_permit: execution_permit,
+            _execution_permit: Arc::new(execution_permit),
         };
         self.register_job(tokio::spawn(task.run())).await;
         self.publish(
@@ -566,6 +552,12 @@ impl Engine {
             .is_some_and(crate::domain::batch::is_write_batch)
         {
             return self.cancel_write_batch(op).await;
+        }
+        if record
+            .as_ref()
+            .is_some_and(crate::domain::read_batch::is_read_batch)
+        {
+            return self.cancel_read_batch(op).await;
         }
         self.cancel_single(op).await
     }

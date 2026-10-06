@@ -13,11 +13,12 @@ use engine::adapters::transactions::EvmTransactions;
 use engine::domain::batch::PrepareBatchRequest;
 use engine::domain::error::StructuredError;
 use engine::domain::operation::OperationId;
+use engine::domain::read_batch::StartReadBatchRequest;
 use engine::domain::write::{ExecuteWriteRequest, PrepareWriteRequest, SessionIdentity};
 use engine::engine::{Engine, EngineConfig};
 use engine::interface::{
-    self, BatchDto, CancelDto, EngineEventDto, ErrorDto, HandshakeDto, OperationDto, StartDto,
-    TracePageDto,
+    self, BatchDto, CancelDto, EngineEventDto, ErrorDto, HandshakeDto, OperationDto, ReadBatchDto,
+    StartDto, TracePageDto,
 };
 use tauri::{Emitter, Manager};
 use tokio::sync::broadcast;
@@ -96,13 +97,40 @@ pub fn run() -> tauri::Result<()> {
             prepare_evm_write_batch,
             execute_evm_write_batch,
             get_evm_write_batch,
-            reconcile_evm_write_batch
+            reconcile_evm_write_batch,
+            start_evm_read_batch,
+            get_evm_read_batch
         ])
         .run(tauri::generate_context!())
 }
 
 fn structured_to_dto(error: StructuredError) -> ErrorDto {
     ErrorDto::from_structured(&error)
+}
+
+#[tauri::command]
+async fn start_evm_read_batch(
+    state: tauri::State<'_, AppState>,
+    request: StartReadBatchRequest,
+) -> Result<ReadBatchDto, ErrorDto> {
+    let batch = state
+        .engine
+        .start_read_batch(request)
+        .await
+        .map_err(structured_to_dto)?;
+    interface::read_batch_dto(&batch).map_err(structured_to_dto)
+}
+#[tauri::command]
+async fn get_evm_read_batch(
+    state: tauri::State<'_, AppState>,
+    operation_id: i64,
+) -> Result<ReadBatchDto, ErrorDto> {
+    let batch = state
+        .engine
+        .get_read_batch(OperationId(operation_id))
+        .await
+        .map_err(structured_to_dto)?;
+    interface::read_batch_dto(&batch).map_err(structured_to_dto)
 }
 
 #[tauri::command]
