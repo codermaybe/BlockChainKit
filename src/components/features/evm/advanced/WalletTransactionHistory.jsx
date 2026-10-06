@@ -3,7 +3,6 @@ import {
   Alert,
   Card,
   Input,
-  Radio,
   Select,
   Space,
   Spin,
@@ -11,8 +10,7 @@ import {
   Typography,
   message,
 } from "antd";
-import { ethers } from "ethers";
-import { rpcRead } from "../../../../native/client.js";
+import { formatNativeUnits } from "../../../../native/client.js";
 import { fetchTxList } from "../../../../services/explorer/explorerApiService.js";
 import { LOG_CATEGORY } from "../../../../config/categories.js";
 import { useChainRpc } from "../../../../hooks/useChainRpc.js";
@@ -32,7 +30,7 @@ const LIMIT_OPTIONS = {
 
 const TEXT = {
   zh: {
-    title: "钱包交易记录查询",
+    title: "Explorer 交易历史查询",
     infoTitle: "提示",
     infoDescription: "Explorer 凭据仅在 Rust 会话中保存，重启后需重新绑定。每次最多查询 500 条。",
     limitOptions: {
@@ -64,7 +62,7 @@ const TEXT = {
     empty: "暂无交易记录",
   },
   en: {
-    title: "Wallet Transaction History",
+    title: "Explorer Transaction History",
     infoTitle: "Tip",
     infoDescription:
       "Explorer credentials live in the Rust session; bind again after restart. Each query is limited to 500 rows.",
@@ -125,12 +123,11 @@ export default function WalletTransactionHistory() {
   const [isLoading, setIsLoading] = useState(false);
   const [transactionLimit, setTransactionLimit] = useState("ten");
   const [customLimit, setCustomLimit] = useState("");
-  const [dataSource, setDataSource] = useState("etherscan");
   useEffect(() => {
     const controller = new AbortController(); view.current = controller;
     setTransactions([]); setErrorMessage(""); setOperation(null); setIsLoading(false);
     return () => controller.abort();
-  }, [chain.chainKey, chain.rpc, dataSource]);
+  }, [chain.chainKey]);
 
   const columns = useMemo(
     () => [
@@ -160,75 +157,29 @@ export default function WalletTransactionHistory() {
           textValue ? `${textValue.slice(0, 6)}...${textValue.slice(-6)}` : text.contractCreation,
       },
       {
-        title: text.columns.value,
+        title: `${locale === "zh" ? "金额" : "Amount"} (${chain.symbol})`,
         dataIndex: "value",
         key: "value",
-        render: (text) => ethers.formatEther(text || "0"),
+        render: (text) => formatNativeUnits(text, 18),
       },
     ],
-    [chain.chainKey, text]
+    [chain.chainKey, chain.symbol, locale, text]
   );
 
   const resolveLimit = () => {
-    const customLimitValue = parseInt(customLimit, 10);
+    const customLimitValue = Number(customLimit);
     if (transactionLimit === "ten") return 10;
     if (transactionLimit === "selfdefine") return customLimitValue;
     return 500;
   };
 
   const validateInputs = () => {
-    if (!ethers.isAddress(address)) {
-      message.error(text.invalidAddress);
-      return false;
-    }
-    if (dataSource === "rpc" && !chain.rpc) {
-      message.error(text.missingRpc);
-      return false;
-    }
     if (transactionLimit === "selfdefine" && (!Number.isInteger(resolveLimit()) || resolveLimit() <= 0 || resolveLimit() > 500)) {
+      setErrorMessage(text.invalidCustomLimit);
       message.error(text.invalidCustomLimit);
       return false;
     }
     return true;
-  };
-
-  const fetchTransactionsByRpc = async (signal) => {
-    const latestHex = await rpcRead({ endpoint: chain.rpc, expectedNetwork: chain.chainId, method: "eth_blockNumber" }, { signal });
-    const latestBlock = BigInt(latestHex);
-    const limit = resolveLimit();
-    const count = Number(latestBlock < BigInt(limit) ? latestBlock + 1n : BigInt(limit));
-    const blocks = new Array(count);
-    let next = 0;
-    let stopped = false;
-    // Each block remains a durable Native read. Bound presentation fan-out too.
-    await Promise.all(Array.from({ length: Math.min(4, count) }, async () => {
-      while (next < count && !signal.aborted && !stopped) {
-        const index = next++;
-        try {
-          blocks[index] = await rpcRead({ endpoint: chain.rpc, expectedNetwork: chain.chainId, method: "eth_getBlockByNumber", params: [`0x${(latestBlock - BigInt(index)).toString(16)}`, true] }, { signal });
-        } catch (cause) { stopped = true; throw cause; }
-      }
-    }));
-    if (signal.aborted) throw new DOMException("View closed", "AbortError");
-
-    const addressLower = address.toLowerCase();
-    const all = [];
-    blocks.forEach((block) => {
-      if (!block || !block.transactions) return;
-      block.transactions.forEach((tx) => {
-        const from = tx.from ? tx.from.toLowerCase() : "";
-        const to = tx.to ? tx.to.toLowerCase() : "";
-        if (from !== addressLower && to !== addressLower) return;
-        all.push({
-          hash: tx.hash,
-          timestamp: formatDate(block.timestamp, text.unknown, locale),
-          from: tx.from || text.unknown,
-          to: tx.to || null,
-          value: tx.value ? BigInt(tx.value).toString() : "0",
-        });
-      });
-    });
-    return all.slice(0, limit);
   };
 
   const fetchTransactions = async () => {
@@ -240,23 +191,13 @@ export default function WalletTransactionHistory() {
       level: "info",
       category: LOG_CATEGORY.TX_HISTORY,
       message: text.startLog,
-      meta: { dataSource, chainKey: chain.chainKey, address },
+      meta: { chainKey: chain.chainKey },
     });
 
     try {
-      const records =
-        dataSource === "etherscan"
-          ? (await fetchTxList({
-              chainKey: chain.chainKey,
-              address,
-              onOperation: setOperation,
-              signal,
-              offset: resolveLimit() || 50,
-            })).result.map((tx) => ({
-              ...tx,
-              timestamp: formatDate(tx.time_stamp, text.unknown, locale),
-            }))
-          : await fetchTransactionsByRpc(signal);
+      const records = (await fetchTxList({
+        chainKey: chain.chainKey, address, onOperation: setOperation, signal, offset: resolveLimit(),
+      })).result.map((tx) => ({ ...tx, timestamp: formatDate(tx.time_stamp, text.unknown, locale) }));
 
       if (signal.aborted) return;
       const nextRecords =
@@ -271,7 +212,7 @@ export default function WalletTransactionHistory() {
         level: "success",
         category: LOG_CATEGORY.TX_HISTORY,
         message: text.successLog,
-        meta: { dataSource, chainKey: chain.chainKey, address, count: nextRecords.length },
+        meta: { chainKey: chain.chainKey, count: nextRecords.length },
       });
       message.success(text.successMessage(nextRecords.length));
     } catch (error) {
@@ -282,7 +223,7 @@ export default function WalletTransactionHistory() {
         level: "error",
         category: LOG_CATEGORY.TX_HISTORY,
         message: text.failedLog,
-        meta: { dataSource, chainKey: chain.chainKey, address, error: error?.message || "unknown" },
+        meta: { chainKey: chain.chainKey, error: error?.message || "unknown" },
       });
       message.error(error?.message || text.failedMessage);
     } finally {
@@ -304,11 +245,6 @@ export default function WalletTransactionHistory() {
 
       <Card>
         <Space orientation="vertical" size="middle" style={{ width: "100%" }}>
-          <Radio.Group disabled={isLoading} value={dataSource} onChange={(e) => setDataSource(e.target.value)}>
-            <Radio value="etherscan">Etherscan API</Radio>
-            <Radio value="rpc">Native RPC</Radio>
-          </Radio.Group>
-
           <ChainRpcSelector {...chain} disabled={isLoading} />
 
           <div className="grid grid-cols-1 gap-3 xl:grid-cols-3">
@@ -333,9 +269,7 @@ export default function WalletTransactionHistory() {
               />
             )}
 
-            {dataSource === "etherscan" && (
-              <ConnectionCredentialControl key="explorer" family="explorer" endpoint={getEvmChainByKey(chain.chainKey).explorerApiBase || "https://api.etherscan.io/v2/api"} />
-            )}
+            <ConnectionCredentialControl key="explorer" family="explorer" endpoint={getEvmChainByKey(chain.chainKey).explorerApiBase || "https://api.etherscan.io/v2/api"} />
           </div>
 
           <Input.Search

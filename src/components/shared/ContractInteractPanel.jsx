@@ -1,8 +1,8 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Alert, Button, Card, Input, Select, Space, Typography, message } from "antd";
 import { CONTRACT_PRESETS } from "../../config/abis.js";
 import { LOG_CATEGORY } from "../../config/categories.js";
-import { parseAbi } from "../../services/evm/abiService.js";
+import { useAbiDescription } from "../../hooks/useAbiDescription.js";
 import { useChainRpc } from "../../hooks/useChainRpc.js";
 import { useSensitiveInput } from "../../hooks/useSensitiveInput.js";
 import { useI18n } from "../../lib/i18n.jsx";
@@ -106,14 +106,7 @@ export default function ContractInteractPanel({ presets = CONTRACT_PRESETS }) {
     return isEn ? item.descriptionEn || item.description : item.descriptionZh || item.description;
   };
 
-  const parsed = useMemo(() => {
-    if (!abiInput) return { functions: [], events: [] };
-    try {
-      return parseAbi(abiInput);
-    } catch {
-      return { functions: [], events: [] };
-    }
-  }, [abiInput]);
+  const { description: parsed, error: abiError, loading: abiLoading } = useAbiDescription(abiInput);
 
   const selectedFunction = parsed.functions.find(
     (item) => item.signature === selectedSignature
@@ -201,6 +194,7 @@ export default function ContractInteractPanel({ presets = CONTRACT_PRESETS }) {
       <Space orientation="vertical" size="middle" style={{ width: "100%" }}>
         <ChainRpcSelector {...chain} disabled={loading} />
         {callError && <Alert type="error" title={callError} />}
+        {abiError && <Alert type="error" title={abiError} />}
         {writeContext === draftContext && <WriteOperationPanel key={writeOperation?.id} operation={writeOperation} onChange={(record) => setWriteOperation((current) => current?.id === record.id ? record : current)} />}
 
         <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
@@ -263,7 +257,8 @@ export default function ContractInteractPanel({ presets = CONTRACT_PRESETS }) {
             value={selectedSignature || undefined}
             onChange={handleSelectFunction}
             placeholder={text.selectFunction}
-            disabled={loading || !parsed.functions.length}
+            loading={abiLoading}
+            disabled={loading || abiLoading || !parsed.functions.length}
           />
         </div>
 
@@ -290,7 +285,7 @@ export default function ContractInteractPanel({ presets = CONTRACT_PRESETS }) {
         )}
 
         <Space wrap>
-          <Button type="primary" loading={loading} onClick={handleCall}>
+          <Button type="primary" loading={loading} disabled={abiLoading || !!abiError || !selectedFunction} onClick={handleCall}>
             {selectedFunction?.isReadOnly ? text.callButton : isEn ? "Prepare write plan" : "准备写入计划"}
           </Button>
           <Text>{text.resultLabel}: {result}</Text>

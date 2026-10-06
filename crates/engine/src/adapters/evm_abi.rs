@@ -20,6 +20,159 @@ pub fn parse_abi(input: &str) -> Result<JsonAbi, StructuredError> {
     }
 }
 
+/// Canonical signatures/types come from the same Alloy parser as execution.
+/// Description has tighter bounds than a call and never persists ABI drafts.
+pub fn describe_abi(
+    input: &str,
+) -> Result<crate::domain::evm_tools::AbiDescription, StructuredError> {
+    use crate::domain::evm_tools::{AbiDescription, AbiEvent, AbiEventParameter, AbiFunction};
+    use alloy_json_abi::StateMutability;
+    if input.len() > 256 * 1024 {
+        return Err(invalid("ABI description input exceeds 256 KiB"));
+    }
+    let value: Value =
+        serde_json::from_str(input).map_err(|_| invalid("contract ABI must be a JSON array"))?;
+    let items = value
+        .as_array()
+        .ok_or_else(|| invalid("contract ABI must be a JSON array"))?;
+    if items.len() > 256 {
+        return Err(invalid("ABI description exceeds 256 entries"));
+    }
+    validate_description_shape(&value, 0)?;
+    let abi = parse_abi(input)?;
+    let functions = abi
+        .functions
+        .values()
+        .flatten()
+        .map(|function| {
+            if function.inputs.len() > 64 || function.outputs.len() > 64 {
+                return Err(invalid("ABI description exceeds 64 parameters"));
+            }
+            let inputs = function
+                .inputs
+                .iter()
+                .map(describe_parameter)
+                .collect::<Result<Vec<_>, _>>()?;
+            let outputs = function
+                .outputs
+                .iter()
+                .map(describe_parameter)
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(AbiFunction {
+                name: function.name.clone(),
+                signature: function.signature(),
+                inputs,
+                outputs,
+                state_mutability: function.state_mutability.as_json_str().into(),
+                is_read_only: matches!(
+                    function.state_mutability,
+                    StateMutability::View | StateMutability::Pure
+                ),
+            })
+        })
+        .collect::<Result<Vec<_>, StructuredError>>()?;
+    let events = abi
+        .events
+        .values()
+        .flatten()
+        .map(|event| {
+            if event.inputs.len() > 64 {
+                return Err(invalid("ABI description exceeds 64 event parameters"));
+            }
+            let inputs = event
+                .inputs
+                .iter()
+                .map(|param| {
+                    param
+                        .resolve()
+                        .map_err(|_| invalid("contract ABI event type is invalid"))?;
+                    Ok(AbiEventParameter {
+                        name: param.name.clone(),
+                        kind: param.selector_type().into_owned(),
+                        indexed: param.indexed,
+                    })
+                })
+                .collect::<Result<Vec<_>, StructuredError>>()?;
+            Ok(AbiEvent {
+                name: event.name.clone(),
+                signature: event.signature(),
+                inputs,
+                anonymous: event.anonymous,
+            })
+        })
+        .collect::<Result<Vec<_>, StructuredError>>()?;
+    let description = AbiDescription { functions, events };
+    let mut function_signatures = std::collections::HashSet::new();
+    let mut event_signatures = std::collections::HashSet::new();
+    if description
+        .functions
+        .iter()
+        .any(|item| !function_signatures.insert(&item.signature))
+        || description
+            .events
+            .iter()
+            .any(|item| !event_signatures.insert(&item.signature))
+    {
+        return Err(invalid("ABI description contains duplicate signatures"));
+    }
+    let size = serde_json::to_vec(&description)
+        .map_err(|_| invalid("cannot serialize ABI description"))?
+        .len();
+    if size > 256 * 1024 {
+        return Err(invalid("ABI description output exceeds 256 KiB"));
+    }
+    Ok(description)
+}
+
+fn describe_parameter(
+    param: &alloy_json_abi::Param,
+) -> Result<crate::domain::evm_tools::AbiParameter, StructuredError> {
+    param
+        .resolve()
+        .map_err(|_| invalid("contract ABI parameter type is invalid"))?;
+    Ok(crate::domain::evm_tools::AbiParameter {
+        name: param.name.clone(),
+        kind: param.selector_type().into_owned(),
+    })
+}
+
+fn validate_description_shape(value: &Value, depth: usize) -> Result<(), StructuredError> {
+    if depth > 32 {
+        return Err(invalid("ABI description nesting exceeds 32 levels"));
+    }
+    match value {
+        Value::Array(items) => {
+            if depth > 0 && items.len() > 64 {
+                return Err(invalid("ABI description exceeds 64 parameters"));
+            }
+            for item in items {
+                validate_description_shape(item, depth + 1)?;
+            }
+        }
+        Value::Object(fields) => {
+            for item in fields.values() {
+                validate_description_shape(item, depth + 1)?;
+            }
+        }
+        Value::String(text) => {
+            let mut nesting = 0usize;
+            for byte in text.bytes() {
+                if byte == b'(' {
+                    nesting += 1;
+                    if nesting > 16 {
+                        return Err(invalid("ABI tuple nesting exceeds 16 levels"));
+                    }
+                }
+                if byte == b')' {
+                    nesting = nesting.saturating_sub(1);
+                }
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 fn invalid(message: &str) -> StructuredError {
     error(ErrorCode::InvalidRequest, message, Value::Null)
 }

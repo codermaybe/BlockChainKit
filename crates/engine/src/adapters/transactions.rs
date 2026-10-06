@@ -1,4 +1,5 @@
 //! EVM protocol preparation and session-only identities. The engine owns submission policy.
+use super::evm_units::amount_units;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -178,30 +179,6 @@ async fn call(
 fn quantity(chain: &TransactionRpc, value: &Value) -> Result<U256, StructuredError> {
     let decimal = chain.safe_transaction_quantity(value).map_err(rpc_error)?;
     U256::from_str_radix(&decimal, 10).map_err(|_| invalid("RPC quantity exceeds uint256"))
-}
-
-fn amount_units(amount: &str, decimals: usize) -> Result<U256, StructuredError> {
-    if amount.len() > 160 || decimals > 77 {
-        return Err(invalid("amount exceeds EVM precision limits"));
-    }
-    let mut parts = amount.trim().split('.');
-    let integer = parts.next().unwrap_or_default();
-    let fraction = parts.next().unwrap_or_default();
-    if parts.next().is_some()
-        || integer.is_empty()
-        || fraction.len() > decimals
-        || !integer.bytes().all(|byte| byte.is_ascii_digit())
-        || !fraction.bytes().all(|byte| byte.is_ascii_digit())
-    {
-        return Err(invalid(
-            "amount must be a non-negative decimal with valid precision",
-        ));
-    }
-    let digits = format!(
-        "{integer}{fraction}{}",
-        "0".repeat(decimals - fraction.len())
-    );
-    U256::from_str_radix(&digits, 10).map_err(|_| invalid("amount exceeds uint256"))
 }
 
 fn transaction_rpc(plan: &TransactionPlan) -> Result<Value, StructuredError> {

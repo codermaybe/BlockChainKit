@@ -4,7 +4,7 @@
 
 状态：IN_PROGRESS。此前“生产迁移完成”结论已由审计撤回。
 
-EVM 读取、会话写入、固定读写 Batch、Observation 和任务中心已接 Native；M03f 报价记录与 RPC 证据已完成 CLI/离线切片。Native 会话连接凭据和 Explorer V2 的 CLI/离线切片已完成；Solana 余额读取也已接 Native；旧密钥工具已移除；剩余 JS ABI/历史权威调用、CI 和平台验证仍待后续阶段。
+EVM 读取、会话写入、固定读写 Batch、Observation 和任务中心已接 Native；M03f 报价记录与 RPC 证据已完成 CLI/离线切片。Native 会话连接凭据和 Explorer V2 的 CLI/离线切片已完成；Solana 余额读取也已接 Native；旧密钥工具已移除；ABI/单位描述与旧历史扫描收尾已完成 CLI/离线切片；Gas/链数据页的刷新/核验/精度、CI 和平台验证仍待后续阶段。
 
 当前阶段、验收和提交证据以 docs/plan/implementation-map.md 为准。下列 2026-09-19 清单是历史迁移声明，不作为本轮验收通过证据。
 
@@ -42,7 +42,9 @@ M04c 验证：完整 Rust 169 passed / 0 failed / 7 ignored（6 个 crash fixtur
 
 M05a：依据 ADR-0010/0006 移除旧钱包生成/恢复、批量密钥工具、Solana 虚荣地址/秘密导出及 JS WalletManager；删除孤立 staged UI/队列，只保留输入拆行和公开 CSV 展示 helper。转账和链数据保留 Native 接线，导航不再包含钱包管理区。@solana/web3.js/bip39/孤立 overrides 删除，lockfile 收敛 50 个包，无保留版本升级。前端 24 文件/69 项、lint/build 通过，主包 1190.39 kB，既有大 chunk 提示保留；本次没有 Rust/IPC/schema 变更或 packaged GUI 核验。
 
-剩余：M05b ABI/单位与历史查询的 JS 权威调用、ethers 依赖收尾，M06 CI Rust gates 和 packaged GUI 核验。M04 现有入口的 CLI/离线切片完成，M05 IN_PROGRESS；整体迁移仍 IN_PROGRESS。Solana 更广泛的诊断/观察/签名属于后续能力，不能从余额切片推断已完成。
+M05b：ABI 描述由 Native 同一 Alloy parser 生成，支持重载/tuple/事件 indexed 与 mutability，输入/输出和深度/数量显式有界，非法/重复签名持续报错。单位转换复用交易准备的精确 uint256 parser；这些本地草稿工具没有网络、秘密或持久化操作。UI 隐藏旧派生值、清理 timer/拒绝迟到回复。依据 ADR-0006 删除旧 React RPC 区块历史扫描，保留 1..=500 条 Native Explorer Operation；删除 abiService、ethers 及 10 个包，无新增/保留版本升级。协议 v10/schema v10，新共享草稿 fixture 与旧持久化记录语法不变。完整 Rust 175 项/7 ignored、前端 27 文件/75 项（maxWorkers=2）、fmt/clippy/lint/build/Tauri check 通过；默认 worker 并行运行曾遇到启动超时，已限并发复验。主 JS 1125.06 kB，仍有大 chunk 提示，无真实链或 packaged GUI 核验。
+
+剩余：M05c Gas/链数据页自动刷新和 JS fan-out、expected network 缺失、数量 Number 精度/gasLimit 单位及持续失败/视图清理；M06 CI Rust gates 和 packaged GUI 核验。M04 现有入口的 CLI/离线切片完成，M05 IN_PROGRESS；整体迁移仍 IN_PROGRESS。Solana 更广泛的诊断/观察/签名属于后续能力，不能从余额切片推断已完成。
 
 ## 2026-09-19 历史迁移声明
 

@@ -1,171 +1,48 @@
-import { useState, useCallback } from "react";
-import { Input, Typography, Space, message } from "antd";
+import { useCallback, useEffect, useState } from "react";
+import { Alert, Button, Input, Typography, Space, message } from "antd";
 import { CopyOutlined } from "@ant-design/icons";
-import { parseUnits, formatUnits } from "ethers";
+import { convertEvmUnits } from "../../../../native/client.js";
 import { useI18n } from "../../../../lib/i18n.jsx";
 
-const { Title, Paragraph, Text } = Typography;
-
-const TEXT = {
-  zh: {
-    copied: "已复制",
-    copyFailed: "复制失败",
-    title: "单位换算器（Wei / Gwei / Ether）",
-    description: "输入任意一项，其余自动换算。支持小数（Gwei、Ether）。",
-    weiLabel: "Wei（整数）",
-    weiPlaceholder: "例如：1000000000000000000",
-    gweiPlaceholder: "例如：1000000000",
-    etherPlaceholder: "例如：1",
-  },
-  en: {
-    copied: "Copied",
-    copyFailed: "Copy failed",
-    title: "Unit Converter (Wei / Gwei / Ether)",
-    description: "Enter any value and the others convert automatically. Decimals are supported for Gwei and Ether.",
-    weiLabel: "Wei (integer)",
-    weiPlaceholder: "Example: 1000000000000000000",
-    gweiPlaceholder: "Example: 1000000000",
-    etherPlaceholder: "Example: 1",
-  },
-};
+const { Title, Paragraph } = Typography;
+const EMPTY = { wei: "", gwei: "", ether: "" };
 
 export default function UnitConverter() {
   const { locale } = useI18n();
-  const text = TEXT[locale] ?? TEXT.zh;
-  const [wei, setWei] = useState("");
-  const [gwei, setGwei] = useState("");
-  const [ether, setEther] = useState("");
+  const zh = locale === "zh";
+  const [draft, setDraft] = useState({ unit: "ether", value: "" });
+  const [snapshot, setSnapshot] = useState(null);
+  const { unit, value } = draft;
+  useEffect(() => {
+    if (!value) return;
+    let closed = false;
+    const timer = setTimeout(() => {
+      convertEvmUnits(value, unit).then(
+        (result) => { if (!closed) setSnapshot({ unit, value, result, error: "" }); },
+        (cause) => { if (!closed) setSnapshot({ unit, value, result: EMPTY, error: cause.message }); },
+      );
+    }, 200);
+    return () => { closed = true; clearTimeout(timer); };
+  }, [unit, value]);
+  const current = value && snapshot?.unit === unit && snapshot.value === value ? snapshot : null;
+  const fields = value ? { ...(current?.result || EMPTY), [unit]: value } : EMPTY;
+  const loading = !!value && !current;
+  const copy = useCallback(async (content) => {
+    try { await navigator.clipboard.writeText(content); message.success(zh ? "已复制" : "Copied"); }
+    catch { message.error(zh ? "复制失败" : "Copy failed"); }
+  }, [zh]);
 
-  const copy = useCallback(async (val) => {
-    try {
-      await navigator.clipboard.writeText(val || "");
-      message.success(text.copied);
-    } catch {
-      message.error(text.copyFailed);
-    }
-  }, [text]);
-
-  const updateFromWei = useCallback(
-    (v) => {
-      if (v === "") {
-        setWei("");
-        setGwei("");
-        setEther("");
-        return;
-      }
-      try {
-        // v must be integer string
-        const g = formatUnits(v, "gwei");
-        const e = formatUnits(v, "ether");
-        setWei(v);
-        setGwei(g);
-        setEther(e);
-      } catch {
-        // ignore invalid
-      }
-    },
-    []
-  );
-
-  const updateFromGwei = useCallback(
-    (v) => {
-      if (v === "") {
-        setWei("");
-        setGwei("");
-        setEther("");
-        return;
-      }
-      try {
-        const w = parseUnits(v, "gwei").toString();
-        const e = formatUnits(w, "ether");
-        setWei(w);
-        setGwei(v);
-        setEther(e);
-      } catch {
-        // Ignore invalid intermediate decimal input.
-      }
-    },
-    []
-  );
-
-  const updateFromEther = useCallback(
-    (v) => {
-      if (v === "") {
-        setWei("");
-        setGwei("");
-        setEther("");
-        return;
-      }
-      try {
-        const w = parseUnits(v, "ether").toString();
-        const g = formatUnits(w, "gwei");
-        setWei(w);
-        setGwei(g);
-        setEther(v);
-      } catch {
-        // Ignore invalid intermediate decimal input.
-      }
-    },
-    []
-  );
-
-  return (
-    <div style={{ maxWidth: 720 }}>
-      <Title level={4}>{text.title}</Title>
-      <Paragraph type="secondary">
-        {text.description}
-      </Paragraph>
-
-      <Space orientation="vertical" style={{ width: "100%" }} size="middle">
-        <div>
-          <Text strong style={{ display: "block", marginBottom: 4 }}>
-            {text.weiLabel}
-          </Text>
-          <Input
-            placeholder={text.weiPlaceholder}
-            value={wei}
-            onChange={(e) => {
-              const v = e.target.value.trim();
-              // Only allow digits for wei
-              if (/^\d*$/.test(v)) {
-                updateFromWei(v);
-              }
-            }}
-            suffix={<CopyOutlined onClick={() => copy(wei)} />}
-          />
-        </div>
-
-        <div>
-          <Text strong style={{ display: "block", marginBottom: 4 }}>Gwei</Text>
-          <Input
-            placeholder={text.gweiPlaceholder}
-            value={gwei}
-            onChange={(e) => {
-              const v = e.target.value.trim();
-              // allow decimal
-              if (/^\d*(?:\.\d*)?$/.test(v)) {
-                updateFromGwei(v);
-              }
-            }}
-            suffix={<CopyOutlined onClick={() => copy(gwei)} />}
-          />
-        </div>
-
-        <div>
-          <Text strong style={{ display: "block", marginBottom: 4 }}>Ether</Text>
-          <Input
-            placeholder={text.etherPlaceholder}
-            value={ether}
-            onChange={(e) => {
-              const v = e.target.value.trim();
-              if (/^\d*(?:\.\d*)?$/.test(v)) {
-                updateFromEther(v);
-              }
-            }}
-            suffix={<CopyOutlined onClick={() => copy(ether)} />}
-          />
-        </div>
-      </Space>
-    </div>
-  );
+  return <div style={{ maxWidth: 720 }}>
+    <Title level={4}>{zh ? "单位换算器（Wei / Gwei / Ether）" : "Unit Converter (Wei / Gwei / Ether)"}</Title>
+    <Paragraph type="secondary">{zh ? "输入任意一项，其余精确换算。支持非负 uint256，Gwei 最多 9 位小数，Ether 最多 18 位；不会发起交易。" : "Enter a value for exact conversion. Supports unsigned uint256, up to 9 decimal places for Gwei and 18 for Ether; no transaction is created."}</Paragraph>
+    <Space orientation="vertical" style={{ width: "100%" }} size="middle">
+      {current?.error && <Alert type="error" title={current.error} showIcon />}
+      {loading && <Typography.Text type="secondary" role="status">{zh ? "换算中…" : "Converting…"}</Typography.Text>}
+      {["wei", "gwei", "ether"].map((field) => <div key={field}>
+        <label htmlFor={`units-${field}`} style={{ display: "block", marginBottom: 4 }}>{field === "wei" ? zh ? "Wei（整数）" : "Wei (integer)" : field === "gwei" ? "Gwei" : "Ether"}</label>
+        <Input id={`units-${field}`} aria-busy={loading} aria-invalid={field === unit && !!current?.error} maxLength={160} value={fields[field]} onChange={(event) => setDraft({ unit: field, value: event.target.value })}
+          suffix={<Button type="text" size="small" aria-label={`${zh ? "复制" : "Copy"} ${field}`} icon={<CopyOutlined />} disabled={!fields[field] || loading || !!current?.error} onClick={() => copy(fields[field])} />} />
+      </div>)}
+    </Space>
+  </div>;
 }

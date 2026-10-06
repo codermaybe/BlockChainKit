@@ -1,6 +1,6 @@
 import { Input, Button, Card, Space, Typography, message, Alert } from "antd";
 import { useEffect, useRef, useState } from "react";
-import { ethers } from "ethers";
+import { formatNativeUnits } from "../../../../native/client.js";
 import { LOG_CATEGORY } from "../../../../config/categories.js";
 import { fetchNativeBalance } from "../../../../services/explorer/explorerApiService.js";
 import { useChainRpc } from "../../../../hooks/useChainRpc.js";
@@ -61,18 +61,13 @@ export default function GetBalanceByEtherscanApi() {
 
   const getResult = async () => {
     const signal = view.current.signal;
-    if (!walletAddress || !ethers.isAddress(walletAddress)) {
-      message.error(text.invalidWalletAddress);
-      return;
-    }
-
     setLoading(true);
     setResult(""); setErrorMessage(""); setOperation(null);
     addLog({
       level: "info",
       category: LOG_CATEGORY.ETHERSCAN_BALANCE,
       message: text.logStart,
-      meta: { chainKey: chain.chainKey, walletAddress },
+      meta: { chainKey: chain.chainKey },
     });
 
     try {
@@ -83,14 +78,14 @@ export default function GetBalanceByEtherscanApi() {
         signal,
       });
       if (signal.aborted) return;
-      const value = ethers.formatUnits(data.result || "0", 18);
+      const value = formatNativeUnits(data.result, 18);
       const output = `${value} ${data.chain.symbol}`;
       setResult(output);
       addLog({
         level: "success",
         category: LOG_CATEGORY.ETHERSCAN_BALANCE,
         message: text.logSuccess,
-        meta: { chainKey: chain.chainKey, walletAddress, result: value },
+        meta: { chainKey: chain.chainKey, result: value },
       });
       message.success(text.getSuccess);
     } catch (error) {
@@ -100,7 +95,7 @@ export default function GetBalanceByEtherscanApi() {
         level: "error",
         category: LOG_CATEGORY.ETHERSCAN_BALANCE,
         message: text.logFailed,
-        meta: { chainKey: chain.chainKey, walletAddress, error: error?.message || "unknown" },
+        meta: { chainKey: chain.chainKey, error: error?.message || "unknown" },
       });
       message.error(error?.message || text.getFailed);
     } finally {

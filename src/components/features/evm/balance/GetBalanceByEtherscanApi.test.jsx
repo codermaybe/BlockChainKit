@@ -10,7 +10,6 @@ vi.mock("../../../../state/TaskLogContext", () => ({ useTaskLog: () => ({ addLog
 vi.mock("../../../../services/explorer/explorerApiService.js", () => ({ fetchNativeBalance: vi.fn() }));
 vi.mock("../../../shared/ChainRpcSelector.jsx", () => ({ default: () => <span>Chain selector</span> }));
 vi.mock("../../../shared/ConnectionCredentialControl.jsx", () => ({ default: () => <span>Session credential</span> }));
-vi.mock("ethers", () => ({ ethers: { isAddress: () => true, formatUnits: (value) => value } }));
 vi.mock("antd", () => ({
   Input: ({ value, onChange, placeholder }) => <input placeholder={placeholder} value={value} onChange={onChange} />,
   Button: ({ children, onClick, loading }) => <button disabled={loading} onClick={onClick}>{children}</button>,

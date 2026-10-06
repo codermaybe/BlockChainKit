@@ -17,7 +17,7 @@ use crate::engine::{CancelOutcome, EngineEvent, StartRequest};
 /// Exact protocol handshake between bundled Interaction Layer and Native
 /// Core (architecture-plan B14): versions must match exactly; there is no
 /// compatibility matrix.
-pub const PROTOCOL_VERSION: u32 = 9;
+pub const PROTOCOL_VERSION: u32 = 10;
 pub const CORE_IDENTITY: &str = "blockchainkit-native-core";
 pub const CAPABILITY_ACCOUNT_INSPECTION: &str = "account-inspection";
 
@@ -43,6 +43,7 @@ pub fn handshake() -> HandshakeDto {
             "connection-credentials".into(),
             "explorer-read".into(),
             "solana-read-batch".into(),
+            "evm-draft-tools".into(),
         ],
     }
 }
@@ -663,4 +664,16 @@ pub fn solana_batch_dto(
         rows,
         observed_genesis_hash,
     })
+}
+
+/// Local bounded tools do not create Operations or access a connection.
+pub fn describe_evm_abi(
+    request: crate::domain::evm_tools::DescribeAbiRequest,
+) -> Result<crate::domain::evm_tools::AbiDescription, StructuredError> {
+    crate::adapters::evm_abi::describe_abi(&request.abi)
+}
+pub fn convert_evm_units(
+    request: crate::domain::evm_tools::ConvertUnitsRequest,
+) -> Result<crate::domain::evm_tools::EvmUnits, StructuredError> {
+    crate::adapters::evm_units::convert_units(request)
 }

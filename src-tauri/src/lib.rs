@@ -94,6 +94,8 @@ pub fn run() -> tauri::Result<()> {
         })
         .invoke_handler(tauri::generate_handler![
             handshake,
+            describe_evm_abi,
+            convert_evm_units,
             get_connection_status,
             bind_connection_credential,
             forget_connection_credential,
@@ -473,4 +475,17 @@ async fn get_solana_read_batch(
         .await
         .map_err(structured_to_dto)?;
     interface::solana_batch_dto(&batch).map_err(structured_to_dto)
+}
+
+#[tauri::command]
+fn describe_evm_abi(
+    request: engine::domain::evm_tools::DescribeAbiRequest,
+) -> Result<engine::domain::evm_tools::AbiDescription, ErrorDto> {
+    interface::describe_evm_abi(request).map_err(structured_to_dto)
+}
+#[tauri::command]
+fn convert_evm_units(
+    request: engine::domain::evm_tools::ConvertUnitsRequest,
+) -> Result<engine::domain::evm_tools::EvmUnits, ErrorDto> {
+    interface::convert_evm_units(request).map_err(structured_to_dto)
 }

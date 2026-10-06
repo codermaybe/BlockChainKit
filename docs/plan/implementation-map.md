@@ -113,7 +113,15 @@
 - M05a（DONE，CLI/离线切片）：依据 ADR-0010/0006，删除 EVM 钱包创建/恢复、批量密钥生成/派生/导入工具及 Solana 虚荣地址/Secret Key 导出入口和 WalletManager。工作台没有独立钱包管理区；转账保留 Native 会话身份、固定计划、确认和持久化生命周期。导航/默认页签/中英文说明/README 同步，首页移除伪造钱包与今日交易计数和未验证的节点就绪状态。
 - M05a：删除无调用方 useStagedTask、BatchTaskWorkbench、StageActionBar、TaskResultTable 和 JS 队列；输入拆行及公开结果 CSV 只作为 presentation helper 保留。删除 @solana/web3.js、bip39 及孤立 Solana overrides，lockfile 移除 50 个包，无新增包/保留版本升级；ms/tslib 的 dev/optional 标记随依赖图收敛。
 - M05a 验证：前端完整 24 文件/69 项通过，lint/build 通过（4818 modules，JS 主包 1190.39 kB，既有 >500 kB chunk 和 Browserslist 数据提示保留）；本次没有 Rust 代码/IPC/schema 变更，不重复声称 Rust 新验收。新文件 0644；明确路径暂存，完整 diff/allowlist/秘密模式/whitespace 审查，排除 .env、依赖、构建目录、数据库及本地文档配置。
-- 当前最后已验证：M05a。M05 仍 IN_PROGRESS，下一精确动作 M05b：把 ethers ABI 描述/协议校验与单位逻辑迁到 Native，处理 React RPC 历史扫描的调度旁路，再移除 ethers。M06 CI/packaged GUI/跨平台/a11y 未完成。
+- 当前最后已验证：M05a，本地提交 246b099。2026-10-06 Codex 在干净基线上开始 M05b：把 ethers ABI 描述/协议校验与单位逻辑迁到 Native，处理 React RPC 历史扫描的调度旁路，再移除 ethers。M06 CI/packaged GUI/跨平台/a11y 未完成。
+
+- M05b（DONE，CLI/离线切片）：ABI function/event 描述改为 Native 同一 Alloy parser，保留重载、tuple 数组、mutability、indexed/anonymous；输入/输出各 256 KiB、最多 256 entries、64 顶层参数，raw JSON depth 32/human tuple depth 16，重复签名和未知类型显式失败。React 只保留草稿与异步视图；改 ABI 隐藏旧方法/清空事件选择、取消 timer/拒绝迟到回复，解析失败持续展示。
+- M05b：Wei/Gwei/Ether 转换复用 Native 交易准备的精确 uint256 amount parser，不使用 Number/浮点舍入；无网络/凭据/持久化/交易授权。React 保留用户输入，转换中或失败清除旧派生值；复制控件可键盘操作。IPC v10（evm-draft-tools），schema 仍 v10，因为本地草稿工具不改变持久化记录语法；Rust/JS 共用 evm-draft-tools fixture。
+- M05b：依据 ADR-0006，移除把区块预算误当交易条数的 React RPC 历史扫描，保留 Native Explorer 的 1..=500 条有界历史 Operation、失败/任务 ID 与切链后的迟到结果拒绝；地址由 Native 校验，UI 日志不保存未验证地址草稿。清除 abiService、ethers 及其 10 个孤立包，lockfile 没有新增/保留包版本或元数据变更；余额/历史的精确数量仅复用现有展示 formatter。
+- M05c 审计待办：MultiChainGasBoard 仍有 JS 自动刷新/多链 fan-out、未提供 expected network、gasPrice 冒充 maxFee；EthereumBasicData 同样遗漏 expected network，Number 转换可能损失精度，gasLimit 错标为 Gwei，失败只 toast/旧结果保留。需在 Native 能力边界内收尾网络核验、有界执行/刷新、精确类型和持续失败/视图清理；也核对其他切链后的异步视图。因此 M05 仍 IN_PROGRESS，M06 不解锁。
+- M05b 验证：完整 Rust 175 passed / 0 failed / 7 ignored（6 个 crash fixtures 仍由父测试实际执行，live RPC 未启用）；新增 6 项验证重载/tuple/indexing/mutability、uint 别名与实际 selector 一致、输入/输出独立边界、非法类型/重复签名拒绝、最大 uint256 精确往返与过量精度不舍入。前端完整 27 文件/75 项，最后 npm test -- --maxWorkers=2 全量通过；最初与 Rust 编译并行的默认 worker run 遇到 fork 启动超时，新增历史页 2 项单独通过后限并发复验，无逻辑失败。fmt/clippy(all-targets/all-features -D warnings)/lint/build/Tauri check --offline --locked 通过。
+- M05b 提交边界：40 个明确源码/测试/fixture/依赖清理/进度文档路径；新文件 mode 100644。完整 diff、人审与 allowlist/秘密模式/whitespace gate；不提交 .env、node_modules、target、dist、数据库、日志和本地配置。主 JS 1125.06 kB，仍有既有 >500 kB chunk/Browserslist 数据提示；无真实链或 packaged GUI/跨平台实机核验。
+- 当前最后已验证：M05b。M05 维持 IN_PROGRESS，下一精确动作：M05c 收尾 Gas/链数据页的自动刷新/JS fan-out、Native 网络核验、精确数量与 gasLimit 单位、持续失败和切链/关闭后的视图清理。M06 CI 与平台验收尚未开始。
 
 ---
 

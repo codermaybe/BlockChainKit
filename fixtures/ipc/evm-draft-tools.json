@@ -1,0 +1,79 @@
+{
+  "abi": [
+    "function inspect(address owner) view returns (uint256 balance,bool active)",
+    "function inspect(uint256 id) returns (bytes32)",
+    "event Changed(address indexed owner,uint256 amount)"
+  ],
+  "description": {
+    "functions": [
+      {
+        "name": "inspect",
+        "signature": "inspect(address)",
+        "inputs": [
+          {
+            "name": "owner",
+            "type": "address"
+          }
+        ],
+        "outputs": [
+          {
+            "name": "balance",
+            "type": "uint256"
+          },
+          {
+            "name": "active",
+            "type": "bool"
+          }
+        ],
+        "stateMutability": "view",
+        "isReadOnly": true
+      },
+      {
+        "name": "inspect",
+        "signature": "inspect(uint256)",
+        "inputs": [
+          {
+            "name": "id",
+            "type": "uint256"
+          }
+        ],
+        "outputs": [
+          {
+            "name": "",
+            "type": "bytes32"
+          }
+        ],
+        "stateMutability": "nonpayable",
+        "isReadOnly": false
+      }
+    ],
+    "events": [
+      {
+        "name": "Changed",
+        "signature": "Changed(address,uint256)",
+        "inputs": [
+          {
+            "name": "owner",
+            "type": "address",
+            "indexed": true
+          },
+          {
+            "name": "amount",
+            "type": "uint256",
+            "indexed": false
+          }
+        ],
+        "anonymous": false
+      }
+    ]
+  },
+  "conversion": {
+    "value": "9007199254.740993001",
+    "unit": "gwei"
+  },
+  "units": {
+    "wei": "9007199254740993001",
+    "gwei": "9007199254.740993001",
+    "ether": "9.007199254740993001"
+  }
+}

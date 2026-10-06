@@ -1,0 +1,34 @@
+import { act, renderHook } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { useAbiDescription } from "./useAbiDescription.js";
+import { describeEvmAbi } from "../native/client.js";
+vi.mock("../native/client.js", () => ({ describeEvmAbi: vi.fn() }));
+beforeEach(() => { vi.useFakeTimers(); vi.clearAllMocks(); });
+afterEach(() => vi.useRealTimers());
+const tick = () => act(async () => { await vi.advanceTimersByTimeAsync(200); });
+it("hides stale signatures immediately and ignores a late ABI reply after edits", async () => {
+  let finish;
+  describeEvmAbi.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  const { result, rerender } = renderHook(({ abi }) => useAbiDescription(abi), { initialProps: { abi: "old" } });
+  await tick();
+  describeEvmAbi.mockResolvedValueOnce({ functions: [{ signature: "new()" }], events: [] });
+  rerender({ abi: "new" });
+  expect(result.current.description.functions).toEqual([]);
+  expect(result.current.loading).toBe(true);
+  await tick();
+  await act(async () => finish({ functions: [{ signature: "old()" }], events: [] }));
+  expect(result.current.description.functions[0].signature).toBe("new()");
+});
+it("keeps parsing failures visible and releases timers and pending views on close", async () => {
+  describeEvmAbi.mockRejectedValueOnce(new Error("invalid ABI"));
+  const { result, rerender, unmount } = renderHook(({ abi }) => useAbiDescription(abi), { initialProps: { abi: "bad" } });
+  await tick();
+  expect(result.current.error).toBe("invalid ABI");
+  expect(result.current.description.events).toEqual([]);
+  expect(result.current.loading).toBe(false);
+  rerender({ abi: "" });
+  expect(result.current.error).toBe("");
+  rerender({ abi: "next" }); unmount();
+  await tick();
+  expect(describeEvmAbi).toHaveBeenCalledTimes(1);
+});

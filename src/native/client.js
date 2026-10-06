@@ -10,7 +10,7 @@ let protocolReady;
 export async function assertNativeProtocol() {
   if (!protocolReady) {
     protocolReady = invoke("handshake").then((reply) => {
-      if (reply.protocol !== 9 || reply.core !== "blockchainkit-native-core") {
+      if (reply.protocol !== 10 || reply.core !== "blockchainkit-native-core") {
         throw new Error("Native Core protocol mismatch. Restart with matching application files.");
       }
       return reply;
@@ -343,4 +343,11 @@ export function getSolanaReadBatch(operationId) {
 }
 export function watchSolanaReadBatch({ operationId, ...options }) {
   return watchSnapshot({ ...options, query: () => getSolanaReadBatch(operationId) });
+}
+
+export function describeEvmAbi(abi) {
+  return nativeInvoke("describe_evm_abi", { request: { abi: typeof abi === "string" ? abi : JSON.stringify(abi) } });
+}
+export function convertEvmUnits(value, unit) {
+  return nativeInvoke("convert_evm_units", { request: { value, unit } });
 }
