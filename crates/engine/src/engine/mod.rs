@@ -6,6 +6,7 @@ mod batches;
 mod connections;
 mod executor;
 mod explorer;
+mod finite;
 mod observations;
 mod preparations;
 mod read_batches;
@@ -110,6 +111,7 @@ pub struct StartRequest {
 pub struct ExternalServices {
     pub transactions: Option<Arc<dyn crate::ports::transactions::TransactionPort>>,
     pub explorer: Option<Arc<dyn crate::ports::explorer::ExplorerPort>>,
+    pub solana: Option<Arc<dyn crate::ports::solana::SolanaFactory>>,
 }
 
 struct Inner {
@@ -126,6 +128,7 @@ struct Inner {
     jobs: Mutex<Vec<tokio::task::JoinHandle<()>>>,
     transactions: Option<Arc<dyn crate::ports::transactions::TransactionPort>>,
     explorer: Option<Arc<dyn crate::ports::explorer::ExplorerPort>>,
+    solana: Option<Arc<dyn crate::ports::solana::SolanaFactory>>,
     write_runtime: Mutex<HashMap<OperationId, writes::WriteRuntime>>,
     write_gate: Mutex<()>,
     observation_gate: Mutex<()>,
@@ -213,6 +216,7 @@ impl Engine {
             ExternalServices {
                 transactions,
                 explorer: None,
+                solana: None,
             },
             config,
         )
@@ -291,6 +295,7 @@ impl Engine {
                 jobs: Mutex::new(Vec::new()),
                 transactions: services.transactions,
                 explorer: services.explorer,
+                solana: services.solana,
                 write_runtime: Mutex::new(HashMap::new()),
                 write_gate: Mutex::new(()),
                 observation_gate: Mutex::new(()),
@@ -604,6 +609,12 @@ impl Engine {
         {
             return self.stop_observation(op).await;
         }
+        if record
+            .as_ref()
+            .is_some_and(crate::domain::solana::is_solana_batch)
+        {
+            return self.cancel_solana_batch(op).await;
+        }
         self.cancel_single(op).await
     }
 
@@ -766,3 +777,5 @@ fn scenario_label(scenario: &Scenario) -> &'static str {
         Scenario::Hang { .. } => "hang",
     }
 }
+
+mod solana;

@@ -6,3 +6,5 @@ pub mod credentials;
 pub mod explorer;
 pub mod records;
 pub mod transactions;
+
+pub mod solana;

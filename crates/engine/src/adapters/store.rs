@@ -32,7 +32,7 @@ use crate::ports::records::{
 };
 
 /// Current schema version. Bump only with a migration step in [`migrate`].
-const SCHEMA_VERSION: i64 = 9;
+const SCHEMA_VERSION: i64 = 10;
 const MAX_MANAGED_ARTIFACT_BYTES: u64 = 16 * 1024 * 1024;
 
 const SCHEMA_V1: &str = "
@@ -289,6 +289,7 @@ fn record_from_row(row: RecordRow) -> Result<OperationRecord, StorageError> {
         "fake" => AdapterKind::Fake,
         "json_rpc" => AdapterKind::JsonRpc,
         "explorer" => AdapterKind::Explorer,
+        "solana" => AdapterKind::Solana,
         other => {
             return Err(StorageError::InvalidData {
                 reason: format!("unknown adapter kind '{other}'"),

@@ -4,7 +4,7 @@
 
 状态：IN_PROGRESS。此前“生产迁移完成”结论已由审计撤回。
 
-EVM 读取、会话写入、固定读写 Batch、Observation 和任务中心已接 Native；M03f 报价记录与 RPC 证据已完成 CLI/离线切片。Native 会话连接凭据和 Explorer V2 的 CLI/离线切片已完成；Solana、旧密钥工具、CI 和平台验证仍待后续阶段。
+EVM 读取、会话写入、固定读写 Batch、Observation 和任务中心已接 Native；M03f 报价记录与 RPC 证据已完成 CLI/离线切片。Native 会话连接凭据和 Explorer V2 的 CLI/离线切片已完成；Solana 余额读取也已接 Native；旧密钥工具、CI 和平台验证仍待后续阶段。
 
 当前阶段、验收和提交证据以 docs/plan/implementation-map.md 为准。下列 2026-09-19 清单是历史迁移声明，不作为本轮验收通过证据。
 
@@ -36,7 +36,11 @@ M04a/M04b 当前切片：公开 RPC 配置与 Native 会话凭据分离，绑定
 
 M04a/M04b 验证：Rust 完整 152 passed / 0 failed / 6 ignored，最终相关切片 24 项复验；前端完整 21 文件/61 项；fmt/clippy(-D warnings)/lint/build/Tauri check 通过。覆盖第三方协议、精确数量、取消/晚到/恢复/容量、会话凭据与回显扫描、v8 准备关联迁移、跨语言 fixtures、草稿清理与切换链后的迟到结果拒绝。未使用真实 API 或链，packaged GUI 仍待 M06 核验；既有大 chunk 提示保留。
 
-剩余：独立 Solana HTTP/genesis 身份/SOL-SPL 余额、旧密钥工具、CI Rust gates 和 packaged GUI 核验。M03 的 CLI/离线切片完成，M04 IN_PROGRESS；整体迁移仍 IN_PROGRESS。
+M04c：现有 Solana SOL/SPL/Token-2022 余额入口已改为独立 Native HTTP/Domain/Port 与持久化父/子读取批次。完整 genesis 与 confirmed commitment 固定，mint 先核验 program/初始化/精度，再核验账户归属、数量与 slot；未知/缺失/超限明确失败。u64 lamports/slot 与有界 u128 token sum 通过 IPC 精确字符串展示，不使用 EVM identity 字段；各读独立 slot，不宣称原子快照或可转出余额。Native 调度/取消/timeout、晚到结果、process-crash/claim recovery、幂等重建、会话绑定和编码回显保护均已接。删除 JS providerFactory/balanceService。
+
+M04c 验证：完整 Rust 169 passed / 0 failed / 7 ignored（6 个 crash fixtures 由父测试执行）；前端完整 24 文件/69 项；fmt/clippy/lint/build/Tauri check --offline --locked 通过。IPC v9/schema v10 保留 v1–v9，增加共享 Solana fixture 与 v9 Explorer 迁移回归。仅离线 mock/loopback，无真实链或 packaged GUI 核验。
+
+剩余：M05 旧密钥/虚荣地址入口、JS SDK 权威调用/依赖收尾，M06 CI Rust gates 和 packaged GUI 核验。M04 现有入口的 CLI/离线切片完成，M05 READY；整体迁移仍 IN_PROGRESS。Solana 更广泛的诊断/观察/签名属于后续能力，不能从余额切片推断已完成。
 
 ## 2026-09-19 历史迁移声明
 

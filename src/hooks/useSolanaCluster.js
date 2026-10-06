@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { SOLANA_CLUSTER_OPTIONS } from "../config/chainRegistry";
+import { SOLANA_CLUSTER_OPTIONS, getSolanaClusterByKey } from "../config/chainRegistry";
 import { useAppSettings } from "../state/AppSettingsContext";
 
 export function useSolanaCluster() {
@@ -31,7 +31,8 @@ export function useSolanaCluster() {
 
   return {
     clusterKey,
-    rpc,
+    rpc: settings.getResolvedSolanaRpc(clusterKey, rpc),
+    genesisHash: getSolanaClusterByKey(clusterKey).genesisHash,
     clusterOptions: SOLANA_CLUSTER_OPTIONS,
     onChangeCluster,
     onChangeRpc,

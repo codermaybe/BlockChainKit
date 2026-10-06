@@ -98,6 +98,7 @@ pub enum AdapterKind {
     Fake,
     JsonRpc,
     Explorer,
+    Solana,
 }
 
 impl AdapterKind {
@@ -106,6 +107,7 @@ impl AdapterKind {
             AdapterKind::Fake => "fake",
             AdapterKind::JsonRpc => "json_rpc",
             AdapterKind::Explorer => "explorer",
+            AdapterKind::Solana => "solana",
         }
     }
 }
@@ -202,6 +204,7 @@ pub enum ReadKind {
     Observation,
     WritePreparation,
     Explorer,
+    Solana,
 }
 
 impl ReadKind {
@@ -216,6 +219,7 @@ impl ReadKind {
             ReadKind::Observation => "observation",
             ReadKind::WritePreparation => "write_preparation",
             ReadKind::Explorer => "explorer",
+            ReadKind::Solana => "solana",
         }
     }
 }

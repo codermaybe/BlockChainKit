@@ -1,0 +1,8 @@
+{
+  "request_id": "solana-batch-fixture",
+  "endpoint": "https://solana.example/{credential}",
+  "expected_genesis_hash": "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG",
+  "addresses": ["11111111111111111111111111111111"],
+  "asset": { "kind": "spl", "mint": "So11111111111111111111111111111111111111112" },
+  "concurrency": 2
+}

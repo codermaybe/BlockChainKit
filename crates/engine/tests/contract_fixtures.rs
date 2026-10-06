@@ -305,3 +305,31 @@ fn connection_status_fixture_cannot_carry_secret_material_or_session_references(
         .unwrap(),
     );
 }
+
+#[test]
+fn solana_batch_fixture_preserves_full_genesis_and_solana_native_asset_semantics() {
+    use engine::domain::solana::{SolanaAsset, StartSolanaBatchRequest};
+    let request = StartSolanaBatchRequest {
+        request_id: "solana-batch-fixture".into(),
+        endpoint: "https://solana.example/{credential}".into(),
+        expected_genesis_hash: "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG".into(),
+        addresses: vec!["11111111111111111111111111111111".into()],
+        asset: SolanaAsset::Spl {
+            mint: "So11111111111111111111111111111111111111112".into(),
+        },
+        concurrency: 2,
+    };
+    assert_matches_fixture(
+        "solana-batch-start.json",
+        serde_json::to_value(&request).unwrap(),
+    );
+    let plan = request.validate(request.endpoint.clone()).unwrap();
+    assert_eq!(plan.commitment, "confirmed");
+    assert_eq!(plan.children.len(), 2);
+    assert!(
+        serde_json::to_value(plan)
+            .unwrap()
+            .get("expected_network")
+            .is_none()
+    );
+}

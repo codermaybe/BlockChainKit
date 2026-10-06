@@ -9,6 +9,7 @@ use std::sync::Arc;
 use engine::adapters::credentials::SessionCredentialVault;
 use engine::adapters::explorer::EtherscanExplorer;
 use engine::adapters::factory::DefaultChainFactory;
+use engine::adapters::solana::HttpSolanaFactory;
 use engine::adapters::store::SqliteStore;
 use engine::adapters::transactions::EvmTransactions;
 use engine::domain::batch::PrepareBatchRequest;
@@ -20,6 +21,7 @@ use engine::domain::explorer::StartExplorerRequest;
 use engine::domain::observation::{ResumeObservationRequest, StartObservationRequest};
 use engine::domain::operation::OperationId;
 use engine::domain::read_batch::StartReadBatchRequest;
+use engine::domain::solana::StartSolanaBatchRequest;
 use engine::domain::write::{ExecuteWriteRequest, PrepareWriteRequest, SessionIdentity};
 use engine::engine::{Engine, EngineConfig, ExternalServices};
 use engine::interface::{
@@ -51,6 +53,7 @@ pub fn run() -> tauri::Result<()> {
                     Arc::new(SessionCredentialVault::bounded(128, 16 * 1024)),
                     ExternalServices {
                         explorer: Some(Arc::new(EtherscanExplorer)),
+                        solana: Some(Arc::new(HttpSolanaFactory)),
                         transactions: Some(Arc::new(EvmTransactions::new(
                             config.read_timeout,
                             config.max_response_bytes,
@@ -95,6 +98,8 @@ pub fn run() -> tauri::Result<()> {
             bind_connection_credential,
             forget_connection_credential,
             start_explorer_read,
+            start_solana_read_batch,
+            get_solana_read_batch,
             import_connection_credential,
             revoke_connection_credential,
             start_account_inspection,
@@ -443,4 +448,29 @@ async fn start_explorer_read(
         .await
         .map(|record| interface::operation_dto(&record))
         .map_err(structured_to_dto)
+}
+
+#[tauri::command]
+async fn start_solana_read_batch(
+    state: tauri::State<'_, AppState>,
+    request: StartSolanaBatchRequest,
+) -> Result<interface::SolanaBatchDto, ErrorDto> {
+    let batch = state
+        .engine
+        .start_solana_batch(request)
+        .await
+        .map_err(structured_to_dto)?;
+    interface::solana_batch_dto(&batch).map_err(structured_to_dto)
+}
+#[tauri::command]
+async fn get_solana_read_batch(
+    state: tauri::State<'_, AppState>,
+    operation_id: i64,
+) -> Result<interface::SolanaBatchDto, ErrorDto> {
+    let batch = state
+        .engine
+        .get_solana_batch(OperationId(operation_id))
+        .await
+        .map_err(structured_to_dto)?;
+    interface::solana_batch_dto(&batch).map_err(structured_to_dto)
 }

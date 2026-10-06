@@ -718,6 +718,19 @@ pub(super) fn public_input_conflicts(
             secrets
                 .iter()
                 .any(|secret| !secret.is_empty() && text.contains(secret))
+                || secrets.iter().any(|secret| {
+                    !secret.is_empty()
+                        && (hex::decode(text.strip_prefix("0x").unwrap_or(text))
+                            .ok()
+                            .and_then(|bytes| String::from_utf8(bytes).ok())
+                            .is_some_and(|decoded| decoded.contains(secret))
+                            || (text.len() <= 128
+                                && bs58::decode(text)
+                                    .into_vec()
+                                    .ok()
+                                    .and_then(|bytes| String::from_utf8(bytes).ok())
+                                    .is_some_and(|decoded| decoded.contains(secret))))
+                })
                 || serde_json::from_str::<serde_json::Value>(text)
                     .is_ok_and(|nested| public_input_conflicts(&nested, secrets, depth + 1))
         }

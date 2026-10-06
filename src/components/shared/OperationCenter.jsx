@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { Alert, Button, Descriptions, Space, Table, Tag, Typography } from "antd";
 import { cancelOperation, getTracePage, watchOperationPage } from "../../native/client.js";
 import { useI18n } from "../../lib/i18n.jsx";
+import SolanaReadBatchPanel from "./SolanaReadBatchPanel.jsx";
+import { getSolanaReadBatch } from "../../native/client.js";
 import WriteOperationPanel from "./WriteOperationPanel.jsx";
 import BatchOperationPanel from "./BatchOperationPanel.jsx";
 import ReadBatchOperationPanel from "./ReadBatchOperationPanel.jsx";
@@ -15,6 +17,8 @@ const json = (value) => JSON.stringify(value, null, 2);
 
 function operationLabel(record) {
   const plan = record.plan_snapshot;
+  if (plan.kind === "solana_read_batch") return "Solana Read Batch";
+  if (plan.kind === "solana_read") return `Solana ${plan.read.kind}`;
   if (plan.kind === "explorer_read") return `Explorer ${plan.query.kind}`;
   if (plan.kind === "evm_write_preparation") return "EVM Write Preparation";
   if (plan.kind === "evm_write_batch") return "EVM Batch";
@@ -93,16 +97,17 @@ function OperationDetail({ operation, onChange, onContinuation, active, zh }) {
   };
 
   const isObservation = operation.plan_snapshot.kind === "evm_log_observation";
+  const isSolana = operation.plan_snapshot.kind === "solana_read_batch";
   const isReadBatch = operation.plan_snapshot.kind === "evm_read_batch";
-  const isBatch = isReadBatch || operation.plan_snapshot.kind === "evm_write_batch";
+  const isBatch = isSolana || isReadBatch || operation.plan_snapshot.kind === "evm_write_batch";
   const [batch, setBatch] = useState(null);
   useEffect(() => {
     if (!active || (!isBatch && !isObservation)) return;
     let closed = false;
-    const query = isObservation ? getEvmObservation : isReadBatch ? getEvmReadBatch : getEvmWriteBatch;
+    const query = isSolana ? getSolanaReadBatch : isObservation ? getEvmObservation : isReadBatch ? getEvmReadBatch : getEvmWriteBatch;
     void query(operation.id).then((next) => { if (!closed) setBatch(next); }).catch((cause) => { if (!closed) setNotice(cause.message); });
     return () => { closed = true; };
-  }, [active, isBatch, isReadBatch, isObservation, operation.id]);
+  }, [active, isBatch, isReadBatch, isObservation, isSolana, operation.id]);
   const [busy, setBusy] = useState(false);
   const [traceCursor, setTraceCursor] = useState(null);
   const [trace, setTrace] = useState(null);
@@ -137,7 +142,7 @@ function OperationDetail({ operation, onChange, onContinuation, active, zh }) {
     {!isBatch && !isObservation && CANCELLABLE.has(operation.state) && <Button loading={busy} onClick={cancel}>{zh ? "取消任务" : "Cancel task"}</Button>}
     {preparedReference && <Button loading={busy} onClick={openPrepared}>{zh ? "查看固定写计划" : "View frozen write plan"} #{preparedReference.operation_id}</Button>}
     {notice && <Alert title={notice} type="info" showIcon />}
-    {isObservation ? (batch && <ObservationOperationPanel key={operation.id} observation={batch} active={active} onContinuation={onContinuation} />) : isBatch ? (batch && (isReadBatch ? <ReadBatchOperationPanel key={operation.id} batch={batch} active={active} /> : <BatchOperationPanel key={operation.id} batch={batch} active={active} />)) : operation.effect_class === "broadcast" && operation.plan_snapshot.transaction
+    {isObservation ? (batch && <ObservationOperationPanel key={operation.id} observation={batch} active={active} onContinuation={onContinuation} />) : isBatch ? (batch && (isSolana ? <SolanaReadBatchPanel key={operation.id} batch={batch} active={active} /> : isReadBatch ? <ReadBatchOperationPanel key={operation.id} batch={batch} active={active} /> : <BatchOperationPanel key={operation.id} batch={batch} active={active} />)) : operation.effect_class === "broadcast" && operation.plan_snapshot.transaction
       ? <WriteOperationPanel operation={operation} onChange={onChange} active={active} />
       : <>
         {operation.error && <Alert type="error" title={operation.error.message} description={json(operation.error)} />}

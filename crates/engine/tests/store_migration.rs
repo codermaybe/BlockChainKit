@@ -79,7 +79,7 @@ async fn newer_schema_is_refused_never_downgraded() {
     match refusal {
         Err(StorageError::SchemaTooNew { found, supported }) => {
             assert_eq!(found, 99);
-            assert_eq!(supported, 9);
+            assert_eq!(supported, 10);
         }
         other => panic!("expected SchemaTooNew, got {other:?}"),
     }
@@ -119,7 +119,7 @@ async fn version_two_records_survive_the_write_lifecycle_migration() {
             |row| row.get(0),
         )
         .unwrap();
-    assert_eq!(version, "9");
+    assert_eq!(version, "10");
 }
 
 #[tokio::test]
@@ -149,7 +149,7 @@ async fn version_three_migration_preserves_write_results_claims_and_nonce_owners
             |row| row.get::<_, String>(0)
         )
         .unwrap(),
-        "9"
+        "10"
     );
     assert_eq!(conn.query_row("SELECT operation_id FROM nonce_claim WHERE chain_id = '1' AND address = 'sender' AND nonce = '7'", [], |row| row.get::<_, i64>(0)).unwrap(), 7);
 }
@@ -328,7 +328,7 @@ async fn version_six_read_result_trace_and_request_claim_survive_observation_mig
             |r| r.get::<_, String>(0)
         )
         .unwrap(),
-        "9"
+        "10"
     );
 }
 
@@ -403,7 +403,7 @@ async fn version_seven_dormant_observation_and_checkpoint_survive_preparation_mi
             |r| r.get::<_, String>(0)
         )
         .unwrap(),
-        "9"
+        "10"
     );
 }
 
@@ -498,5 +498,92 @@ async fn version_eight_preserves_preparation_results_frozen_links_and_claims() {
             .entries
             .len(),
         1
+    );
+}
+
+#[tokio::test]
+async fn version_nine_explorer_results_traces_and_claims_survive_solana_migration() {
+    use engine::domain::{
+        operation::{AdapterKind, EffectClass, OperationState, ReadKind, ReadResult},
+        trace::TraceKind,
+    };
+    use engine::ports::records::{ClaimRequest, NewEntry, RecordPatchFields};
+    use serde_json::json;
+    let dir = TempDir::new("store-v9-explorer");
+    let store = open_store(dir.path()).await;
+    let record = store
+        .claim_and_create(ClaimRequest {
+            now_ms: 1,
+            request_id: "v9-explorer".into(),
+            plan_digest: "digest".into(),
+            plan_snapshot: json!({"kind":"explorer_read","query":{"kind":"balance"}}),
+            adapter_kind: AdapterKind::Explorer,
+            effect_class: EffectClass::Read,
+            source_operation_id: None,
+            first_entries: vec![NewEntry::new(
+                1,
+                TraceKind::ApiRequest,
+                json!({"source":"explorer"}),
+            )],
+        })
+        .await
+        .unwrap()
+        .record;
+    store
+        .commit_transition(
+            record.id,
+            OperationState::Prepared,
+            OperationState::Running,
+            RecordPatchFields::default(),
+            vec![],
+        )
+        .await
+        .unwrap();
+    let record = store
+        .commit_transition(
+            record.id,
+            OperationState::Running,
+            OperationState::Succeeded,
+            RecordPatchFields {
+                result: Some(ReadResult {
+                    kind: ReadKind::Explorer,
+                    value: json!({"kind":"balance","amount":"184467440737095516170"}).to_string(),
+                    raw_size: 42,
+                    artifact: None,
+                }),
+                ..Default::default()
+            },
+            vec![NewEntry::new(
+                2,
+                TraceKind::ApiResponse,
+                json!({"raw_size":42}),
+            )],
+        )
+        .await
+        .unwrap()
+        .record;
+    drop(store);
+    let conn = rusqlite::Connection::open(dir.path().join("records.db")).unwrap();
+    conn.execute("UPDATE meta SET value='9' WHERE key='schema_version'", [])
+        .unwrap();
+    drop(conn);
+    let store = open_store(dir.path()).await;
+    assert_eq!(
+        store
+            .get_by_request_id("v9-explorer")
+            .await
+            .unwrap()
+            .unwrap(),
+        record
+    );
+    assert_eq!(
+        store
+            .trace_page(record.id, None, 10)
+            .await
+            .unwrap()
+            .unwrap()
+            .entries
+            .len(),
+        2
     );
 }

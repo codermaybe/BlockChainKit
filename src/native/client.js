@@ -10,7 +10,7 @@ let protocolReady;
 export async function assertNativeProtocol() {
   if (!protocolReady) {
     protocolReady = invoke("handshake").then((reply) => {
-      if (reply.protocol !== 8 || reply.core !== "blockchainkit-native-core") {
+      if (reply.protocol !== 9 || reply.core !== "blockchainkit-native-core") {
         throw new Error("Native Core protocol mismatch. Restart with matching application files.");
       }
       return reply;
@@ -333,4 +333,14 @@ export function forgetConnectionCredential(profile) {
 }
 export function startExplorerRead({ endpoint, chainId, address, query, requestId = globalThis.crypto.randomUUID() }) {
   return nativeInvoke("start_explorer_read", { request: { request_id: requestId, endpoint, chain_id: String(chainId), address, query } });
+}
+
+export function startSolanaReadBatch({ endpoint, expectedGenesisHash, addresses, asset = { kind: "sol" }, concurrency = 8, requestId = globalThis.crypto.randomUUID() }) {
+  return nativeInvoke("start_solana_read_batch", { request: { request_id: requestId, endpoint, expected_genesis_hash: expectedGenesisHash, addresses, asset, concurrency } });
+}
+export function getSolanaReadBatch(operationId) {
+  return nativeInvoke("get_solana_read_batch", { operationId });
+}
+export function watchSolanaReadBatch({ operationId, ...options }) {
+  return watchSnapshot({ ...options, query: () => getSolanaReadBatch(operationId) });
 }

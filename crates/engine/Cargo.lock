@@ -873,6 +873,7 @@ dependencies = [
  "alloy-signer",
  "alloy-signer-local",
  "async-trait",
+ "bs58",
  "hex",
  "reqwest",
  "rusqlite",

@@ -16,6 +16,7 @@ export default function ChainRpcSelector({
   disabled = false,
   chainLabel,
   rpcLabel,
+  family = "evm_rpc",
 }) {
   const { t } = useI18n();
 
@@ -33,8 +34,8 @@ export default function ChainRpcSelector({
       </div>
       <div className="space-y-2 lg:col-span-2">
         <Text strong>{rpcLabel || t("chainRpc.rpc")}</Text>
-        <PublicRpcEditor key={`${chainKey}:${rpc}`} value={rpc} onSave={onChangeRpc} placeholder={t("chainRpc.placeholder")} disabled={disabled} />
-        {rpc?.includes("{credential}") && <ConnectionCredentialControl key={`credential:${rpc}`} family="evm_rpc" endpoint={rpc} />}
+        <PublicRpcEditor key={`${chainKey}:${rpc}`} family={family} value={rpc} onSave={onChangeRpc} placeholder={t("chainRpc.placeholder")} disabled={disabled} />
+        {rpc?.includes("{credential}") && <ConnectionCredentialControl key={`credential:${rpc}`} family={family} endpoint={rpc} />}
       </div>
     </div>
   );

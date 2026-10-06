@@ -125,6 +125,7 @@ export default function GlobalSettingsDrawer({ open, onClose }) {
             placeholder={t("settings.pickSolana")}
           />
           <PublicRpcEditor key={`${editingSolanaCluster}:${solanaOverrideValue}`} family="solana_rpc" value={solanaOverrideValue} onSave={(value) => settings.setSolanaRpcOverride(editingSolanaCluster, value)} />
+          {open && solanaResolvedRpc.includes("{credential}") && <ConnectionCredentialControl key={solanaResolvedRpc} family="solana_rpc" endpoint={solanaResolvedRpc} />}
           <Text type="secondary" className="!text-xs">
             {t("settings.activeRpc")}: {solanaResolvedRpc}
           </Text>

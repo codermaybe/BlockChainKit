@@ -17,7 +17,7 @@ use crate::engine::{CancelOutcome, EngineEvent, StartRequest};
 /// Exact protocol handshake between bundled Interaction Layer and Native
 /// Core (architecture-plan B14): versions must match exactly; there is no
 /// compatibility matrix.
-pub const PROTOCOL_VERSION: u32 = 8;
+pub const PROTOCOL_VERSION: u32 = 9;
 pub const CORE_IDENTITY: &str = "blockchainkit-native-core";
 pub const CAPABILITY_ACCOUNT_INSPECTION: &str = "account-inspection";
 
@@ -42,6 +42,7 @@ pub fn handshake() -> HandshakeDto {
             "evm-write-preparation".into(),
             "connection-credentials".into(),
             "explorer-read".into(),
+            "solana-read-batch".into(),
         ],
     }
 }
@@ -425,6 +426,7 @@ fn read_result_dto(result: &ReadResult) -> ReadResultDto {
             ReadKind::Observation => "observation",
             ReadKind::WritePreparation => "write_preparation",
             ReadKind::Explorer => "explorer",
+            ReadKind::Solana => "solana",
         }
         .to_string(),
         value: result.value.clone(),
@@ -545,5 +547,120 @@ pub fn observation_dto(record: &OperationRecord) -> Result<ObservationDto, Struc
     Ok(ObservationDto {
         operation: operation_dto(record),
         checkpoint,
+    })
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SolanaBalanceRowDto {
+    pub operation_id: i64,
+    pub address: String,
+    pub state: String,
+    pub raw_value: Option<String>,
+    pub display_value: Option<String>,
+    pub slot: Option<String>,
+    pub genesis_hash: Option<String>,
+    pub account_count: Option<u32>,
+    pub program: Option<crate::domain::solana::TokenProgram>,
+    pub error: Option<ErrorDto>,
+}
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SolanaBatchDto {
+    pub operation: OperationDto,
+    pub children: Vec<OperationDto>,
+    pub metadata: Option<crate::domain::solana::MintMetadata>,
+    pub rows: Vec<SolanaBalanceRowDto>,
+    pub observed_genesis_hash: Option<String>,
+}
+pub fn solana_batch_dto(
+    batch: &crate::domain::batch::BatchRecord,
+) -> Result<SolanaBatchDto, StructuredError> {
+    use crate::domain::{
+        read_batch::format_units,
+        solana::{SolanaAsset, SolanaBatchPlan, SolanaReadValue},
+    };
+    let plan: SolanaBatchPlan = serde_json::from_value(batch.operation.plan_snapshot.clone())
+        .map_err(|_| {
+            crate::domain::error::invalid_request("Solana batch projection has an invalid plan")
+        })?;
+    let value = |child: &OperationRecord| -> Result<Option<SolanaReadValue>, StructuredError> {
+        if child.state != OperationState::Succeeded {
+            return Ok(None);
+        }
+        let result = child
+            .result
+            .as_ref()
+            .filter(|result| result.kind == ReadKind::Solana)
+            .ok_or_else(|| {
+                crate::domain::error::invalid_request("completed Solana read has no typed result")
+            })?;
+        serde_json::from_str(&result.value)
+            .map(Some)
+            .map_err(|_| crate::domain::error::invalid_request("Solana result cannot be decoded"))
+    };
+    let offset = usize::from(matches!(plan.asset, SolanaAsset::Spl { .. }));
+    let metadata = if offset == 1 {
+        match batch.children.first().map(value).transpose()?.flatten() {
+            Some(SolanaReadValue::Mint { metadata, .. }) => Some(metadata),
+            _ => None,
+        }
+    } else {
+        None
+    };
+    let rows = plan
+        .addresses
+        .iter()
+        .zip(batch.children.iter().skip(offset))
+        .map(|(address, child)| {
+            let balance = value(child)?;
+            let mut row = SolanaBalanceRowDto {
+                operation_id: child.id.0,
+                address: address.clone(),
+                state: child.state.as_str().into(),
+                raw_value: None,
+                display_value: None,
+                slot: None,
+                genesis_hash: None,
+                account_count: None,
+                program: None,
+                error: child.error.as_ref().map(ErrorDto::from_structured),
+            };
+            if let Some(SolanaReadValue::Balance {
+                genesis_hash,
+                slot,
+                amount,
+                decimals,
+                account_count,
+                program,
+            }) = balance
+            {
+                row.display_value = format_units(&amount, decimals);
+                row.raw_value = Some(amount);
+                row.slot = Some(slot);
+                row.genesis_hash = Some(genesis_hash);
+                row.account_count = account_count;
+                row.program = program;
+            }
+            Ok(row)
+        })
+        .collect::<Result<Vec<_>, StructuredError>>()?;
+    let observed_genesis_hash = rows
+        .iter()
+        .find_map(|row| row.genesis_hash.clone())
+        .or_else(|| {
+            batch
+                .children
+                .first()
+                .and_then(|child| value(child).ok().flatten())
+                .map(|result| match result {
+                    SolanaReadValue::Mint { genesis_hash, .. }
+                    | SolanaReadValue::Balance { genesis_hash, .. } => genesis_hash,
+                })
+        });
+    Ok(SolanaBatchDto {
+        operation: operation_dto(&batch.operation),
+        children: batch.children.iter().map(operation_dto).collect(),
+        metadata,
+        rows,
+        observed_genesis_hash,
     })
 }

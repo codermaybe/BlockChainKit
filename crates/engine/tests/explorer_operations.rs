@@ -118,6 +118,7 @@ async fn open(dir: &TempDir, port: Arc<dyn ExplorerPort>, config: EngineConfig) 
         ExternalServices {
             transactions: None,
             explorer: Some(port),
+            solana: None,
         },
         config,
     )

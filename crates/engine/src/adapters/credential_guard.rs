@@ -33,6 +33,12 @@ impl CredentialGuard {
                         .ok()
                         .and_then(|bytes| String::from_utf8(bytes).ok())
                         .is_some_and(|decoded| contains_secret(&decoded))
+                    || (text.len() <= 128
+                        && bs58::decode(text)
+                            .into_vec()
+                            .ok()
+                            .and_then(|bytes| String::from_utf8(bytes).ok())
+                            .is_some_and(|decoded| contains_secret(&decoded)))
                     || (!text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit()) && {
                         let decimal = text.trim_start_matches('0');
                         self.quantity_conflicts_with_credential(

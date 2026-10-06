@@ -6,8 +6,8 @@ use crate::{
         error::{ErrorCode, StructuredError, error, invalid_request},
         explorer::{ExplorerPlan, StartExplorerRequest},
         operation::{
-            AdapterKind, EffectClass, OperationId, OperationRecord, OperationState, ReadKind,
-            ReadResult, Transition, advance,
+            AdapterKind, EffectClass, OperationId, OperationRecord, ReadKind, ReadResult,
+            Transition,
         },
         plan::digest_hex,
         trace::TraceKind,
@@ -99,7 +99,7 @@ impl Engine {
         let permit = self.inner.execution_slots.clone().try_acquire_owned().ok();
         if permit.is_none() || self.inner.explorer.is_none() {
             if self
-                .explorer_commit(op, Transition::Start, RecordPatchFields::default(), vec![])
+                .finite_transition(op, Transition::Start, RecordPatchFields::default(), vec![])
                 .await?
             {
                 let failure = error(
@@ -111,7 +111,7 @@ impl Engine {
                     },
                     json!({"limit": self.config.max_concurrent_operations}),
                 );
-                self.explorer_commit(
+                self.finite_transition(
                     op,
                     Transition::Fail,
                     RecordPatchFields {
@@ -148,56 +148,6 @@ impl Engine {
         .await;
         Ok(claimed.record)
     }
-    async fn explorer_commit(
-        &self,
-        op: OperationId,
-        transition: Transition,
-        fields: RecordPatchFields,
-        entries: Vec<NewEntry>,
-    ) -> Result<bool, StructuredError> {
-        for _ in 0..4 {
-            let current = self
-                .inner
-                .store
-                .get_record(op)
-                .await
-                .map_err(storage_error)?
-                .ok_or_else(|| invalid_request("Explorer operation disappeared"))?;
-            if current.state.is_terminal() {
-                return Ok(false);
-            }
-            if transition == Transition::Start && current.state != OperationState::Prepared {
-                return Ok(false);
-            }
-            let target = advance(current.state, transition)?;
-            let mut entries = entries.clone();
-            if current.state == OperationState::CancelRequested
-                && matches!(transition, Transition::Succeed | Transition::Fail)
-            {
-                entries.push(NewEntry::new(
-                    now_ms(),
-                    TraceKind::CancelRace,
-                    json!({"note":"definite Explorer outcome wins pending cancellation"}),
-                ));
-            }
-            entries.push(NewEntry::new(
-                now_ms(),
-                TraceKind::StateChanged,
-                json!({"from":current.state.as_str(),"to":target.as_str()}),
-            ));
-            let receipt = self
-                .inner
-                .store
-                .commit_transition(op, current.state, target, fields.clone(), entries)
-                .await
-                .map_err(storage_error)?;
-            if receipt.applied {
-                self.publish(op, receipt.last_seq, target);
-                return Ok(true);
-            }
-        }
-        Err(invalid_request("Explorer state guard changed repeatedly"))
-    }
     async fn run_explorer(
         &self,
         op: OperationId,
@@ -206,7 +156,7 @@ impl Engine {
         mut cancel: tokio::sync::watch::Receiver<bool>,
     ) -> Result<(), StructuredError> {
         if !self
-            .explorer_commit(op, Transition::Start, RecordPatchFields::default(), vec![])
+            .finite_transition(op, Transition::Start, RecordPatchFields::default(), vec![])
             .await?
         {
             return Ok(());
@@ -248,7 +198,7 @@ impl Engine {
          _=cancel.changed()=>tokio::time::timeout(self.config.cancel_grace,&mut work).await.ok(),
         };
         let Some(outcome) = outcome else {
-            self.explorer_commit(
+            self.finite_transition(
                 op,
                 Transition::CancelConfirmed,
                 RecordPatchFields::default(),
@@ -291,7 +241,7 @@ impl Engine {
                         json!({"artifact":artifact}),
                     ));
                 }
-                self.explorer_commit(
+                self.finite_transition(
                     op,
                     Transition::Succeed,
                     RecordPatchFields {
@@ -374,7 +324,7 @@ impl Engine {
                         json!({ "artifact": artifact }),
                     ));
                 }
-                self.explorer_commit(
+                self.finite_transition(
                     op,
                     Transition::Fail,
                     RecordPatchFields {
