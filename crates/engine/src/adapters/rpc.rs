@@ -9,67 +9,7 @@ use crate::ports::chain::{
 
 use super::evmjson;
 
-/// Transitional read entry point for legacy views. The execution owner and
-/// transport bounds already live in the core; M03 records these as Finite Operations.
-pub async fn read_json_rpc(
-    endpoint: String,
-    method: String,
-    params: Value,
-) -> Result<Value, crate::domain::error::StructuredError> {
-    use crate::domain::error::{ErrorCode, StructuredError};
-    let method = match method.as_str() {
-        "eth_chainId" => "eth_chainId",
-        "eth_blockNumber" => "eth_blockNumber",
-        "eth_gasPrice" => "eth_gasPrice",
-        "eth_maxPriorityFeePerGas" => "eth_maxPriorityFeePerGas",
-        "eth_getBalance" => "eth_getBalance",
-        "eth_getTransactionCount" => "eth_getTransactionCount",
-        "eth_getBlockByNumber" => "eth_getBlockByNumber",
-        "eth_getBlockByHash" => "eth_getBlockByHash",
-        "eth_getTransactionByHash" => "eth_getTransactionByHash",
-        "eth_getTransactionReceipt" => "eth_getTransactionReceipt",
-        "eth_getLogs" => "eth_getLogs",
-        "eth_call" => "eth_call",
-        "eth_estimateGas" => "eth_estimateGas",
-        "eth_getCode" => "eth_getCode",
-        "eth_getStorageAt" => "eth_getStorageAt",
-        "web3_clientVersion" => "web3_clientVersion",
-        "net_version" => "net_version",
-        _ => {
-            return Err(StructuredError::new(
-                ErrorCode::Unsupported,
-                "RPC read method is unsupported or has an external effect",
-            ));
-        }
-    };
-    if !params.is_array() || params.to_string().len() > 1024 * 1024 {
-        return Err(StructuredError::new(
-            ErrorCode::InvalidRequest,
-            "RPC parameters must be a bounded array",
-        ));
-    }
-    let prepared = crate::domain::plan::prepare_endpoint(&endpoint, None)?;
-    let transport_error = |_| {
-        StructuredError::new(
-            ErrorCode::Transport,
-            "RPC read could not establish a result",
-        )
-    };
-    let chain = JsonRpcChain::build(
-        prepared.raw,
-        prepared.redactions,
-        Duration::from_secs(10),
-        1024 * 1024,
-    )
-    .map_err(transport_error)?;
-    chain
-        .call(method, params)
-        .await
-        .map(|(value, _)| value)
-        .map_err(transport_error)
-}
-
-/// Minimal, exact JSON-RPC Adapter for the Phase 01 methods. Responses are
+/// JSON-RPC adapter for validated EVM reads and the internal write port. Responses are
 /// bounded before decoding. Literal wire evidence is retained only when no
 /// connection credential is active; credentialed responses are parsed in
 /// memory and represented by a fixed safe envelope. No retry, redirect, or
@@ -217,6 +157,40 @@ impl JsonRpcChain {
         "[credential-redacted response body omitted]"
     }
 
+    // Generic JSON results can echo credentials through strings, keys or
+    // typed quantities. Reject collisions before they enter any record;
+    // raw evidence is already a fixed safe envelope for credentialed calls.
+    fn json_conflicts_with_credential(&self, value: &Value) -> bool {
+        let contains_secret = |text: &str| {
+            self.redactions
+                .iter()
+                .any(|secret| !secret.is_empty() && text.contains(secret))
+        };
+        match value {
+            Value::String(text) => {
+                contains_secret(text) || {
+                    let normalized = evmjson::parse_quantity(value).ok();
+                    normalized.is_some_and(|number| {
+                        evmjson::canonical_quantity_hex(text).is_ok_and(|reported| {
+                            self.quantity_conflicts_with_credential(&reported, &number)
+                        })
+                    })
+                }
+            }
+            Value::Number(number) => {
+                let text = number.to_string();
+                contains_secret(&text) || self.quantity_conflicts_with_credential(&text, &text)
+            }
+            Value::Array(values) => values
+                .iter()
+                .any(|item| self.json_conflicts_with_credential(item)),
+            Value::Object(fields) => fields.iter().any(|(key, item)| {
+                contains_secret(key) || self.json_conflicts_with_credential(item)
+            }),
+            _ => false,
+        }
+    }
+
     fn scrub_error(&self, error: ChainCallError) -> ChainCallError {
         if !self.has_credential() {
             return error;
@@ -321,6 +295,11 @@ impl JsonRpcChain {
         if evmjson::canonical_quantity_hex(secret).is_ok_and(|value| value == reported) {
             return true;
         }
+        if evmjson::parse_quantity(&Value::String(secret.clone()))
+            .is_ok_and(|value| value == normalized)
+        {
+            return true;
+        }
         if secret.bytes().all(|byte| byte.is_ascii_digit()) {
             let canonical_decimal = secret.trim_start_matches('0');
             return normalized
@@ -344,6 +323,19 @@ impl ChainPort for JsonRpcChain {
 
     async fn read(&self, call: ReadCall) -> Result<ReadEvidence, ChainCallError> {
         match call {
+            ReadCall::RpcRead { method, params } => {
+                let (result, raw) = self.call(method.as_str(), params).await?;
+                if self.json_conflicts_with_credential(&result) {
+                    return Err(ChainCallError::Malformed {
+                        reason: "credential-active response value was omitted".into(),
+                        raw: self.omitted_body().into(),
+                    });
+                }
+                Ok(ReadEvidence {
+                    value: result.to_string(),
+                    raw,
+                })
+            }
             ReadCall::Balance(address) => {
                 let (result, raw) = self
                     .call("eth_getBalance", json!([address.as_str(), "latest"]))
@@ -385,30 +377,6 @@ impl ChainPort for JsonRpcChain {
                     raw,
                 })
             }
-        }
-    }
-}
-
-#[cfg(test)]
-mod read_boundary_tests {
-    use super::*;
-    #[tokio::test]
-    async fn rejects_effectful_and_unknown_rpc_methods_before_network_access() {
-        for method in [
-            "eth_sendRawTransaction",
-            "eth_sendTransaction",
-            "personal_unlockAccount",
-            "admin_addPeer",
-            "unknown",
-        ] {
-            let error = read_json_rpc(
-                "http://unused.invalid".into(),
-                method.into(),
-                serde_json::json!([]),
-            )
-            .await
-            .unwrap_err();
-            assert_eq!(error.code, crate::domain::error::ErrorCode::Unsupported);
         }
     }
 }

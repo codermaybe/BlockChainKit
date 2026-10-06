@@ -43,6 +43,23 @@ fn handshake_fixture_matches_dto() {
 }
 
 #[test]
+fn generic_rpc_read_fixture_matches_dto_and_validates_into_the_domain() {
+    let wire = json!({
+        "request_id": "rpc-fixture",
+        "adapter": {"kind":"json_rpc", "endpoint":"https://rpc.example", "credential_ref":null},
+        "method": {"kind":"rpc_read", "method":"eth_getBlockByNumber", "params":["latest",true]},
+        "expected_network":"0x1", "source_operation_id":null,
+    });
+    let dto: interface::StartDto = serde_json::from_value(wire.clone()).unwrap();
+    assert_matches_fixture("rpc-start.json", serde_json::to_value(&dto).unwrap());
+    let validated = interface::start_request_from_dto(dto)
+        .method
+        .validate()
+        .unwrap();
+    assert_eq!(validated.rpc_method(), "eth_getBlockByNumber");
+}
+
+#[test]
 fn operation_fixture_matches_dto() {
     let record = OperationRecord {
         id: OperationId(7),

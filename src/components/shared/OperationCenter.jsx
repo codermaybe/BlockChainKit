@@ -9,6 +9,15 @@ const CANCELLABLE = new Set(["prepared", "running", "cancel_requested"]);
 const COLORS = { succeeded: "green", failed: "red", interrupted: "orange", submitted: "gold", indeterminate: "orange" };
 const json = (value) => JSON.stringify(value, null, 2);
 
+function operationLabel(record) {
+  const plan = record.plan_snapshot;
+  if (plan.intent?.kind) return plan.intent.kind;
+  if (typeof plan.method === "string") return plan.method;
+  if (plan.method?.kind) return plan.method.kind;
+  const [kind, detail] = Object.entries(plan.method || {})[0] || [];
+  return kind === "rpc_read" ? detail.method : kind || record.effect_class;
+}
+
 export default function OperationCenter({ active }) {
   const { locale } = useI18n();
   const zh = locale === "zh";
@@ -42,7 +51,7 @@ export default function OperationCenter({ active }) {
     {error && <Alert type="error" showIcon title={error} />}
     <Table rowKey="id" size="small" loading={loading} dataSource={records} pagination={false} scroll={{ x: "max-content" }} columns={[
       { title: "ID", dataIndex: "id" },
-      { title: zh ? "任务" : "Task", render: (_, record) => record.plan_snapshot.intent?.kind || record.plan_snapshot.method?.kind || record.effect_class },
+      { title: zh ? "任务" : "Task", render: (_, record) => operationLabel(record) },
       { title: zh ? "状态" : "State", dataIndex: "state", render: (state) => <Tag color={COLORS[state]}>{state}</Tag> },
       { title: zh ? "更新时间" : "Updated", dataIndex: "updated_at_ms", render: (at) => new Date(at).toLocaleString() },
       { title: zh ? "详情" : "Details", render: (_, record) => <Button onClick={() => setSelectedId(record.id)}>{zh ? "查看" : "View"} #{record.id}</Button> },

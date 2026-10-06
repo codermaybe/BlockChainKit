@@ -1,8 +1,8 @@
 # Native Core 开发计划入口
 
 状态：`IN_PROGRESS`
-当前阶段：M03 — Operation/Batch/Observation（READY）。
-下一动作：接入 Operation Center 的快照重建、诊断与核对结果；推进 Native Batch/Observation 并删除旧写旁路。
+当前阶段：M03 — Operation/Batch/Observation（IN_PROGRESS）。
+已完成 M03a 任务中心与 M03b RPC Finite records；下一动作：不可变 Native Batch 与子记录、有界执行及取消/恢复，再迁移 Observation 并删除旧写旁路。
 
 2026-10-06：用户授权按审计结果继续生产迁移并按阶段创建本地 Git 提交。旧有“迁移 DONE”结论撤回；当前可验证事实和验收条件见 implementation-map.md。
 
@@ -14,7 +14,7 @@
 |---|---|
 | [code-constraints.md](code-constraints.md) | 所有阶段都必须遵守的产品、架构、安全、代码和测试约束 |
 | [implementation-map.md](implementation-map.md) | 阶段顺序、依赖、状态和完成条件 |
-| [phase-01-foundation.md](phase-01-foundation.md) | 当前已解锁阶段的任务、检查项和执行证据 |
+| [migration-status.md](../architecture/native-core/migration-status.md) | 当前可验证的迁移范围；历史完成声明不作为新验收证据 |
 
 架构结论不在这里重新定义。其权威来源依次为：
 

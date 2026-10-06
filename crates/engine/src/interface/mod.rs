@@ -17,7 +17,7 @@ use crate::engine::{CancelOutcome, EngineEvent, StartRequest};
 /// Exact protocol handshake between bundled Interaction Layer and Native
 /// Core (architecture-plan B14): versions must match exactly; there is no
 /// compatibility matrix.
-pub const PROTOCOL_VERSION: u32 = 2;
+pub const PROTOCOL_VERSION: u32 = 3;
 pub const CORE_IDENTITY: &str = "blockchainkit-native-core";
 pub const CAPABILITY_ACCOUNT_INSPECTION: &str = "account-inspection";
 
@@ -35,6 +35,7 @@ pub fn handshake() -> HandshakeDto {
         capabilities: vec![
             CAPABILITY_ACCOUNT_INSPECTION.to_string(),
             "evm-write".into(),
+            "rpc-inspection".into(),
         ],
     }
 }
@@ -46,6 +47,10 @@ pub fn handshake() -> HandshakeDto {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum MethodDto {
+    RpcRead {
+        method: String,
+        params: Value,
+    },
     ChainId,
     Balance {
         address: String,
@@ -196,6 +201,7 @@ pub fn start_request_from_dto(dto: StartDto) -> StartRequest {
         },
     };
     let method = match dto.method {
+        MethodDto::RpcRead { method, params } => RawMethod::RpcRead { method, params },
         MethodDto::ChainId => RawMethod::ChainId,
         MethodDto::Balance { address } => RawMethod::Balance { address },
         MethodDto::TransactionCount { address } => RawMethod::TransactionCount { address },
@@ -324,6 +330,7 @@ fn read_result_dto(result: &ReadResult) -> ReadResultDto {
             ReadKind::TransactionCount => "transaction_count",
             ReadKind::ContractCall => "contract_call",
             ReadKind::Transaction => "transaction",
+            ReadKind::RpcRead => "rpc_read",
         }
         .to_string(),
         value: result.value.clone(),

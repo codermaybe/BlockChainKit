@@ -79,7 +79,7 @@ async fn newer_schema_is_refused_never_downgraded() {
     match refusal {
         Err(StorageError::SchemaTooNew { found, supported }) => {
             assert_eq!(found, 99);
-            assert_eq!(supported, 3);
+            assert_eq!(supported, 4);
         }
         other => panic!("expected SchemaTooNew, got {other:?}"),
     }
@@ -119,7 +119,39 @@ async fn version_two_records_survive_the_write_lifecycle_migration() {
             |row| row.get(0),
         )
         .unwrap();
-    assert_eq!(version, "3");
+    assert_eq!(version, "4");
+}
+
+#[tokio::test]
+async fn version_three_migration_preserves_write_results_claims_and_nonce_ownership() {
+    let dir = TempDir::new("store-v3-rpc");
+    drop(SqliteStore::open(dir.path()).unwrap());
+    let snapshot = serde_json::json!({ "endpoint": "https://rpc.example", "transaction": { "chain_id": "1", "nonce": "7" } });
+    {
+        let conn = rusqlite::Connection::open(dir.path().join("records.db")).unwrap();
+        conn.execute("INSERT INTO operation (id, request_id, plan_digest, plan_snapshot, state, effect_class, adapter_kind, result, created_at, updated_at, last_event_seq) VALUES (7, 'v3-write', 'digest', ?1, 'submitted', 'broadcast', 'json_rpc', ?2, 1, 1, 0)", rusqlite::params![snapshot.to_string(), r#"{"kind":"transaction","value":"0xhash","raw_size":0,"artifact":null}"#]).unwrap();
+        conn.execute_batch("INSERT INTO request_claim (request_id, operation_id, plan_digest, created_at) VALUES ('v3-write', 7, 'digest', 1); INSERT INTO nonce_claim (chain_id, address, nonce, operation_id) VALUES ('1', 'sender', '7', 7); UPDATE meta SET value = '3' WHERE key = 'schema_version';").unwrap();
+    }
+    let store = SqliteStore::open(dir.path()).unwrap();
+    let record = store.get_by_request_id("v3-write").await.unwrap().unwrap();
+    assert_eq!(
+        record.state,
+        engine::domain::operation::OperationState::Submitted
+    );
+    assert_eq!(record.plan_snapshot, snapshot);
+    assert_eq!(record.result.unwrap().value, "0xhash");
+    drop(store);
+    let conn = rusqlite::Connection::open(dir.path().join("records.db")).unwrap();
+    assert_eq!(
+        conn.query_row(
+            "SELECT value FROM meta WHERE key = 'schema_version'",
+            [],
+            |row| row.get::<_, String>(0)
+        )
+        .unwrap(),
+        "4"
+    );
+    assert_eq!(conn.query_row("SELECT operation_id FROM nonce_claim WHERE chain_id = '1' AND address = 'sender' AND nonce = '7'", [], |row| row.get::<_, i64>(0)).unwrap(), 7);
 }
 
 #[tokio::test]

@@ -86,7 +86,6 @@ pub fn run() -> tauri::Result<()> {
             get_operation,
             list_operations,
             get_trace_page,
-            rpc_read,
             send_evm_transaction,
             import_session_identity,
             revoke_session_identity,
@@ -261,20 +260,6 @@ async fn get_trace_page(
         .await
         .map_err(structured_to_dto)?;
     Ok(page.as_ref().map(interface::trace_page_dto))
-}
-
-/// Read-only RPC composition endpoint for queries that are not account
-/// inspections (blocks, fees, logs, and transaction history). It does not
-/// expose credentials and returns only the JSON-RPC result payload.
-#[tauri::command]
-async fn rpc_read(
-    endpoint: String,
-    method: String,
-    params: serde_json::Value,
-) -> Result<serde_json::Value, ErrorDto> {
-    engine::adapters::rpc::read_json_rpc(endpoint, method, params)
-        .await
-        .map_err(structured_to_dto)
 }
 
 #[tauri::command]

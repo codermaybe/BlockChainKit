@@ -4,13 +4,13 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
-const TERMINAL_STATES = new Set(["succeeded", "failed", "cancelled", "interrupted", "submitted", "indeterminate"]);
+const SETTLED_VIEW_STATES = new Set(["succeeded", "failed", "cancelled", "interrupted", "submitted", "indeterminate"]);
 let protocolReady;
 
 export async function assertNativeProtocol() {
   if (!protocolReady) {
     protocolReady = invoke("handshake").then((reply) => {
-      if (reply.protocol !== 2 || reply.core !== "blockchainkit-native-core") {
+      if (reply.protocol !== 3 || reply.core !== "blockchainkit-native-core") {
         throw new Error("Native Core protocol mismatch. Restart with matching application files.");
       }
       return reply;
@@ -61,7 +61,7 @@ export function startAccountInspection({ endpoint, address, expectedNetwork = nu
     : method === "contract_call"
       ? { kind: "contract_call", to, abi: typeof abi === "string" ? abi : JSON.stringify(abi), function: functionName, args }
       : { kind: method, address };
-  return invoke("start_account_inspection", {
+  return nativeInvoke("start_account_inspection", {
     request: {
       request_id: globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random()}`,
       adapter: { kind: "json_rpc", endpoint, credential_ref: credentialRef },
@@ -145,29 +145,34 @@ export function watchOperationPage({ afterId = null, limit = 50, onSnapshot, onE
   };
 }
 
-export function rpcRead({ endpoint, method, params = [] }) {
-  return invoke("rpc_read", { endpoint, method, params });
+export function startRpcInspection({ endpoint, method, params = [], expectedNetwork = null, credentialRef = null, requestId = globalThis.crypto.randomUUID() }) {
+  return nativeInvoke("start_account_inspection", { request: {
+    request_id: requestId,
+    adapter: { kind: "json_rpc", endpoint, credential_ref: credentialRef },
+    method: { kind: "rpc_read", method, params },
+    expected_network: expectedNetwork == null || expectedNetwork === "" ? null : `0x${BigInt(expectedNetwork).toString(16)}`,
+    source_operation_id: null,
+  } });
+}
+
+export async function rpcRead(request, { signal } = {}) {
+  const operation = await startRpcInspection(request);
+  const completed = await waitForOperation(operation, { signal });
+  if (completed.state !== "succeeded" || completed.result?.kind !== "rpc_read") {
+    throw new Error("Native Core returned no completed RPC read result");
+  }
+  return JSON.parse(completed.result.value, (_, value) => {
+    // EVM quantities are hex strings. Refuse non-standard numeric values
+    // that JS would round; the exact JSON remains in the Native record.
+    if (typeof value === "number" && (!Number.isFinite(value) || (Number.isInteger(value) && !Number.isSafeInteger(value)))) {
+      throw new Error("RPC result exceeds JavaScript numeric precision; inspect the exact Native task record");
+    }
+    return value;
+  });
 }
 
 export function sendEvmTransaction(request) {
   return invoke("send_evm_transaction", request);
-}
-
-// Transitional receipt projection until the Rust Write lifecycle owns reconciliation.
-// A timeout or lost response never proves that a submitted transaction failed.
-export async function waitForTransactionReceipt({ endpoint, txHash, attempts = 60, intervalMs = 1000 }) {
-  for (let attempt = 0; attempt < attempts; attempt += 1) {
-    let receipt;
-    try {
-      receipt = await rpcRead({ endpoint, method: "eth_getTransactionReceipt", params: [txHash] });
-    } catch {
-      return { status: "pending", txHash };
-    }
-    if (receipt?.status === "0x1") return { status: "succeeded", txHash, receipt };
-    if (receipt?.status === "0x0") return { status: "failed", txHash, receipt };
-    if (attempt + 1 < attempts) await new Promise((resolve) => setTimeout(resolve, intervalMs));
-  }
-  return { status: "pending", txHash };
 }
 
 export async function rebuildOperationSnapshot({ afterId = null, limit = 100 } = {}) {
@@ -178,7 +183,7 @@ export async function rebuildOperationSnapshot({ afterId = null, limit = 100 } =
 
 export async function waitForOperation(operation, { signal } = {}) {
   let current = operation;
-  if (!TERMINAL_STATES.has(current.state)) {
+  if (!SETTLED_VIEW_STATES.has(current.state)) {
     await new Promise((resolve, reject) => {
       let settled = false;
       let unlistenOperation = () => {};
@@ -204,7 +209,7 @@ export async function waitForOperation(operation, { signal } = {}) {
           const next = await getOperation(operation.id);
           if (!next) throw new Error("Native Core returned no Operation record");
           current = next;
-          if (TERMINAL_STATES.has(current.state)) finish();
+          if (SETTLED_VIEW_STATES.has(current.state)) finish();
         } catch (error) {
           finish(error);
         } finally { refreshing = false; }
@@ -235,7 +240,16 @@ export async function waitForOperation(operation, { signal } = {}) {
   }
   if (current.error) {
     const detail = current.error.sources?.map((source) => source.text).join("; ");
-    throw new Error(detail ? `${current.error.message}: ${detail}` : current.error.message);
+    const error = new Error(detail ? `${current.error.message}: ${detail}` : current.error.message);
+    error.code = current.error.code;
+    error.detail = current.error.detail;
+    error.sources = current.error.sources;
+    throw error;
+  }
+  if (["failed", "cancelled", "interrupted"].includes(current.state)) {
+    const error = new Error(`Operation ${current.state}`);
+    error.code = `operation_${current.state}`;
+    throw error;
   }
   return current;
 }

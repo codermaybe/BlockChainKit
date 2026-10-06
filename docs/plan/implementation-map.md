@@ -50,10 +50,16 @@
 - HTTP/signature 测试仅连接 loopback stub，核对实际已签名交易的 chain/nonce/gas/maxFee/value，并扫描 DB/trace/request 无测试密钥；没有连接真实链。
 - 剩余：batch sender 与多身份 aggregator 仍调用旧 send_evm_transaction/sign_transaction，M03/M05 必须替代/移除；其他 RPC reads 尚未纳入 Finite record；报价的细粒度 RPC trace、Operation Center、Native observation 仍待 M03。
 - 完整连接凭据 UI、Explorer、Solana、旧密钥工具与 SDK 清理仍待 M04/M05；本次没有 packaged GUI/IPC/a11y 实机核验，M06 不能宣称 DONE。
-- 最后已验证位置：M02 单笔/通用合约写垂直切片及 CLI/组件质量门槛。
+- 最后已验证位置：M03a/M03b 持久化任务中心、通用 RPC Finite records，以及单笔/通用合约写生命周期。
 - M03a：任务中心从 Native journal 分页重建；Trace 分页；取消响应显示 too_late；固定写计划确认/回执核对沿用 Native 面板；关闭视图释放订阅，旧异步响应不会覆盖新视图。订阅先于查询，resync/5 秒查询修复事件丢失；列表按 last_event_seq 拒绝旧状态。
 - M03a 验证：前端完整 10 文件/27 测试通过，lint、Vite build 通过；包括订阅/查询竞争、晚到监听器清理、取消竞争、Trace cursor、重新打开待核对写记录。尚未做 packaged GUI 演练。
-- 下一精确动作：M03b，把 RPC queries 纳入 Finite records 并删除 rpc_read command；随后 Batch/Observation Native 调度及旧写旁路清理。
+- M03a 本地提交：a87f9ed。
+- M03b：通用 RPC read intent 使用同一持久化 Finite executor；方法枚举/参数上限在 domain 验证，读取前 probe 身份；继承 Trace、取消、错误分类、timeout/response bounds、artifact、幂等及重启恢复。删除旧 rpc_read command/core helper 和无生产调用方的 JS 回执轮询。
+- M03b：SQLite schema v4 显式标记新增 method/result 记录语法，避免 schema v3 旧程序接管；v1/v2/v3 向前迁移及既有写记录/请求 claim/nonce ownership 保留有回归证据。
+- M03b：IPC v3 + rpc-inspection capability，Rust/JS 共用 rpc-start fixture；查询/账户 IPC 均核对 protocol；取消/中断不投影为成功，StructuredError 保留 code/detail/sources。Native JSON 保存精确大整数；JS 遇到无法精确表示的整数明确报错，可在任务中心检查原文。
+- M03b：嵌套 JSON/键/十六进制及十进制等值凭据回显在持久化前拒绝；本机 stub 验证读取复用 request_id、参数变更冲突、错误/身份不符、取消、大小上限、重启不重发。
+- M03b 验证：最终完整 Rust 92 passed / 0 failed / 2 ignored；前端完整 11 文件/29 测试通过，最后 RPC 精度/fixture 回归 5 项通过；lint、Vite build、Rust fmt/clippy(-D warnings)、Tauri cargo check --offline --locked 通过。构建仍有既有大 chunk 提示；没有真实链请求或 packaged GUI 核验。
+- 下一精确动作：M03c，先迁移 Native 不可变 Batch/子记录和有界调度，替换 BatchTokenSender 的 JS Wallet/nonce/gas/队列；验证单身份/单网络、重复确认、取消、逐子项崩溃与待核对状态。按既定 ADR 处理多身份 aggregator，随后删除 send_evm_transaction/sign_transaction 旧旁路及多余 HTTP 依赖；接着迁移 Observation checkpoint/停止/重启 dormant。
 
 ---
 

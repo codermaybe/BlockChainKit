@@ -192,6 +192,7 @@ pub enum ReadKind {
     TransactionCount,
     ContractCall,
     Transaction,
+    RpcRead,
 }
 
 impl ReadKind {
@@ -202,6 +203,7 @@ impl ReadKind {
             ReadKind::TransactionCount => "transaction_count",
             ReadKind::ContractCall => "contract_call",
             ReadKind::Transaction => "transaction",
+            ReadKind::RpcRead => "rpc_read",
         }
     }
 }

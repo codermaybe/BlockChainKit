@@ -12,17 +12,17 @@ M01 已验证完成：RPC/网络/ABI 接线修复、回执 pending 语义、契�
 
 生产目录结构见 [`production-repository-structure.md`](production-repository-structure.md)。
 
-## 当前可验证范围（M02 + M03a）
+## 当前可验证范围（M02 + M03a/M03b）
 
 - Rust Session Identity、不可变 quote/digest、Native fee/nonce/ABI/amount 校验。
 - 广播前原子持久化 hash/intent/nonce ownership，重复确认至多一次广播。
 - Submitted/Indeterminate 与显式 receipt reconciliation；进程崩溃恢复不重发。
 - 单笔转账和通用合约写界面已接入。
-- read RPC 已有限制方法/大小/timeout 的 core adapter，但其他 queries 尚无 Finite Record。
+- 通用 EVM RPC queries 已进入同一 Finite Operation 引擎，含方法白名单、身份核对、trace、取消、错误分类、大小限制、恢复与请求幂等；旧 rpc_read command 已删除。
 
-任务中心已接 Native 持久化任务/Trace 分页、取消及写回执核对；前端 27 测试和 lint/build 通过，未做 packaged GUI 核验。
+任务中心已接 Native 持久化任务/Trace 分页、取消及写回执核对。M03b 最终 Rust 92 测试通过（2 ignored）；前端完整 29 项及最后 RPC 精度/fixture 回归 5 项通过，lint/build/fmt/clippy/Tauri check 通过。IPC 当前为 v3，SQLite schema v4（保留 v1/v2/v3 records，拒绝新版本倒退）；未做 packaged GUI 核验。
 
-剩余：RPC queries 的 Finite record、报价细粒度 trace、Batch、Observation、连接凭据 UI、Explorer/Solana、旧密钥工具、CI Rust gates 和 packaged GUI 核验。旧 batch/aggregator 写入口临时保留，须在对应切片通过后删除。
+剩余：报价细粒度 trace、Batch、Observation、连接凭据 UI、Explorer/Solana、旧密钥工具、CI Rust gates 和 packaged GUI 核验。旧 batch/aggregator 写入口临时保留，须在对应切片通过后删除。
 
 ## 2026-09-19 历史迁移声明
 

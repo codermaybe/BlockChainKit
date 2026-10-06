@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::time::Duration;
 
-use crate::domain::plan::{Address, Scenario};
+use crate::domain::plan::{Address, RpcReadMethod, Scenario};
 
 /// Raw, non-secret protocol evidence accompanying one adapter call.
 ///
@@ -27,7 +27,7 @@ pub struct IdentityObservation {
 /// A successful read with its raw evidence.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReadEvidence {
-    /// Protocol-normalized value (decimal string).
+    /// Decimal quantity, ABI data, or serialized JSON for a generic RPC read.
     pub value: String,
     pub raw: RawResponse,
 }
@@ -37,7 +37,14 @@ pub struct ReadEvidence {
 pub enum ReadCall {
     Balance(Address),
     TransactionCount(Address),
-    ContractCall { to: Address, data: String },
+    ContractCall {
+        to: Address,
+        data: String,
+    },
+    RpcRead {
+        method: RpcReadMethod,
+        params: Value,
+    },
 }
 
 impl ReadCall {
@@ -46,6 +53,7 @@ impl ReadCall {
             ReadCall::Balance(_) => "eth_getBalance",
             ReadCall::TransactionCount(_) => "eth_getTransactionCount",
             ReadCall::ContractCall { .. } => "eth_call",
+            ReadCall::RpcRead { method, .. } => method.as_str(),
         }
     }
 }

@@ -31,7 +31,7 @@ use crate::ports::records::{
 };
 
 /// Current schema version. Bump only with a migration step in [`migrate`].
-const SCHEMA_VERSION: i64 = 3;
+const SCHEMA_VERSION: i64 = 4;
 const MAX_MANAGED_ARTIFACT_BYTES: u64 = 16 * 1024 * 1024;
 
 const SCHEMA_V1: &str = "
@@ -223,6 +223,9 @@ fn migrate(conn: &mut Connection) -> Result<(), StorageError> {
     if found < 3 {
         tx.execute_batch("CREATE TABLE IF NOT EXISTS nonce_claim (chain_id TEXT NOT NULL, address TEXT NOT NULL, nonce TEXT NOT NULL, operation_id INTEGER NOT NULL, PRIMARY KEY(chain_id, address, nonce))").map_err(sqlite_err)?;
     }
+    // V4 expands the persisted method/result grammar with RPC reads. There
+    // is no physical DDL change from V3; advancing this marker in the same
+    // transaction keeps V3 binaries from opening records they cannot decode.
     tx.execute(
         "INSERT INTO meta (key, value) VALUES ('schema_version', ?1)
          ON CONFLICT(key) DO UPDATE SET value = excluded.value",

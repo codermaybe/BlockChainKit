@@ -44,6 +44,10 @@ pub enum InspectionMethod {
         function: String,
         args: Vec<String>,
     },
+    RpcRead {
+        method: RpcReadMethod,
+        params: Value,
+    },
 }
 
 impl InspectionMethod {
@@ -53,6 +57,7 @@ impl InspectionMethod {
             InspectionMethod::Balance(_) => "eth_getBalance",
             InspectionMethod::TransactionCount(_) => "eth_getTransactionCount",
             InspectionMethod::ContractCall { .. } => "eth_call",
+            InspectionMethod::RpcRead { method, .. } => method.as_str(),
         }
     }
 }
@@ -73,6 +78,10 @@ pub enum RawMethod {
         function: String,
         args: Vec<String>,
     },
+    RpcRead {
+        method: String,
+        params: Value,
+    },
 }
 
 impl RawMethod {
@@ -80,6 +89,16 @@ impl RawMethod {
     /// strings become trusted values.
     pub fn validate(self) -> Result<InspectionMethod, StructuredError> {
         match self {
+            RawMethod::RpcRead { method, params } => {
+                let method = RpcReadMethod::parse(&method)?;
+                if !params.is_array() || params.to_string().len() > 1024 * 1024 {
+                    return Err(StructuredError::new(
+                        ErrorCode::InvalidRequest,
+                        "RPC parameters must be a bounded array",
+                    ));
+                }
+                Ok(InspectionMethod::RpcRead { method, params })
+            }
             RawMethod::ChainId => Ok(InspectionMethod::ChainId),
             RawMethod::Balance { address } => {
                 Ok(InspectionMethod::Balance(Address::parse(&address)?))
@@ -107,6 +126,78 @@ impl RawMethod {
                     args,
                 })
             }
+        }
+    }
+}
+
+/// The domain owns the read-only method boundary; arbitrary RPC names can
+/// never reach the executor. Wire names also make plans self-describing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RpcReadMethod {
+    #[serde(rename = "eth_chainId")]
+    ChainId,
+    #[serde(rename = "eth_blockNumber")]
+    BlockNumber,
+    #[serde(rename = "eth_gasPrice")]
+    GasPrice,
+    #[serde(rename = "eth_maxPriorityFeePerGas")]
+    PriorityFee,
+    #[serde(rename = "eth_getBalance")]
+    Balance,
+    #[serde(rename = "eth_getTransactionCount")]
+    TransactionCount,
+    #[serde(rename = "eth_getBlockByNumber")]
+    BlockByNumber,
+    #[serde(rename = "eth_getBlockByHash")]
+    BlockByHash,
+    #[serde(rename = "eth_getTransactionByHash")]
+    Transaction,
+    #[serde(rename = "eth_getTransactionReceipt")]
+    Receipt,
+    #[serde(rename = "eth_getLogs")]
+    Logs,
+    #[serde(rename = "eth_call")]
+    Call,
+    #[serde(rename = "eth_estimateGas")]
+    EstimateGas,
+    #[serde(rename = "eth_getCode")]
+    Code,
+    #[serde(rename = "eth_getStorageAt")]
+    Storage,
+    #[serde(rename = "web3_clientVersion")]
+    ClientVersion,
+    #[serde(rename = "net_version")]
+    NetworkVersion,
+}
+
+impl RpcReadMethod {
+    pub fn parse(method: &str) -> Result<Self, StructuredError> {
+        serde_json::from_value(Value::String(method.to_string())).map_err(|_| {
+            StructuredError::new(
+                ErrorCode::Unsupported,
+                "RPC read method is unsupported or has an external effect",
+            )
+        })
+    }
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::ChainId => "eth_chainId",
+            Self::BlockNumber => "eth_blockNumber",
+            Self::GasPrice => "eth_gasPrice",
+            Self::PriorityFee => "eth_maxPriorityFeePerGas",
+            Self::Balance => "eth_getBalance",
+            Self::TransactionCount => "eth_getTransactionCount",
+            Self::BlockByNumber => "eth_getBlockByNumber",
+            Self::BlockByHash => "eth_getBlockByHash",
+            Self::Transaction => "eth_getTransactionByHash",
+            Self::Receipt => "eth_getTransactionReceipt",
+            Self::Logs => "eth_getLogs",
+            Self::Call => "eth_call",
+            Self::EstimateGas => "eth_estimateGas",
+            Self::Code => "eth_getCode",
+            Self::Storage => "eth_getStorageAt",
+            Self::ClientVersion => "web3_clientVersion",
+            Self::NetworkVersion => "net_version",
         }
     }
 }

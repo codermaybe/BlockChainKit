@@ -1,0 +1,15 @@
+{
+  "request_id": "rpc-fixture",
+  "adapter": {
+    "kind": "json_rpc",
+    "endpoint": "https://rpc.example",
+    "credential_ref": null
+  },
+  "method": {
+    "kind": "rpc_read",
+    "method": "eth_getBlockByNumber",
+    "params": ["latest", true]
+  },
+  "expected_network": "0x1",
+  "source_operation_id": null
+}
