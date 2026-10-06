@@ -44,3 +44,17 @@ it("keeps authorization errors visible and does not automatically retry", async 
   await screen.findByText("nonce changed; prepare a new plan");
   await waitFor(() => expect(executeEvmWrite).toHaveBeenCalledTimes(1));
 });
+
+it("does not deliver an old authorization response after closing and reopening the view", async () => {
+  let complete;
+  executeEvmWrite.mockImplementation(() => new Promise((resolve) => { complete = resolve; }));
+  const onChange = vi.fn();
+  const view = render(<WriteOperationPanel operation={prepared} onChange={onChange} active />);
+  fireEvent.click(screen.getByRole("button", { name: "确认此计划并广播" }));
+  view.rerender(<WriteOperationPanel operation={prepared} onChange={onChange} active={false} />);
+  view.rerender(<WriteOperationPanel operation={prepared} onChange={onChange} active />);
+  complete({ ...prepared, state: "submitted" });
+  await waitFor(() => expect(screen.getByRole("button", { name: "确认此计划并广播" })).not.toBeDisabled());
+  expect(onChange).not.toHaveBeenCalled();
+  expect(waitForOperation).not.toHaveBeenCalled();
+});

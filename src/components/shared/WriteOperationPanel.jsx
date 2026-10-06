@@ -3,7 +3,7 @@ import { Alert, Button, Descriptions, Space, Typography } from "antd";
 import { executeEvmWrite, formatNativeUnits, getOperation, reconcileEvmWrite, waitForOperation } from "../../native/client.js";
 import { useI18n } from "../../lib/i18n.jsx";
 
-export default function WriteOperationPanel({ operation, onChange }) {
+export default function WriteOperationPanel({ operation, onChange, active = true }) {
   const { locale } = useI18n();
   const zh = locale === "zh";
   const [busy, setBusy] = useState(false);
@@ -11,8 +11,10 @@ export default function WriteOperationPanel({ operation, onChange }) {
   const view = useRef(null);
   useEffect(() => {
     view.current = new AbortController();
+    if (!active) view.current.abort();
+    setBusy(false);
     return () => view.current.abort();
-  }, []);
+  }, [active]);
   if (!operation) return null;
   const plan = operation.plan_snapshot;
   const tx = plan.transaction;
@@ -21,25 +23,27 @@ export default function WriteOperationPanel({ operation, onChange }) {
     ? { prepared: "待确认的固定交易计划", running: "正在核验并签名", broadcasting: "正在提交交易", submitted: "已提交，回执待核对", indeterminate: "结果不确定，请核对回执", succeeded: "链上执行成功", failed: "执行失败", cancelled: "已取消", interrupted: "已中断，请重新准备" }
     : { prepared: "Frozen transaction plan awaiting authorization", running: "Validating and signing", broadcasting: "Submitting transaction", submitted: "Submitted; check the receipt", indeterminate: "Outcome indeterminate; check the receipt", succeeded: "Execution succeeded", failed: "Execution failed", cancelled: "Cancelled", interrupted: "Interrupted; prepare a new operation" };
   const run = async (action) => {
+    const signal = view.current.signal;
+    if (signal.aborted) return;
     setBusy(true); setError("");
     try {
       const record = await action();
-      if (view.current.signal.aborted) return;
+      if (signal.aborted) return;
       onChange(record);
       if (record.state === "running") {
         try {
-          const current = await waitForOperation(record, { signal: view.current.signal });
-          if (!view.current.signal.aborted) onChange(current);
+          const current = await waitForOperation(record, { signal });
+          if (!signal.aborted) onChange(current);
         } catch (cause) {
-          if (view.current.signal.aborted) return;
+          if (signal.aborted) return;
           const current = await getOperation(record.id);
-          if (view.current.signal.aborted) return;
+          if (signal.aborted) return;
           if (current) onChange(current);
           setError(cause?.message || "Native Core request failed");
         }
       }
-    } catch (cause) { if (!view.current.signal.aborted) setError(cause?.message || "Native Core request failed"); }
-    finally { if (!view.current.signal.aborted) setBusy(false); }
+    } catch (cause) { if (!signal.aborted) setError(cause?.message || "Native Core request failed"); }
+    finally { if (!signal.aborted) setBusy(false); }
   };
   const items = [
     { key: "rpc", label: "RPC", children: plan.endpoint?.replace("__bk_session_credential__", "{credential}") },

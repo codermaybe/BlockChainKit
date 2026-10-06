@@ -84,11 +84,65 @@ export async function inspectAccount({ endpoint, address, expectedNetwork = null
 }
 
 export function getOperation(operationId) {
-  return invoke("get_operation", { operationId });
+  return nativeInvoke("get_operation", { operationId });
 }
 
 export function listOperations({ afterId = null, limit = 100 } = {}) {
-  return invoke("list_operations", { afterId, limit });
+  return nativeInvoke("list_operations", { afterId, limit });
+}
+
+export function getTracePage(operationId, { afterSeq = null, limit = 50 } = {}) {
+  return nativeInvoke("get_trace_page", { operationId, afterSeq, limit });
+}
+
+export function cancelOperation(operationId) {
+  return nativeInvoke("cancel_operation", { operationId });
+}
+
+// Each view owns one bounded page. Events only invalidate its durable query;
+// coalesce bursts, but repeat a query if an event arrived during hydration.
+// The periodic query repairs event loss without replaying any execution.
+export function watchOperationPage({ afterId = null, limit = 50, onSnapshot, onError, intervalMs = 5000 }) {
+  let closed = false;
+  let refreshing = false;
+  let dirty = false;
+  let timer;
+  const stops = [];
+  const refresh = async () => {
+    if (closed) return;
+    dirty = true;
+    if (refreshing) return;
+    refreshing = true;
+    try {
+      while (dirty && !closed) {
+        dirty = false;
+        try {
+          const records = await rebuildOperationSnapshot({ afterId, limit });
+          if (!closed) onSnapshot(records);
+        } catch (error) { if (!closed) onError(error); }
+      }
+    } finally { refreshing = false; }
+  };
+  void (async () => {
+    try {
+      await assertNativeProtocol();
+      if (closed) return;
+      for (const name of ["engine://operation", "engine://resync"]) {
+        const stop = await listen(name, () => void refresh());
+        if (closed) { stop(); return; }
+        stops.push(stop);
+      }
+    } catch { /* Snapshot queries also support recovery when event IPC is unavailable. */ }
+    if (closed) return;
+    void refresh();
+    timer = setInterval(() => void refresh(), intervalMs);
+  })();
+  return () => {
+    if (closed) return;
+    closed = true;
+    if (timer) clearInterval(timer);
+    stops.forEach((stop) => stop());
+  };
 }
 
 export function rpcRead({ endpoint, method, params = [] }) {

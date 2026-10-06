@@ -1,7 +1,8 @@
-import React from "react";
-import { Button, Drawer, Space, Table, Tag, Typography } from "antd";
+import React, { useState } from "react";
+import { Button, Drawer, Space, Table, Tabs, Tag, Typography } from "antd";
 import { useTaskLog } from "../../state/TaskLogContext";
 import { useI18n } from "../../lib/i18n.jsx";
+import OperationCenter from "./OperationCenter.jsx";
 
 const { Text } = Typography;
 
@@ -22,23 +23,26 @@ function formatTime(value) {
 
 export default function TaskLogDrawer({ open, onClose }) {
   const { logs, clearLogs } = useTaskLog();
-  const { t, format } = useI18n();
+  const { t, format, locale } = useI18n();
+  const [tab, setTab] = useState("operations");
 
   return (
     <Drawer
       title={t("logs.title")}
       placement="right"
-      size={620}
+      size={800}
       open={open}
       onClose={onClose}
       destroyOnClose={false}
-      extra={
+      extra={tab === "logs" &&
         <Space>
           <Button onClick={clearLogs}>{t("logs.clear")}</Button>
         </Space>
       }
     >
-      <Space orientation="vertical" style={{ width: "100%" }}>
+      <Tabs activeKey={tab} onChange={setTab} items={[
+        { key: "operations", label: locale === "zh" ? "持久化任务" : "Durable tasks", children: <OperationCenter active={open && tab === "operations"} /> },
+        { key: "logs", label: locale === "zh" ? "界面日志" : "UI logs", children: <Space orientation="vertical" style={{ width: "100%" }}>
         <Text type="secondary">{format("logs.summary", { count: logs.length })}</Text>
         <Table
           rowKey="id"
@@ -84,7 +88,8 @@ export default function TaskLogDrawer({ open, onClose }) {
               record.meta && Object.keys(record.meta).length > 0,
           }}
         />
-      </Space>
+      </Space> },
+      ]} />
     </Drawer>
   );
 }

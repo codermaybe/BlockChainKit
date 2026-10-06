@@ -12,7 +12,7 @@ M01 已验证完成：RPC/网络/ABI 接线修复、回执 pending 语义、契�
 
 生产目录结构见 [`production-repository-structure.md`](production-repository-structure.md)。
 
-## 当前可验证范围（M02）
+## 当前可验证范围（M02 + M03a）
 
 - Rust Session Identity、不可变 quote/digest、Native fee/nonce/ABI/amount 校验。
 - 广播前原子持久化 hash/intent/nonce ownership，重复确认至多一次广播。
@@ -20,7 +20,9 @@ M01 已验证完成：RPC/网络/ABI 接线修复、回执 pending 语义、契�
 - 单笔转账和通用合约写界面已接入。
 - read RPC 已有限制方法/大小/timeout 的 core adapter，但其他 queries 尚无 Finite Record。
 
-剩余：Operation Center、报价细粒度 trace、Batch、Observation、连接凭据 UI、Explorer/Solana、旧密钥工具、CI Rust gates 和 packaged GUI 核验。旧 batch/aggregator 写入口临时保留，须在对应切片通过后删除。
+任务中心已接 Native 持久化任务/Trace 分页、取消及写回执核对；前端 27 测试和 lint/build 通过，未做 packaged GUI 核验。
+
+剩余：RPC queries 的 Finite record、报价细粒度 trace、Batch、Observation、连接凭据 UI、Explorer/Solana、旧密钥工具、CI Rust gates 和 packaged GUI 核验。旧 batch/aggregator 写入口临时保留，须在对应切片通过后删除。
 
 ## 2026-09-19 历史迁移声明
 

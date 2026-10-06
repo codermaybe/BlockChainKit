@@ -16,7 +16,7 @@
 | M00 计划与提交边界 | DONE | 持久化本计划；选择性跟踪文档；本地 .env 停止跟踪并保留磁盘文件；明确检查 staged diff |
 | M01 接线与基线 | DONE | 默认 RPC 与网络标识一致；ABI JSON/重载/多返回值完整；无回执不显示成功；补齐 IPC fixtures；离线前后端检查 |
 | M02 秘密与写入生命周期 | DONE | Rust 会话身份；Native prepare/fees/nonce/ABI；冻结计划；持久化 broadcast intent；最多一次广播；不确定结果与显式 reconcile；重复/崩溃/秘密扫描 |
-| M03 Operation/Batch/Observation | READY | UI 重建、取消、Trace；不可变 Batch 和子记录；Rust 有界调度与观察游标；删除执行旁路 |
+| M03 Operation/Batch/Observation | IN_PROGRESS | UI 重建、取消、Trace；不可变 Batch 和子记录；Rust 有界调度与观察游标；删除执行旁路 |
 | M04 外部数据与 Solana | BLOCKED（依赖 M03） | Explorer 与 Solana HTTP 在 Rust；凭据与设置分离；原生网络身份；独立协议语义与离线 stub 验证 |
 | M05 依赖与旧入口收尾 | BLOCKED（依赖 M04） | 去掉 JS 链/密钥 SDK 权威调用；依架构移除不属于核心的旧密钥工具；统一用户可见失败/待确认状态 |
 | M06 质量与平台验证 | BLOCKED（依赖 M05） | Rust fmt/clippy/test + 前端 lint/test/build 纳入 CI；恢复与秘密扫描；桌面打包/IPC 演练。GUI/平台未核验时维持 VERIFYING |
@@ -51,7 +51,9 @@
 - 剩余：batch sender 与多身份 aggregator 仍调用旧 send_evm_transaction/sign_transaction，M03/M05 必须替代/移除；其他 RPC reads 尚未纳入 Finite record；报价的细粒度 RPC trace、Operation Center、Native observation 仍待 M03。
 - 完整连接凭据 UI、Explorer、Solana、旧密钥工具与 SDK 清理仍待 M04/M05；本次没有 packaged GUI/IPC/a11y 实机核验，M06 不能宣称 DONE。
 - 最后已验证位置：M02 单笔/通用合约写垂直切片及 CLI/组件质量门槛。
-- 下一精确动作：M03，先接 Operation Center 的 reload/list/trace/cancel/reconcile；再把 RPC queries、Batch 和 Observation 接入 Native engine，删除旧 Tauri 写旁路。
+- M03a：任务中心从 Native journal 分页重建；Trace 分页；取消响应显示 too_late；固定写计划确认/回执核对沿用 Native 面板；关闭视图释放订阅，旧异步响应不会覆盖新视图。订阅先于查询，resync/5 秒查询修复事件丢失；列表按 last_event_seq 拒绝旧状态。
+- M03a 验证：前端完整 10 文件/27 测试通过，lint、Vite build 通过；包括订阅/查询竞争、晚到监听器清理、取消竞争、Trace cursor、重新打开待核对写记录。尚未做 packaged GUI 演练。
+- 下一精确动作：M03b，把 RPC queries 纳入 Finite records 并删除 rpc_read command；随后 Batch/Observation Native 调度及旧写旁路清理。
 
 ---
 
