@@ -3,7 +3,7 @@ import { Alert, Button, Card, Input, InputNumber, Radio, Space, Typography } fro
 import { useSolanaCluster } from "../../../hooks/useSolanaCluster.js";
 import { useI18n } from "../../../lib/i18n.jsx";
 import { startSolanaReadBatch } from "../../../native/client.js";
-import { parseLineItems } from "../../../utils/taskRunner.js";
+import { parseLineItems } from "../../../utils/presentation.js";
 import ChainRpcSelector from "../../shared/ChainRpcSelector.jsx";
 import SolanaReadBatchPanel from "../../shared/SolanaReadBatchPanel.jsx";
 

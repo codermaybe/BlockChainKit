@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Alert, Button, Descriptions, Space, Table, Typography } from "antd";
 import { cancelOperation, getSolanaReadBatch, watchSolanaReadBatch } from "../../native/client.js";
 import { useI18n } from "../../lib/i18n.jsx";
-import { downloadCsv } from "../../utils/taskRunner.js";
+import { downloadCsv } from "../../utils/presentation.js";
 
 export default function SolanaReadBatchPanel({ batch, active = true }) {
   const { locale } = useI18n();

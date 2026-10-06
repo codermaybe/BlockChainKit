@@ -4,7 +4,7 @@
 
 状态：IN_PROGRESS。此前“生产迁移完成”结论已由审计撤回。
 
-EVM 读取、会话写入、固定读写 Batch、Observation 和任务中心已接 Native；M03f 报价记录与 RPC 证据已完成 CLI/离线切片。Native 会话连接凭据和 Explorer V2 的 CLI/离线切片已完成；Solana 余额读取也已接 Native；旧密钥工具、CI 和平台验证仍待后续阶段。
+EVM 读取、会话写入、固定读写 Batch、Observation 和任务中心已接 Native；M03f 报价记录与 RPC 证据已完成 CLI/离线切片。Native 会话连接凭据和 Explorer V2 的 CLI/离线切片已完成；Solana 余额读取也已接 Native；旧密钥工具已移除；剩余 JS ABI/历史权威调用、CI 和平台验证仍待后续阶段。
 
 当前阶段、验收和提交证据以 docs/plan/implementation-map.md 为准。下列 2026-09-19 清单是历史迁移声明，不作为本轮验收通过证据。
 
@@ -40,7 +40,9 @@ M04c：现有 Solana SOL/SPL/Token-2022 余额入口已改为独立 Native HTTP/
 
 M04c 验证：完整 Rust 169 passed / 0 failed / 7 ignored（6 个 crash fixtures 由父测试执行）；前端完整 24 文件/69 项；fmt/clippy/lint/build/Tauri check --offline --locked 通过。IPC v9/schema v10 保留 v1–v9，增加共享 Solana fixture 与 v9 Explorer 迁移回归。仅离线 mock/loopback，无真实链或 packaged GUI 核验。
 
-剩余：M05 旧密钥/虚荣地址入口、JS SDK 权威调用/依赖收尾，M06 CI Rust gates 和 packaged GUI 核验。M04 现有入口的 CLI/离线切片完成，M05 READY；整体迁移仍 IN_PROGRESS。Solana 更广泛的诊断/观察/签名属于后续能力，不能从余额切片推断已完成。
+M05a：依据 ADR-0010/0006 移除旧钱包生成/恢复、批量密钥工具、Solana 虚荣地址/秘密导出及 JS WalletManager；删除孤立 staged UI/队列，只保留输入拆行和公开 CSV 展示 helper。转账和链数据保留 Native 接线，导航不再包含钱包管理区。@solana/web3.js/bip39/孤立 overrides 删除，lockfile 收敛 50 个包，无保留版本升级。前端 24 文件/69 项、lint/build 通过，主包 1190.39 kB，既有大 chunk 提示保留；本次没有 Rust/IPC/schema 变更或 packaged GUI 核验。
+
+剩余：M05b ABI/单位与历史查询的 JS 权威调用、ethers 依赖收尾，M06 CI Rust gates 和 packaged GUI 核验。M04 现有入口的 CLI/离线切片完成，M05 IN_PROGRESS；整体迁移仍 IN_PROGRESS。Solana 更广泛的诊断/观察/签名属于后续能力，不能从余额切片推断已完成。
 
 ## 2026-09-19 历史迁移声明
 

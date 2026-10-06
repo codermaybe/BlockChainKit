@@ -9,19 +9,19 @@ Repository / 代码仓库：https://github.com/codermaybe/BlockChainKit
 ## Features / 功能
 
 - EVM balance and data queries: native balance, contract reads, Explorer API, unit conversion
-- EVM wallet workflows: wallet creation, wallet recovery, transfer, chain data
+- EVM transactions: session signing identities, reviewed transfers, chain data
 - EVM advanced tools: transaction history, contract event listener
 - Generic contract interaction from ABI presets or imported ABI
-- Batch workflows: wallet generation, balance checks, token transfer, multi-chain gas board
-- Solana tools: SOL/SPL balance checks and local vanity address generation
+- Batch workflows: frozen balance checks, token transfer, multi-chain gas board
+- Solana tools: genesis-verified SOL/SPL/Token-2022 balance batches
 - Shared capabilities: RPC settings, Explorer API key, durable task center, masked sensitive inputs
 
 - EVM 余额与基础查询：原生余额、合约查询、Explorer API、单位换算
-- EVM 钱包工作流：创建钱包、恢复钱包、转账、基础链数据
+- EVM 交易：会话签名身份、固定计划转账、基础链数据
 - EVM 进阶工具：交易历史、合约事件监听
 - 通用合约交互：基于 ABI 预设或导入 ABI 生成读写面板
-- 批量任务：批量钱包生成、批量余额检查、批量转账、多链 Gas 面板
-- Solana 工具：SOL/SPL 余额查询、本地虚荣地址生成
+- 批量任务：固定批量余额检查、批量转账、多链 Gas 面板
+- Solana 工具：genesis 核验后的 SOL/SPL/Token-2022 余额批次
 - 全局能力：RPC 配置、Explorer API Key、持久化任务中心、敏感输入脱敏
 
 ## Tech Stack / 技术栈
@@ -29,9 +29,8 @@ Repository / 代码仓库：https://github.com/codermaybe/BlockChainKit
 - React 18
 - Vite
 - Tauri 2
-- ethers v6 (ABI presentation helpers and wallet creation/recovery UI)
+- ethers v6 (remaining ABI presentation, address and unit helpers; M05 cleanup in progress)
 - Rust Native Core with Alloy (RPC, operation execution, signing and transaction broadcast)
-- @solana/web3.js
 - Ant Design
 - Vitest
 - ESLint
@@ -85,9 +84,9 @@ docs/                      # Architecture and task notes
                            # 架构与任务文档
 ```
 
-The Native Core migration is in progress. Account/ABI and generic RPC reads use the Rust Operation engine. Native balance batches freeze address lists, reserve bounded concurrency and retain independent metadata/results without guessing token decimals. The task center reloads durable records, shows paged traces and supports cancellation and receipt checks. Native transfers, native/ERC20 transfer batches and contract writes now use session-only signing identities, immutable Rust-prepared plans, durable broadcast intent, nonce ownership and explicit receipt reconciliation. Bounded event observations now use serialized Native HTTP polling and durable checkpoints. Restart leaves them dormant; explicit continuation creates a linked operation with the committed cursor and remaining budget. Write preparation has its own durable read record, linked frozen write and RPC evidence; failed quotes remain inspectable. Explorer balance/history now run as bounded durable Rust operations through Etherscan V2; credentials are bound to Native session profiles and shared settings contain only public URLs/preferences. Restart requires rebinding credentials. Solana SOL/SPL/Token-2022 balance batches now run through independent Rust HTTP adapters with genesis verification, exact quantities and durable per-address records. Legacy key utilities and dependency cleanup remain on the phased migration plan. Multi-source ERC20 aggregation is excluded from the initial workbench under ADR-0004. See [the active migration plan](docs/plan/implementation-map.md) for verified checkpoints and remaining work.
+The Native Core migration is in progress. Account/ABI and generic RPC reads use the Rust Operation engine. Native balance batches freeze address lists, reserve bounded concurrency and retain independent metadata/results without guessing token decimals. The task center reloads durable records, shows paged traces and supports cancellation and receipt checks. Native transfers, native/ERC20 transfer batches and contract writes now use session-only signing identities, immutable Rust-prepared plans, durable broadcast intent, nonce ownership and explicit receipt reconciliation. Bounded event observations now use serialized Native HTTP polling and durable checkpoints. Restart leaves them dormant; explicit continuation creates a linked operation with the committed cursor and remaining budget. Write preparation has its own durable read record, linked frozen write and RPC evidence; failed quotes remain inspectable. Explorer balance/history now run as bounded durable Rust operations through Etherscan V2; credentials are bound to Native session profiles and shared settings contain only public URLs/preferences. Restart requires rebinding credentials. Solana SOL/SPL/Token-2022 balance batches now run through independent Rust HTTP adapters with genesis verification, exact quantities and durable per-address records. Legacy wallet creation/recovery, bulk key export and Solana vanity tools have been removed under ADR-0010/0006, along with their JS secret handlers and obsolete task queues. JS ABI/history authority and remaining dependency cleanup are still in progress. Multi-source ERC20 aggregation is excluded from the initial workbench under ADR-0004. See [the active migration plan](docs/plan/implementation-map.md) for verified checkpoints and remaining work.
 
-Native Core 迁移正在进行。账户/ABI 与通用 RPC 查询已进入 Rust Operation 引擎；批量余额查询由 Native 固定地址列表并有界执行，元数据失败时不会猜测代币精度。任务中心支持持久化记录重建、Trace 分页、取消与回执核对。单笔原生币转账、原生币/ERC20 固定转账批次与合约写入已接入会话签名身份、Rust 固定计划、持久化广播意图、nonce 归属及显式回执核对。事件观察已接 Native 有界 HTTP 轮询与持久化检查点；重启后保持休眠，显式继续创建关联新任务并继承游标与剩余预算。交易准备已拥有独立持久化读取记录、关联的固定写计划及 RPC 诊断证据，失败报价也能重建。Explorer 余额/历史已接 Rust 有界持久化读取及 Etherscan V2；连接凭据独立绑定到 Native 会话，共享设置只保存公开 URL 与偏好，重启需重新绑定。Solana SOL/SPL/Token-2022 余额批次也已进入独立 Rust HTTP、genesis 身份核验、精确数量和持久化逐地址记录。旧密钥工具与依赖清理仍待后续；依据 ADR-0004，初期工作台不包含多身份 ERC20 归集。真实进度与证据见[当前迁移计划](docs/plan/implementation-map.md)。
+Native Core 迁移正在进行。账户/ABI 与通用 RPC 查询已进入 Rust Operation 引擎；批量余额查询由 Native 固定地址列表并有界执行，元数据失败时不会猜测代币精度。任务中心支持持久化记录重建、Trace 分页、取消与回执核对。单笔原生币转账、原生币/ERC20 固定转账批次与合约写入已接入会话签名身份、Rust 固定计划、持久化广播意图、nonce 归属及显式回执核对。事件观察已接 Native 有界 HTTP 轮询与持久化检查点；重启后保持休眠，显式继续创建关联新任务并继承游标与剩余预算。交易准备已拥有独立持久化读取记录、关联的固定写计划及 RPC 诊断证据，失败报价也能重建。Explorer 余额/历史已接 Rust 有界持久化读取及 Etherscan V2；连接凭据独立绑定到 Native 会话，共享设置只保存公开 URL 与偏好，重启需重新绑定。Solana SOL/SPL/Token-2022 余额批次也已进入独立 Rust HTTP、genesis 身份核验、精确数量和持久化逐地址记录。依据 ADR-0010/0006，旧钱包创建/恢复、批量密钥导出与 Solana 虚荣地址入口已移除，JS 秘密处理及孤立队列一并删除；ABI/历史查询的 JS 权威调用和剩余依赖仍待收尾；依据 ADR-0004，初期工作台不包含多身份 ERC20 归集。真实进度与证据见[当前迁移计划](docs/plan/implementation-map.md)。
 
 ## Requirements / 环境要求
 

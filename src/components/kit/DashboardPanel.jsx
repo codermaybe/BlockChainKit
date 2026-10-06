@@ -1,13 +1,13 @@
 import React from "react";
-import { Activity, Boxes, Coins, Fuel, ShieldCheck, TrendingUp, Wallet } from "lucide-react";
+import { Activity, Boxes, Coins, Fuel, ShieldCheck, Send } from "lucide-react";
 import { Badge, Button, Panel, PanelBody, PanelHeader, StatusDot } from "./primitives.jsx";
 import { useI18n } from "../../lib/i18n.jsx";
 
 const stats = [
-  { labelKey: "dash.stat.wallets", value: "4", delta: "Wallet / Tx", icon: Wallet },
-  { labelKey: "dash.stat.txToday", value: "4", delta: "RPC / API", icon: Coins },
+  { labelKey: "dash.stat.writes", value: "EVM", delta: "Plan", icon: Send },
+  { labelKey: "dash.stat.reads", value: "RPC / API", delta: "Read", icon: Coins },
   { labelKey: "dash.stat.chains", value: "EVM + SOL", delta: "RPC", icon: Boxes },
-  { labelKey: "dash.stat.gas", value: "Gas", delta: "Live", icon: Fuel },
+  { labelKey: "dash.stat.gas", value: "Gwei", delta: "Read", icon: Fuel },
 ];
 
 export default function DashboardPanel({ onSelect }) {
@@ -32,9 +32,9 @@ export default function DashboardPanel({ onSelect }) {
           </div>
           <div className="flex shrink-0 gap-2">
             <Button
-              onClick={() => onSelect("wallet-basics")}
+              onClick={() => onSelect("transfer")}
             >
-              {t("dash.newWallet")}
+              {t("nav.transfer")}
             </Button>
             <Button
               variant="outline"
@@ -57,7 +57,6 @@ export default function DashboardPanel({ onSelect }) {
                     <Icon className="size-4.5" />
                   </span>
                   <Badge tone="primary">
-                    <TrendingUp className="size-3" />
                     {stat.delta}
                   </Badge>
                 </div>
@@ -74,7 +73,7 @@ export default function DashboardPanel({ onSelect }) {
           <PanelHeader icon={Activity} title={t("dash.featureTitle")} description={t("dash.featureDesc")} />
           <div className="grid gap-3 p-4 sm:grid-cols-2">
             {[
-              ["wallet-basics", "dash.feature.wallet", "dash.feature.walletDesc"],
+              ["transfer", "dash.feature.transfer", "dash.feature.transferDesc"],
               ["balance", "dash.feature.balance", "dash.feature.balanceDesc"],
               ["contract", "dash.feature.contract", "dash.feature.contractDesc"],
               ["batch-ops", "dash.feature.batch", "dash.feature.batchDesc"],

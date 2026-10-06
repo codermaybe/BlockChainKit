@@ -1,6 +1,6 @@
 import React from "react";
 import { Badge as AntBadge } from "antd";
-import { Menu, ScrollText, Settings2, Wallet } from "lucide-react";
+import { Menu, ScrollText, Settings2, ShieldCheck } from "lucide-react";
 import { StatusDot } from "./primitives.jsx";
 import { LanguageToggle } from "./LanguageToggle.jsx";
 import { ThemeToggle } from "./ThemeToggle.jsx";
@@ -49,10 +49,10 @@ export default function Topbar({ title, networkName, errorCount, onMenu, onLogs,
         <Settings2 className="size-4" />
       </button>
 
-      <button className="hidden items-center gap-2 rounded-lg bg-primary px-3 py-2 text-sm font-medium text-primary-foreground transition-opacity hover:opacity-90 xl:flex">
-        <Wallet className="size-4" />
+      <span className="hidden items-center gap-2 rounded-lg bg-primary px-3 py-2 text-sm font-medium text-primary-foreground xl:flex">
+        <ShieldCheck className="size-4" />
         <span>{t("set.localSign")}</span>
-      </button>
+      </span>
     </header>
   );
 }

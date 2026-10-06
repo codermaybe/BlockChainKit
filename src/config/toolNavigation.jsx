@@ -7,7 +7,7 @@ import {
 
 import EthersTab from "../container/EvmContain/EthersTab.jsx";
 import EtherTokenTab from "../container/EvmContain/EtherTokenTab.jsx";
-import WalletBasicTab from "../container/EvmContain/WalletBasicTab.jsx";
+import EvmOperationsTab from "../container/EvmContain/EvmOperationsTab.jsx";
 import WalletAdvancedTab from "../container/EvmContain/WalletAdvancedTab.jsx";
 import SolanaTab from "../container/SolanaContain/SolanaTab.jsx";
 import BatchToolTab from "../container/BatchContain/BatchToolTab.jsx";
@@ -31,10 +31,10 @@ const TOOL_SECTIONS = [
       },
       {
         key: "group3",
-        label: "钱包",
+        label: "交易与观察",
         tools: [
-          { key: "wallet-basicfunction", label: "基础功能", component: WalletBasicTab },
-          { key: "wallet-advanced", label: "进阶功能", component: WalletAdvancedTab },
+          { key: "evm-operations", label: "转账与链数据", component: EvmOperationsTab },
+          { key: "evm-observations", label: "历史与事件", component: WalletAdvancedTab },
         ],
       },
     ],

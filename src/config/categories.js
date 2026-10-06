@@ -6,10 +6,8 @@ export const LOG_CATEGORY = {
   TX_HISTORY: "wallet-history",
   BATCH_BALANCE: "batch-balance",
   BATCH_TRANSFER: "batch-transfer",
-  BATCH_WALLET: "batch-wallet",
   GAS_BOARD: "gas-board",
   SOLANA_BALANCE: "solana-balance",
-  SOLANA_VANITY: "solana-vanity",
   BASIC_CHAIN_DATA: "basic-chain-data",
   ETHERSCAN_BALANCE: "etherscan-balance",
 };

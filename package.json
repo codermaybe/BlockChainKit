@@ -14,12 +14,10 @@
   "homepage": "https://github.com/codermaybe/BlockChainKit#readme",
   "dependencies": {
     "@ant-design/icons": "^6.3.2",
-    "@solana/web3.js": "1.95.4",
     "@tauri-apps/api": "^2.11.1",
     "@testing-library/jest-dom": "^6.9.1",
     "@testing-library/react": "^16.3.2",
     "antd": "^6.4.3",
-    "bip39": "^3.1.0",
     "ethers": "^6.16.0",
     "lucide-react": "^0.468.0",
     "react": "^18.3.1",
@@ -57,13 +55,6 @@
       "last 1 firefox version",
       "last 1 safari version"
     ]
-  },
-  "overrides": {
-    "@solana/web3.js": "1.95.4",
-    "@solana/codecs-core": "2.2.0",
-    "@solana/codecs-data-structures": "2.2.0",
-    "@solana/codecs-numbers": "2.2.0",
-    "@solana/codecs-strings": "2.2.0"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.4",

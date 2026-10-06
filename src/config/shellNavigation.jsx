@@ -5,14 +5,12 @@ import {
   FileCode2,
   Gauge,
   History,
-  KeyRound,
   LayoutDashboard,
   Network,
   Radio,
   ScrollText,
   Send,
   Settings2,
-  Wallet,
 } from "lucide-react";
 
 import { getToolComponent } from "./toolNavigation.jsx";
@@ -26,27 +24,25 @@ export const shellGroups = [
     items: [{ id: "dashboard", labelKey: "nav.dashboard", icon: LayoutDashboard }],
   },
   {
-    id: "wallet",
-    labelKey: "group.wallet",
+    id: "evm",
+    labelKey: "group.evm",
     items: [
-      { id: "wallet-basics", labelKey: "nav.wallet-basics", icon: Wallet, toolKey: "wallet-basicfunction" },
-      { id: "wallet-import", labelKey: "nav.wallet-import", icon: KeyRound, toolKey: "wallet-advanced" },
       {
         id: "transfer",
         labelKey: "nav.transfer",
         icon: Send,
-        toolKey: "wallet-basicfunction",
+        toolKey: "evm-operations",
         props: { defaultActiveKey: "wallet-transfer" },
       },
+      { id: "chain-data", labelKey: "nav.chain-data", icon: Network, toolKey: "evm-operations", props: { defaultActiveKey: "base-chain-data" } },
       {
         id: "events",
         labelKey: "nav.events",
         icon: Radio,
-        toolKey: "wallet-advanced",
+        toolKey: "evm-observations",
         props: { defaultActiveKey: "contract-events" },
-        badgeKey: "badge.realtime",
       },
-      { id: "history", labelKey: "nav.history", icon: History, toolKey: "wallet-advanced" },
+      { id: "history", labelKey: "nav.history", icon: History, toolKey: "evm-observations" },
     ],
   },
   {

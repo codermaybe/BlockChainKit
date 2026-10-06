@@ -18,7 +18,7 @@
 | M02 秘密与写入生命周期 | DONE | Rust 会话身份；Native prepare/fees/nonce/ABI；冻结计划；持久化 broadcast intent；最多一次广播；不确定结果与显式 reconcile；重复/崩溃/秘密扫描 |
 | M03 Operation/Batch/Observation | DONE | UI 重建、取消、Trace；不可变 Batch 和子记录；Rust 有界调度与观察游标；删除执行旁路 |
 | M04 外部数据与 Solana | DONE（CLI/离线切片） | Explorer 与 Solana HTTP 在 Rust；凭据与设置分离；原生网络身份；独立协议语义与离线 stub 验证 |
-| M05 依赖与旧入口收尾 | READY | 去掉 JS 链/密钥 SDK 权威调用；依架构移除不属于核心的旧密钥工具；统一用户可见失败/待确认状态 |
+| M05 依赖与旧入口收尾 | IN_PROGRESS | 去掉 JS 链/密钥 SDK 权威调用；依架构移除不属于核心的旧密钥工具；统一用户可见失败/待确认状态 |
 | M06 质量与平台验证 | BLOCKED（依赖 M05） | Rust fmt/clippy/test + 前端 lint/test/build 纳入 CI；恢复与秘密扫描；桌面打包/IPC 演练。GUI/平台未核验时维持 VERIFYING |
 
 ## 每阶段提交规程
@@ -50,7 +50,7 @@
 - HTTP/signature 测试仅连接 loopback stub，核对实际已签名交易的 chain/nonce/gas/maxFee/value，并扫描 DB/trace/request 无测试密钥；没有连接真实链。
 - M02 结束时剩余：batch sender 与多身份 aggregator 仍调用旧 send_evm_transaction/sign_transaction，M03/M05 必须替代/移除；其他 RPC reads 尚未纳入 Finite record；报价的细粒度 RPC trace、Operation Center、Native observation 仍待 M03。
 - 完整连接凭据 UI、Explorer、Solana、旧密钥工具与 SDK 清理仍待 M04/M05；本次没有 packaged GUI/IPC/a11y 实机核验，M06 不能宣称 DONE。
-- 最后已验证位置：M04a–M04c；EVM、Explorer 与现有 Solana 余额读取均已接 Native，下一动作 M05 旧入口/依赖收尾。
+- 最后已验证位置：M04a–M04c；基线 eec1529 干净。2026-10-06 Codex 开始 M05a：依据 ADR-0010/0006 移除旧钱包生成、派生/秘密导出与 Solana 虚荣地址入口，清理孤立 JS 队列及依赖。M05b 仍需处理 ABI 描述和交易历史编排；M06 尚未开始。
 - M03a：任务中心从 Native journal 分页重建；Trace 分页；取消响应显示 too_late；固定写计划确认/回执核对沿用 Native 面板；关闭视图释放订阅，旧异步响应不会覆盖新视图。订阅先于查询，resync/5 秒查询修复事件丢失；列表按 last_event_seq 拒绝旧状态。
 - M03a 验证：前端完整 10 文件/27 测试通过，lint、Vite build 通过；包括订阅/查询竞争、晚到监听器清理、取消竞争、Trace cursor、重新打开待核对写记录。尚未做 packaged GUI 演练。
 - M03a 本地提交：a87f9ed。
@@ -108,6 +108,12 @@
 - 协议依据：[getGenesisHash](https://solana.com/docs/rpc/http/getgenesishash)、[getBalance](https://solana.com/docs/rpc/http/getbalance)、[getAccountInfo](https://solana.com/docs/rpc/http/getaccountinfo)、[getTokenAccountsByOwner](https://solana.com/docs/rpc/http/gettokenaccountsbyowner)。内置完整 genesis 取自 [Anza SDK ClusterType](https://github.com/anza-xyz/solana-sdk/blob/master/cluster-type/src/lib.rs)，只是预期值；实际 RPC 身份不同会显式失败，不自动接受重置或猜测网络。任意本地/私有 RPC 可显式填入 expected genesis。
 - M04c 提交边界：52 个明确源码/测试/fixture/清理/进度路径；新增文件 mode 100644。完整 diff、人审、allowlist/秘密模式/whitespace gate 后本地保存，不推送；排除 .env、本地配置、target、dist、node_modules、数据库和日志。
 - M04 CLI/离线完成，只覆盖现有 Explorer 与 Solana 余额入口；不等同于 Solana 观察/交易/签名能力全部实现，也没有真实链、packaged GUI/跨平台/a11y 核验。既有大 chunk 提示保留。整体仍 IN_PROGRESS；M05 READY，下一精确动作：审计并移除初期工作台不包含的旧密钥/虚荣地址入口，清理 JS 链/密钥 SDK 权威调用与无用依赖。M06 CI/平台验证仍待后续。
+
+- M04c 本地提交：eec1529。
+- M05a（DONE，CLI/离线切片）：依据 ADR-0010/0006，删除 EVM 钱包创建/恢复、批量密钥生成/派生/导入工具及 Solana 虚荣地址/Secret Key 导出入口和 WalletManager。工作台没有独立钱包管理区；转账保留 Native 会话身份、固定计划、确认和持久化生命周期。导航/默认页签/中英文说明/README 同步，首页移除伪造钱包与今日交易计数和未验证的节点就绪状态。
+- M05a：删除无调用方 useStagedTask、BatchTaskWorkbench、StageActionBar、TaskResultTable 和 JS 队列；输入拆行及公开结果 CSV 只作为 presentation helper 保留。删除 @solana/web3.js、bip39 及孤立 Solana overrides，lockfile 移除 50 个包，无新增包/保留版本升级；ms/tslib 的 dev/optional 标记随依赖图收敛。
+- M05a 验证：前端完整 24 文件/69 项通过，lint/build 通过（4818 modules，JS 主包 1190.39 kB，既有 >500 kB chunk 和 Browserslist 数据提示保留）；本次没有 Rust 代码/IPC/schema 变更，不重复声称 Rust 新验收。新文件 0644；明确路径暂存，完整 diff/allowlist/秘密模式/whitespace 审查，排除 .env、依赖、构建目录、数据库及本地文档配置。
+- 当前最后已验证：M05a。M05 仍 IN_PROGRESS，下一精确动作 M05b：把 ethers ABI 描述/协议校验与单位逻辑迁到 Native，处理 React RPC 历史扫描的调度旁路，再移除 ethers。M06 CI/packaged GUI/跨平台/a11y 未完成。
 
 ---
 
