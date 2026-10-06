@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { Button, Divider, Drawer, Input, Select, Space, Typography, message } from "antd";
+import { Button, Divider, Drawer, Select, Space, Typography, message } from "antd";
 import {
   getEvmChainByKey,
   getEvmChainOptions,
@@ -8,6 +8,9 @@ import {
 } from "../../config/chainRegistry";
 import { useAppSettings } from "../../state/AppSettingsContext";
 import { useI18n } from "../../lib/i18n.jsx";
+
+import PublicRpcEditor from "./PublicRpcEditor.jsx";
+import ConnectionCredentialControl from "./ConnectionCredentialControl.jsx";
 
 const { Text } = Typography;
 
@@ -53,7 +56,7 @@ export default function GlobalSettingsDrawer({ open, onClose }) {
       size={460}
       onClose={onClose}
       open={open}
-      destroyOnClose={false}
+      destroyOnClose={true}
     >
       <Space orientation="vertical" size="middle" style={{ width: "100%" }}>
         <p className="m-0 text-xs text-muted-foreground">{t("settings.persist")}</p>
@@ -96,11 +99,8 @@ export default function GlobalSettingsDrawer({ open, onClose }) {
             onChange={setEditingEvmChain}
             placeholder={t("settings.pickEvm")}
           />
-          <Input
-            placeholder={t("settings.customRpc")}
-            value={evmOverrideValue}
-            onChange={(e) => settings.setEvmRpcOverride(editingEvmChain, e.target.value)}
-          />
+          <PublicRpcEditor key={`${editingEvmChain}:${evmOverrideValue}`} value={evmOverrideValue} onSave={(value) => settings.setEvmRpcOverride(editingEvmChain, value)} />
+          {open && evmResolvedRpc.includes("{credential}") && <ConnectionCredentialControl key={evmResolvedRpc} family="evm_rpc" endpoint={evmResolvedRpc} />}
           <Text type="secondary" className="!text-xs">
             {t("settings.activeRpc")}: {evmResolvedRpc}
           </Text>
@@ -124,13 +124,7 @@ export default function GlobalSettingsDrawer({ open, onClose }) {
             onChange={setEditingSolanaCluster}
             placeholder={t("settings.pickSolana")}
           />
-          <Input
-              placeholder={t("settings.customRpc")}
-            value={solanaOverrideValue}
-            onChange={(e) =>
-              settings.setSolanaRpcOverride(editingSolanaCluster, e.target.value)
-            }
-          />
+          <PublicRpcEditor key={`${editingSolanaCluster}:${solanaOverrideValue}`} family="solana_rpc" value={solanaOverrideValue} onSave={(value) => settings.setSolanaRpcOverride(editingSolanaCluster, value)} />
           <Text type="secondary" className="!text-xs">
             {t("settings.activeRpc")}: {solanaResolvedRpc}
           </Text>
@@ -147,11 +141,7 @@ export default function GlobalSettingsDrawer({ open, onClose }) {
         </Divider>
 
         <div className="space-y-2">
-          <Input.Password
-            placeholder="Etherscan API Key"
-            value={settings.etherscanApiKey}
-            onChange={(e) => settings.setEtherscanApiKey(e.target.value)}
-          />
+          {open && <ConnectionCredentialControl key="explorer" family="explorer" endpoint="https://api.etherscan.io/v2/api" />}
         </div>
 
         <Divider style={{ margin: "8px 0" }} />

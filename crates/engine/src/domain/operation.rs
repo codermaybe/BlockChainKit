@@ -97,6 +97,7 @@ impl EffectClass {
 pub enum AdapterKind {
     Fake,
     JsonRpc,
+    Explorer,
 }
 
 impl AdapterKind {
@@ -104,6 +105,7 @@ impl AdapterKind {
         match self {
             AdapterKind::Fake => "fake",
             AdapterKind::JsonRpc => "json_rpc",
+            AdapterKind::Explorer => "explorer",
         }
     }
 }
@@ -199,6 +201,7 @@ pub enum ReadKind {
     RpcRead,
     Observation,
     WritePreparation,
+    Explorer,
 }
 
 impl ReadKind {
@@ -212,6 +215,7 @@ impl ReadKind {
             ReadKind::RpcRead => "rpc_read",
             ReadKind::Observation => "observation",
             ReadKind::WritePreparation => "write_preparation",
+            ReadKind::Explorer => "explorer",
         }
     }
 }

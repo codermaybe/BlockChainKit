@@ -4,7 +4,7 @@
 
 状态：IN_PROGRESS。此前“生产迁移完成”结论已由审计撤回。
 
-EVM 读取、会话写入、固定读写 Batch、Observation 和任务中心已接 Native；M03f 报价记录与 RPC 证据已完成 CLI/离线切片。连接凭据 UI、Explorer/Solana、旧密钥工具、CI 和平台验证仍待后续阶段。
+EVM 读取、会话写入、固定读写 Batch、Observation 和任务中心已接 Native；M03f 报价记录与 RPC 证据已完成 CLI/离线切片。Native 会话连接凭据和 Explorer V2 的 CLI/离线切片已完成；Solana、旧密钥工具、CI 和平台验证仍待后续阶段。
 
 当前阶段、验收和提交证据以 docs/plan/implementation-map.md 为准。下列 2026-09-19 清单是历史迁移声明，不作为本轮验收通过证据。
 
@@ -24,7 +24,7 @@ M01 已验证完成：RPC/网络/ABI 接线修复、回执 pending 语义、契�
 
 M03d 读取批次已接固定地址列表、独立元数据/余额记录、Native 有界并发、取消与恢复；缺少 token decimals 时保留原始值，不默认使用 18。ABI 编解码失败不再挂起，ABI 解码后的凭据回显在持久化前拒绝。
 
-Rust 完整 139 项通过（6 ignored），前端完整 48 项通过；lint/build/fmt/clippy/Tauri check 通过。IPC v7，schema v8 保留 v1–v7 records。没有真实链或 packaged GUI 核验。
+M03f 基线：Rust 完整 139 项通过（6 ignored），前端完整 48 项通过；lint/build/fmt/clippy/Tauri check 通过。IPC v7，schema v8 保留 v1–v7 records。没有真实链或 packaged GUI 核验。
 
 旧 send_evm_transaction/sign_transaction 与 Tauri 重复 HTTP 依赖已删除；依据 ADR-0004，移除初期范围之外的多身份 ERC20 归集入口。
 
@@ -32,7 +32,11 @@ M03e Native Observation 已接固定过滤器/轮询预算、串行 HTTP、原�
 
 M03f 的报价现在有独立持久化 Read Preparation，成功后关联冻结写计划，失败/取消/中断可重建。quote/validate/batch_preflight/reconciliation RPC 的参数、响应、耗时和底层错误进入 Trace；大 payload/revert data 保留为 artifact。失败/取消/晚到结果、报价崩溃、真实 RPC 超时与完整 revert artifact 均有离线回归证据。
 
-剩余：连接凭据 UI、Explorer/Solana、旧密钥工具、CI Rust gates 和 packaged GUI 核验。M03 的 CLI/离线切片完成，M04 READY；整体迁移仍 IN_PROGRESS。
+M04a/M04b 当前切片：公开 RPC 配置与 Native 会话凭据分离，绑定/替换/忘记由 Rust 管理；前端只查询状态、指纹和 revision，重启后凭据失效。EVM Native 读取/写入/Batch/Observation 自动捕获对应绑定。Explorer balance/有界 txlist 经 V2 GET、独立 Port 和 durable Finite Operation 执行；chain selector 保留第三方 provenance，不充当 observed network identity。记录请求、精确数量、安全响应/失败证据和耗时，可取消/恢复/分页查询，幂等 replay 不重新 HTTP。IPC v8/schema v9，保留 v1–v8 records 与准备/固定写计划关联。
+
+M04a/M04b 验证：Rust 完整 152 passed / 0 failed / 6 ignored，最终相关切片 24 项复验；前端完整 21 文件/61 项；fmt/clippy(-D warnings)/lint/build/Tauri check 通过。覆盖第三方协议、精确数量、取消/晚到/恢复/容量、会话凭据与回显扫描、v8 准备关联迁移、跨语言 fixtures、草稿清理与切换链后的迟到结果拒绝。未使用真实 API 或链，packaged GUI 仍待 M06 核验；既有大 chunk 提示保留。
+
+剩余：独立 Solana HTTP/genesis 身份/SOL-SPL 余额、旧密钥工具、CI Rust gates 和 packaged GUI 核验。M03 的 CLI/离线切片完成，M04 IN_PROGRESS；整体迁移仍 IN_PROGRESS。
 
 ## 2026-09-19 历史迁移声明
 

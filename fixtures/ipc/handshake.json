@@ -1,5 +1,5 @@
 {
-  "protocol": 7,
+  "protocol": 8,
   "core": "blockchainkit-native-core",
   "capabilities": [
     "account-inspection",
@@ -8,6 +8,8 @@
     "evm-write-batch",
     "evm-read-batch",
     "evm-log-observation",
-    "evm-write-preparation"
+    "evm-write-preparation",
+    "connection-credentials",
+    "explorer-read"
   ]
 }

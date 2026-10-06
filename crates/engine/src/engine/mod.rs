@@ -3,7 +3,9 @@
 //! world only through the ports (code-constraints §2, §3).
 
 mod batches;
+mod connections;
 mod executor;
+mod explorer;
 mod observations;
 mod preparations;
 mod read_batches;
@@ -21,7 +23,7 @@ use crate::domain::operation::{
     AdapterKind, EffectClass, OperationId, OperationRecord, OperationState, Transition, advance,
 };
 use crate::domain::plan::{
-    PreparedPlan, RawAdapterSpec, RawMethod, Scenario, digest_hex, plan_value, prepare_endpoint,
+    PreparedPlan, RawAdapterSpec, RawMethod, Scenario, digest_hex, plan_value,
 };
 use crate::domain::trace::{TraceKind, TracePage};
 use crate::ports::chain::{ChainAdapterConfig, ChainFactory};
@@ -104,15 +106,26 @@ pub struct StartRequest {
     pub source_operation_id: Option<OperationId>,
 }
 
+#[derive(Default)]
+pub struct ExternalServices {
+    pub transactions: Option<Arc<dyn crate::ports::transactions::TransactionPort>>,
+    pub explorer: Option<Arc<dyn crate::ports::explorer::ExplorerPort>>,
+}
+
 struct Inner {
     store: Arc<dyn RecordsPort>,
     chain_factory: Arc<dyn ChainFactory>,
     credentials: Arc<dyn CredentialVault>,
+    connection_bindings: Mutex<
+        HashMap<(crate::domain::connection::ConnectionFamily, String), connections::SessionBinding>,
+    >,
+    connection_revision: std::sync::atomic::AtomicU64,
     execution_slots: Arc<Semaphore>,
     events: broadcast::Sender<EngineEvent>,
     cancels: Mutex<HashMap<OperationId, watch::Sender<bool>>>,
     jobs: Mutex<Vec<tokio::task::JoinHandle<()>>>,
     transactions: Option<Arc<dyn crate::ports::transactions::TransactionPort>>,
+    explorer: Option<Arc<dyn crate::ports::explorer::ExplorerPort>>,
     write_runtime: Mutex<HashMap<OperationId, writes::WriteRuntime>>,
     write_gate: Mutex<()>,
     observation_gate: Mutex<()>,
@@ -193,6 +206,25 @@ impl Engine {
         transactions: Option<Arc<dyn crate::ports::transactions::TransactionPort>>,
         config: EngineConfig,
     ) -> Result<Arc<Engine>, StructuredError> {
+        Self::open_with_services(
+            store,
+            chain_factory,
+            credentials,
+            ExternalServices {
+                transactions,
+                explorer: None,
+            },
+            config,
+        )
+        .await
+    }
+    pub async fn open_with_services(
+        store: Arc<dyn RecordsPort>,
+        chain_factory: Arc<dyn ChainFactory>,
+        credentials: Arc<dyn CredentialVault>,
+        services: ExternalServices,
+        config: EngineConfig,
+    ) -> Result<Arc<Engine>, StructuredError> {
         let recovery_candidates = store.nonterminal_records().await.map_err(storage_error)?;
         for record in recovery_candidates {
             let transition = if matches!(
@@ -251,11 +283,14 @@ impl Engine {
                 store,
                 chain_factory,
                 credentials,
+                connection_bindings: Mutex::new(HashMap::new()),
+                connection_revision: std::sync::atomic::AtomicU64::new(0),
                 execution_slots: Arc::new(Semaphore::new(config.max_concurrent_operations.max(1))),
                 events,
                 cancels: Mutex::new(HashMap::new()),
                 jobs: Mutex::new(Vec::new()),
-                transactions,
+                transactions: services.transactions,
+                explorer: services.explorer,
                 write_runtime: Mutex::new(HashMap::new()),
                 write_gate: Mutex::new(()),
                 observation_gate: Mutex::new(()),
@@ -310,6 +345,11 @@ impl Engine {
         &self,
         reference: &str,
     ) -> Result<(), StructuredError> {
+        let mut bindings = self.inner.connection_bindings.lock().await;
+        bindings.retain(|_, binding| binding.reference != reference);
+        self.inner
+            .connection_revision
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.inner
             .credentials
             .revoke(reference)
@@ -371,25 +411,13 @@ impl Engine {
                 endpoint,
                 credential_ref,
             } => {
-                let credential = match credential_ref {
-                    Some(reference) => Some({
-                        if reference.len() > 128 {
-                            return Err(error(
-                                ErrorCode::InvalidRequest,
-                                "credential reference exceeds 128 bytes",
-                                json!({ "length": reference.len() }),
-                            ));
-                        }
-                        self.inner
-                            .credentials
-                            .resolve(&reference)
-                            .await
-                            .map_err(credential_error)?
-                    }),
-                    None => None,
-                };
-                let prepared =
-                    prepare_endpoint(&endpoint, credential.as_ref().map(|secret| secret.expose()))?;
+                let prepared = self
+                    .connection_endpoint(
+                        crate::domain::connection::ConnectionFamily::EvmRpc,
+                        &endpoint,
+                        credential_ref.as_deref(),
+                    )
+                    .await?;
                 (
                     AdapterKind::JsonRpc,
                     prepared.canonical,

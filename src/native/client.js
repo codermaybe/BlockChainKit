@@ -10,7 +10,7 @@ let protocolReady;
 export async function assertNativeProtocol() {
   if (!protocolReady) {
     protocolReady = invoke("handshake").then((reply) => {
-      if (reply.protocol !== 7 || reply.core !== "blockchainkit-native-core") {
+      if (reply.protocol !== 8 || reply.core !== "blockchainkit-native-core") {
         throw new Error("Native Core protocol mismatch. Restart with matching application files.");
       }
       return reply;
@@ -320,4 +320,17 @@ async function resolvePreparedWrite(preparation, batch, signal) {
   const write = batch ? snapshot?.operation : snapshot;
   if (!write || write.source_operation_id !== completed.id || write.plan_digest !== reference.plan_digest) throw new Error("Native prepared write link mismatch");
   return snapshot;
+}
+
+export function getConnectionStatus(profile) {
+  return nativeInvoke("get_connection_status", { profile });
+}
+export function bindConnectionCredential(profile, credential) {
+  return nativeInvoke("bind_connection_credential", { request: { profile, credential } });
+}
+export function forgetConnectionCredential(profile) {
+  return nativeInvoke("forget_connection_credential", { profile });
+}
+export function startExplorerRead({ endpoint, chainId, address, query, requestId = globalThis.crypto.randomUUID() }) {
+  return nativeInvoke("start_explorer_read", { request: { request_id: requestId, endpoint, chain_id: String(chainId), address, query } });
 }

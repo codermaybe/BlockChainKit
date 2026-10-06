@@ -1,8 +1,8 @@
 # Native Core 开发计划入口
 
 状态：`IN_PROGRESS`
-当前阶段：M04 — 外部数据与 Solana（READY）。
-M03a–M03f 的 CLI/离线切片已完成：任务中心、固定读写批次、观察、准备记录和 RPC 诊断证据。下一动作：M04 连接凭据 UI、Explorer 和独立 Solana HTTP。整体迁移及桌面实机验证未完成。
+当前阶段：M04 — 外部数据与 Solana（IN_PROGRESS）。
+M03a–M03f 的 CLI/离线切片已完成：任务中心、固定读写批次、观察、准备记录和 RPC 诊断证据。M04a/M04b 的 CLI/离线切片已完成：Native 会话凭据 UI、Explorer V2 查询、恢复/取消/秘密扫描及阶段提交检查。下一动作：M04c 独立 Solana HTTP、genesis 身份及精确 SOL/SPL 余额。整体迁移及桌面实机验证未完成。
 
 2026-10-06：用户授权按审计结果继续生产迁移并按阶段创建本地 Git 提交。旧有“迁移 DONE”结论撤回；当前可验证事实和验收条件见 implementation-map.md。
 

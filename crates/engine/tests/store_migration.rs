@@ -79,7 +79,7 @@ async fn newer_schema_is_refused_never_downgraded() {
     match refusal {
         Err(StorageError::SchemaTooNew { found, supported }) => {
             assert_eq!(found, 99);
-            assert_eq!(supported, 8);
+            assert_eq!(supported, 9);
         }
         other => panic!("expected SchemaTooNew, got {other:?}"),
     }
@@ -119,7 +119,7 @@ async fn version_two_records_survive_the_write_lifecycle_migration() {
             |row| row.get(0),
         )
         .unwrap();
-    assert_eq!(version, "8");
+    assert_eq!(version, "9");
 }
 
 #[tokio::test]
@@ -149,7 +149,7 @@ async fn version_three_migration_preserves_write_results_claims_and_nonce_owners
             |row| row.get::<_, String>(0)
         )
         .unwrap(),
-        "8"
+        "9"
     );
     assert_eq!(conn.query_row("SELECT operation_id FROM nonce_claim WHERE chain_id = '1' AND address = 'sender' AND nonce = '7'", [], |row| row.get::<_, i64>(0)).unwrap(), 7);
 }
@@ -328,7 +328,7 @@ async fn version_six_read_result_trace_and_request_claim_survive_observation_mig
             |r| r.get::<_, String>(0)
         )
         .unwrap(),
-        "8"
+        "9"
     );
 }
 
@@ -403,6 +403,100 @@ async fn version_seven_dormant_observation_and_checkpoint_survive_preparation_mi
             |r| r.get::<_, String>(0)
         )
         .unwrap(),
-        "8"
+        "9"
+    );
+}
+
+#[tokio::test]
+async fn version_eight_preserves_preparation_results_frozen_links_and_claims() {
+    use engine::domain::operation::{
+        AdapterKind, EffectClass, OperationState, ReadKind, ReadResult,
+    };
+    use engine::domain::trace::TraceKind;
+    use engine::ports::records::{ClaimRequest, NewEntry, RecordPatchFields};
+    use serde_json::json;
+    let dir = TempDir::new("store-v8-preparation");
+    let store = open_store(dir.path()).await;
+    let prep = store
+        .claim_and_create(ClaimRequest {
+            now_ms: 1,
+            request_id: "v8-preparation".into(),
+            plan_digest: "prep-digest".into(),
+            plan_snapshot: json!({"kind":"evm_write_preparation","endpoint":"https://rpc.example"}),
+            adapter_kind: AdapterKind::JsonRpc,
+            effect_class: EffectClass::Read,
+            source_operation_id: None,
+            first_entries: vec![],
+        })
+        .await
+        .unwrap()
+        .record;
+    let write = store.claim_and_create(ClaimRequest {
+        now_ms: 2, request_id: "v8-frozen".into(), plan_digest: "write-digest".into(),
+        plan_snapshot: json!({"endpoint":"https://rpc.example","transaction":{"chain_id":"1","nonce":"7"}}),
+        adapter_kind: AdapterKind::JsonRpc, effect_class: EffectClass::Broadcast,
+        source_operation_id: Some(prep.id), first_entries: vec![],
+    }).await.unwrap().record;
+    store
+        .commit_transition(
+            prep.id,
+            OperationState::Prepared,
+            OperationState::Running,
+            RecordPatchFields::default(),
+            vec![],
+        )
+        .await
+        .unwrap();
+    let prep = store
+        .commit_transition(
+            prep.id,
+            OperationState::Running,
+            OperationState::Succeeded,
+            RecordPatchFields {
+                result: Some(ReadResult {
+                    kind: ReadKind::WritePreparation,
+                    value: json!({"operation_id":write.id,"plan_digest":write.plan_digest})
+                        .to_string(),
+                    raw_size: 0,
+                    artifact: None,
+                }),
+                ..Default::default()
+            },
+            vec![NewEntry::new(
+                3,
+                TraceKind::StateChanged,
+                json!({"to":"succeeded"}),
+            )],
+        )
+        .await
+        .unwrap()
+        .record;
+    drop(store);
+    let conn = rusqlite::Connection::open(dir.path().join("records.db")).unwrap();
+    conn.execute("UPDATE meta SET value='8' WHERE key='schema_version'", [])
+        .unwrap();
+    drop(conn);
+    let store = open_store(dir.path()).await;
+    assert_eq!(
+        store
+            .get_by_request_id("v8-preparation")
+            .await
+            .unwrap()
+            .unwrap(),
+        prep
+    );
+    assert_eq!(
+        store.get_by_request_id("v8-frozen").await.unwrap().unwrap(),
+        write
+    );
+    assert_eq!(
+        store
+            .trace_page(prep.id, None, 10)
+            .await
+            .unwrap()
+            .unwrap()
+            .entries
+            .len(),
+        1
     );
 }

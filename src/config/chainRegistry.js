@@ -15,7 +15,7 @@ export const EVM_CHAIN_REGISTRY = [
     envKey: "RPC_ETH_MAINNET",
     defaultRpc: "https://eth.llamarpc.com",
     explorerTx: "https://etherscan.io/tx/",
-    explorerApiBase: "https://api.etherscan.io/api",
+    explorerApiBase: "https://api.etherscan.io/v2/api",
   },
   {
     key: "eth-sepolia",
@@ -25,7 +25,7 @@ export const EVM_CHAIN_REGISTRY = [
     envKey: "RPC_ETH_SEPOLIA",
     defaultRpc: "https://ethereum-sepolia-rpc.publicnode.com",
     explorerTx: "https://sepolia.etherscan.io/tx/",
-    explorerApiBase: "https://api-sepolia.etherscan.io/api",
+    explorerApiBase: "https://api.etherscan.io/v2/api",
   },
   {
     key: "eth-goerli",
@@ -35,7 +35,7 @@ export const EVM_CHAIN_REGISTRY = [
     envKey: "RPC_ETH_GOERLI",
     defaultRpc: "https://ethereum-goerli-rpc.publicnode.com",
     explorerTx: "https://goerli.etherscan.io/tx/",
-    explorerApiBase: "https://api-goerli.etherscan.io/api",
+    explorerApiBase: null,
   },
   {
     key: "bsc-mainnet",
@@ -45,7 +45,7 @@ export const EVM_CHAIN_REGISTRY = [
     envKey: "RPC_BSC_MAINNET",
     defaultRpc: "https://bsc-dataseed.binance.org",
     explorerTx: "https://bscscan.com/tx/",
-    explorerApiBase: "https://api.bscscan.com/api",
+    explorerApiBase: "https://api.etherscan.io/v2/api",
   },
   {
     key: "base-mainnet",
@@ -55,7 +55,7 @@ export const EVM_CHAIN_REGISTRY = [
     envKey: "RPC_BASE_MAINNET",
     defaultRpc: "https://base-rpc.publicnode.com",
     explorerTx: "https://basescan.org/tx/",
-    explorerApiBase: "https://api.basescan.org/api",
+    explorerApiBase: "https://api.etherscan.io/v2/api",
   },
   {
     key: "arbitrum-mainnet",
@@ -65,7 +65,7 @@ export const EVM_CHAIN_REGISTRY = [
     envKey: "RPC_ARBITRUM_MAINNET",
     defaultRpc: "https://arbitrum-one-rpc.publicnode.com",
     explorerTx: "https://arbiscan.io/tx/",
-    explorerApiBase: "https://api.arbiscan.io/api",
+    explorerApiBase: "https://api.etherscan.io/v2/api",
   },
   {
     key: "optimism-mainnet",
@@ -75,7 +75,7 @@ export const EVM_CHAIN_REGISTRY = [
     envKey: "RPC_OPTIMISM_MAINNET",
     defaultRpc: "https://optimism-rpc.publicnode.com",
     explorerTx: "https://optimistic.etherscan.io/tx/",
-    explorerApiBase: "https://api-optimistic.etherscan.io/api",
+    explorerApiBase: "https://api.etherscan.io/v2/api",
   },
 ];
 

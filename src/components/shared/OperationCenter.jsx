@@ -15,6 +15,7 @@ const json = (value) => JSON.stringify(value, null, 2);
 
 function operationLabel(record) {
   const plan = record.plan_snapshot;
+  if (plan.kind === "explorer_read") return `Explorer ${plan.query.kind}`;
   if (plan.kind === "evm_write_preparation") return "EVM Write Preparation";
   if (plan.kind === "evm_write_batch") return "EVM Batch";
   if (plan.kind === "evm_log_observation") return "EVM Observation";

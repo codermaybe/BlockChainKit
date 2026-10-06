@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useEffect, useMemo, useState } from "react";
-import { nonSecretSettings } from "../config/settingsPersistence.js";
+import { nonSecretSettings, hasEmbeddedRpcCredential } from "../config/settingsPersistence.js";
 import {
   getEvmChainByKey,
   getSolanaClusterByKey,
@@ -17,7 +17,6 @@ const DEFAULT_SETTINGS = {
     evm: {},
     solana: {},
   },
-  etherscanApiKey: "",
 };
 
 const AppSettingsContext = createContext(null);
@@ -65,7 +64,6 @@ function normalizeSettings(raw) {
     preferredChainKey: preferredEvmChainKey,
     preferredSolanaClusterKey,
     rpcOverrides: normalizeRpcOverrides(parsed.rpcOverrides),
-    etherscanApiKey: parsed.etherscanApiKey || "",
   };
 }
 
@@ -115,6 +113,7 @@ export function AppSettingsProvider({ children }) {
       setEvmRpcOverride: (chainKey, rpc) => {
         const chain = getEvmChainByKey(chainKey);
         const value = (rpc || "").trim();
+        if (hasEmbeddedRpcCredential(value)) throw new Error("Use a public RPC template with {credential}");
         setSettings((prev) => {
           const nextEvm = { ...prev.rpcOverrides.evm };
           if (!value) {
@@ -146,6 +145,7 @@ export function AppSettingsProvider({ children }) {
       setSolanaRpcOverride: (clusterKey, rpc) => {
         const cluster = getSolanaClusterByKey(clusterKey);
         const value = (rpc || "").trim();
+        if (hasEmbeddedRpcCredential(value)) throw new Error("Use a public RPC template with {credential}");
         setSettings((prev) => {
           const nextSolana = { ...prev.rpcOverrides.solana };
           if (!value) {
@@ -175,9 +175,6 @@ export function AppSettingsProvider({ children }) {
         return resolveSolanaRpc(cluster.key, override);
       },
 
-      setEtherscanApiKey: (apiKey) => {
-        setSettings((prev) => ({ ...prev, etherscanApiKey: apiKey || "" }));
-      },
       resetSettings: () => setSettings(DEFAULT_SETTINGS),
     }),
     [isHydrated, settings]

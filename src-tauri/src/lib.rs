@@ -7,16 +7,21 @@
 use std::sync::Arc;
 
 use engine::adapters::credentials::SessionCredentialVault;
+use engine::adapters::explorer::EtherscanExplorer;
 use engine::adapters::factory::DefaultChainFactory;
 use engine::adapters::store::SqliteStore;
 use engine::adapters::transactions::EvmTransactions;
 use engine::domain::batch::PrepareBatchRequest;
+use engine::domain::connection::{
+    BindConnectionCredentialRequest, ConnectionProfile, ConnectionStatus,
+};
 use engine::domain::error::StructuredError;
+use engine::domain::explorer::StartExplorerRequest;
 use engine::domain::observation::{ResumeObservationRequest, StartObservationRequest};
 use engine::domain::operation::OperationId;
 use engine::domain::read_batch::StartReadBatchRequest;
 use engine::domain::write::{ExecuteWriteRequest, PrepareWriteRequest, SessionIdentity};
-use engine::engine::{Engine, EngineConfig};
+use engine::engine::{Engine, EngineConfig, ExternalServices};
 use engine::interface::{
     self, BatchDto, CancelDto, EngineEventDto, ErrorDto, HandshakeDto, ObservationDto,
     OperationDto, ReadBatchDto, StartDto, TracePageDto,
@@ -40,14 +45,17 @@ pub fn run() -> tauri::Result<()> {
             let engine = tauri::async_runtime::block_on(async move {
                 let store = SqliteStore::open(&data_dir).map_err(engine::engine::storage_error)?;
                 let config = EngineConfig::prototype();
-                Engine::open_with_transactions(
+                Engine::open_with_services(
                     Arc::new(store),
                     Arc::new(DefaultChainFactory),
                     Arc::new(SessionCredentialVault::bounded(128, 16 * 1024)),
-                    Some(Arc::new(EvmTransactions::new(
-                        config.read_timeout,
-                        config.max_response_bytes,
-                    ))),
+                    ExternalServices {
+                        explorer: Some(Arc::new(EtherscanExplorer)),
+                        transactions: Some(Arc::new(EvmTransactions::new(
+                            config.read_timeout,
+                            config.max_response_bytes,
+                        ))),
+                    },
                     config,
                 )
                 .await
@@ -83,6 +91,10 @@ pub fn run() -> tauri::Result<()> {
         })
         .invoke_handler(tauri::generate_handler![
             handshake,
+            get_connection_status,
+            bind_connection_credential,
+            forget_connection_credential,
+            start_explorer_read,
             import_connection_credential,
             revoke_connection_credential,
             start_account_inspection,
@@ -385,4 +397,50 @@ async fn resume_evm_observation(
         .await
         .map_err(structured_to_dto)?;
     interface::observation_dto(&record).map_err(structured_to_dto)
+}
+
+#[tauri::command]
+async fn get_connection_status(
+    state: tauri::State<'_, AppState>,
+    profile: ConnectionProfile,
+) -> Result<ConnectionStatus, ErrorDto> {
+    state
+        .engine
+        .connection_status(profile)
+        .await
+        .map_err(structured_to_dto)
+}
+#[tauri::command]
+async fn bind_connection_credential(
+    state: tauri::State<'_, AppState>,
+    request: BindConnectionCredentialRequest,
+) -> Result<ConnectionStatus, ErrorDto> {
+    state
+        .engine
+        .bind_connection_credential(request)
+        .await
+        .map_err(structured_to_dto)
+}
+#[tauri::command]
+async fn forget_connection_credential(
+    state: tauri::State<'_, AppState>,
+    profile: ConnectionProfile,
+) -> Result<ConnectionStatus, ErrorDto> {
+    state
+        .engine
+        .forget_connection_credential(profile)
+        .await
+        .map_err(structured_to_dto)
+}
+#[tauri::command]
+async fn start_explorer_read(
+    state: tauri::State<'_, AppState>,
+    request: StartExplorerRequest,
+) -> Result<OperationDto, ErrorDto> {
+    state
+        .engine
+        .start_explorer_read(request)
+        .await
+        .map(|record| interface::operation_dto(&record))
+        .map_err(structured_to_dto)
 }

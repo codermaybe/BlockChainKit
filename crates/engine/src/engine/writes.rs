@@ -8,13 +8,13 @@ use crate::domain::operation::{
     EffectClass, OperationId, OperationRecord, OperationState, ReadKind, ReadResult, Transition,
     advance_write,
 };
-use crate::domain::plan::{digest_hex, prepare_endpoint};
+use crate::domain::plan::digest_hex;
 use crate::domain::trace::TraceKind;
 use crate::domain::write::{ExecuteWriteRequest, PrepareWriteRequest, SessionIdentity, WritePlan};
 use crate::ports::records::{CommitReceipt, NewEntry, NonceClaim, RecordPatchFields};
 use crate::ports::transactions::{TransactionPort, WriteConnection};
 
-use super::{Engine, credential_error, now_ms, storage_error};
+use super::{Engine, now_ms, storage_error};
 
 #[derive(Clone)]
 pub(super) struct WriteRuntime {
@@ -47,17 +47,13 @@ impl Engine {
         endpoint: &str,
         credential_ref: Option<&str>,
     ) -> Result<(String, WriteConnection), StructuredError> {
-        let credential = match credential_ref {
-            Some(reference) => Some(
-                self.inner
-                    .credentials
-                    .resolve(reference)
-                    .await
-                    .map_err(credential_error)?,
-            ),
-            None => None,
-        };
-        let prepared = prepare_endpoint(endpoint, credential.as_ref().map(|value| value.expose()))?;
+        let prepared = self
+            .connection_endpoint(
+                crate::domain::connection::ConnectionFamily::EvmRpc,
+                endpoint,
+                credential_ref,
+            )
+            .await?;
         Ok((
             prepared.canonical,
             WriteConnection {

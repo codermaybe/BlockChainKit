@@ -17,6 +17,7 @@ pub enum ErrorCode {
     RequestTimeout,
     ResponseTooLarge,
     RpcRejected,
+    ExplorerRejected,
     MalformedResponse,
     Transport,
     IdentityMismatch,

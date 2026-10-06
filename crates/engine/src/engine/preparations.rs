@@ -705,7 +705,11 @@ fn frozen_claim(
     })
 }
 
-fn public_input_conflicts(value: &serde_json::Value, secrets: &[String], depth: u8) -> bool {
+pub(super) fn public_input_conflicts(
+    value: &serde_json::Value,
+    secrets: &[String],
+    depth: u8,
+) -> bool {
     if depth > 16 {
         return true;
     }

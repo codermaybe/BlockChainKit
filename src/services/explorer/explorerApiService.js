@@ -1,60 +1,24 @@
 import { getEvmChainByKey } from "../../config/chainRegistry.js";
+import { startExplorerRead, waitForOperation } from "../../native/client.js";
 
-async function fetchExplorerJson(url) {
-  const response = await fetch(url);
-  if (!response.ok) {
-    throw new Error(`请求失败: ${response.status}`);
-  }
-
-  const data = await response.json();
-  if (data.status === "0" && data.message !== "No transactions found") {
-    throw new Error(data.result || data.message || "浏览器 API 查询失败");
-  }
-  return data;
-}
-
-function getExplorerApiBase(chainKey) {
+async function explorerRead({ chainKey, address, query, signal, onOperation }) {
+  if (signal?.aborted) throw new DOMException("View closed", "AbortError");
   const chain = getEvmChainByKey(chainKey);
-  if (!chain.explorerApiBase) {
-    throw new Error(`${chain.name} 暂不支持浏览器 API`);
-  }
-  return { chain, apiBase: chain.explorerApiBase };
+  if (!chain.explorerApiBase) throw new Error(`${chain.name}: Explorer API unavailable`);
+  const operation = await startExplorerRead({ endpoint: chain.explorerApiBase, chainId: chain.chainId, address, query });
+  if (signal?.aborted) throw new DOMException("View closed", "AbortError");
+  onOperation?.(operation);
+  const completed = await waitForOperation(operation, { signal });
+  if (completed.result?.kind !== "explorer") throw new Error("Native Core returned no Explorer result");
+  const value = JSON.parse(completed.result.value);
+  if (value.kind !== query.kind) throw new Error("Native Core Explorer result kind mismatch");
+  return { chain, value, operation: completed };
 }
-
-export async function fetchTxList({ chainKey, address, apiKey, page = 1, offset = 50 }) {
-  const { chain, apiBase } = getExplorerApiBase(chainKey);
-  const params = new URLSearchParams({
-    module: "account",
-    action: "txlist",
-    address,
-    startblock: "0",
-    endblock: "99999999",
-    page: `${page}`,
-    offset: `${offset}`,
-    sort: "desc",
-    apikey: apiKey || "",
-  });
-  const data = await fetchExplorerJson(`${apiBase}?${params.toString()}`);
-  return {
-    chain,
-    result: Array.isArray(data.result) ? data.result : [],
-    raw: data,
-  };
+export async function fetchTxList({ chainKey, address, page = 1, offset = 50, signal, onOperation }) {
+  const data = await explorerRead({ chainKey, address, query: { kind: "transactions", page, limit: offset }, signal, onOperation });
+  return { chain: data.chain, result: data.value.rows, operation: data.operation };
 }
-
-export async function fetchNativeBalance({ chainKey, address, apiKey }) {
-  const { chain, apiBase } = getExplorerApiBase(chainKey);
-  const params = new URLSearchParams({
-    module: "account",
-    action: "balance",
-    address,
-    tag: "latest",
-    apikey: apiKey || "",
-  });
-  const data = await fetchExplorerJson(`${apiBase}?${params.toString()}`);
-  return {
-    chain,
-    result: data.result,
-    raw: data,
-  };
+export async function fetchNativeBalance({ chainKey, address, signal, onOperation }) {
+  const data = await explorerRead({ chainKey, address, query: { kind: "balance" }, signal, onOperation });
+  return { chain: data.chain, result: data.value.amount, operation: data.operation };
 }

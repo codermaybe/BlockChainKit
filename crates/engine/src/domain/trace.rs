@@ -25,6 +25,9 @@ pub enum TraceKind {
     BroadcastResponse,
     Reconciliation,
     Checkpoint,
+    ApiError,
+    ApiResponse,
+    ApiRequest,
 }
 
 impl TraceKind {
@@ -47,6 +50,9 @@ impl TraceKind {
             TraceKind::BroadcastResponse => "broadcast_response",
             TraceKind::Reconciliation => "reconciliation",
             TraceKind::Checkpoint => "checkpoint",
+            TraceKind::ApiError => "api_error",
+            TraceKind::ApiResponse => "api_response",
+            TraceKind::ApiRequest => "api_request",
         }
     }
 
@@ -69,6 +75,9 @@ impl TraceKind {
             "broadcast_response" => Some(TraceKind::BroadcastResponse),
             "reconciliation" => Some(TraceKind::Reconciliation),
             "checkpoint" => Some(TraceKind::Checkpoint),
+            "api_error" => Some(TraceKind::ApiError),
+            "api_response" => Some(TraceKind::ApiResponse),
+            "api_request" => Some(TraceKind::ApiRequest),
             _ => None,
         }
     }

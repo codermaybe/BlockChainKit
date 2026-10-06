@@ -25,8 +25,8 @@ export function useChainRpc() {
 
   const onChangeRpc = (nextRpc) => {
     const value = nextRpc || "";
-    setRpc(value);
     settings.setEvmRpcOverride(chainKey, value);
+    setRpc(value);
   };
 
   const selectedChain = getEvmChainByKey(chainKey);

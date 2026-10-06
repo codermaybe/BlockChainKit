@@ -1,6 +1,9 @@
 import React from "react";
-import { Input, Select, Typography } from "antd";
+import { Select, Typography } from "antd";
 import { useI18n } from "../../lib/i18n.jsx";
+
+import PublicRpcEditor from "./PublicRpcEditor.jsx";
+import ConnectionCredentialControl from "./ConnectionCredentialControl.jsx";
 
 const { Text } = Typography;
 
@@ -30,12 +33,8 @@ export default function ChainRpcSelector({
       </div>
       <div className="space-y-2 lg:col-span-2">
         <Text strong>{rpcLabel || t("chainRpc.rpc")}</Text>
-        <Input
-          value={rpc}
-          onChange={(event) => onChangeRpc?.(event.target.value)}
-          placeholder={t("chainRpc.placeholder")}
-          disabled={disabled}
-        />
+        <PublicRpcEditor key={`${chainKey}:${rpc}`} value={rpc} onSave={onChangeRpc} placeholder={t("chainRpc.placeholder")} disabled={disabled} />
+        {rpc?.includes("{credential}") && <ConnectionCredentialControl key={`credential:${rpc}`} family="evm_rpc" endpoint={rpc} />}
       </div>
     </div>
   );

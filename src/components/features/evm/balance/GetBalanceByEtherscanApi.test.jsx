@@ -1,0 +1,36 @@
+import React from "react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { expect, it, vi } from "vitest";
+import GetBalanceByEtherscanApi from "./GetBalanceByEtherscanApi.jsx";
+import { fetchNativeBalance } from "../../../../services/explorer/explorerApiService.js";
+let chain = { chainKey: "eth-sepolia", chainId: 11155111, rpc: "https://rpc.example", symbol: "ETH" };
+vi.mock("../../../../hooks/useChainRpc.js", () => ({ useChainRpc: () => chain }));
+vi.mock("../../../../lib/i18n.jsx", () => ({ useI18n: () => ({ locale: "zh" }) }));
+vi.mock("../../../../state/TaskLogContext", () => ({ useTaskLog: () => ({ addLog: vi.fn() }) }));
+vi.mock("../../../../services/explorer/explorerApiService.js", () => ({ fetchNativeBalance: vi.fn() }));
+vi.mock("../../../shared/ChainRpcSelector.jsx", () => ({ default: () => <span>Chain selector</span> }));
+vi.mock("../../../shared/ConnectionCredentialControl.jsx", () => ({ default: () => <span>Session credential</span> }));
+vi.mock("ethers", () => ({ ethers: { isAddress: () => true, formatUnits: (value) => value } }));
+vi.mock("antd", () => ({
+  Input: ({ value, onChange, placeholder }) => <input placeholder={placeholder} value={value} onChange={onChange} />,
+  Button: ({ children, onClick, loading }) => <button disabled={loading} onClick={onClick}>{children}</button>,
+  Card: ({ children }) => <div>{children}</div>, Space: ({ children }) => <div>{children}</div>,
+  Typography: { Text: ({ children }) => <span>{children}</span> }, Alert: ({ title }) => <div>{title}</div>,
+  message: { error: vi.fn(), success: vi.fn() },
+}));
+it("clears old context and ignores a late Explorer result after the selected chain changes", async () => {
+  let finish;
+  fetchNativeBalance.mockImplementationOnce(({ onOperation }) => { onOperation({ id: 7 }); return new Promise((resolve) => { finish = resolve; }); });
+  const view = render(<GetBalanceByEtherscanApi />);
+  fireEvent.change(screen.getByPlaceholderText("0x..."), { target: { value: "public-address" } });
+  fireEvent.click(screen.getByText("开始查询"));
+  expect(screen.getByText(/#7/)).toBeTruthy();
+  const signal = fetchNativeBalance.mock.calls[0][0].signal;
+  chain = { ...chain, chainKey: "eth-mainnet", chainId: 1 };
+  view.rerender(<GetBalanceByEtherscanApi />);
+  expect(signal.aborted).toBe(true);
+  await act(async () => { finish({ result: "old-balance", chain: { symbol: "ETH" } }); });
+  expect(screen.queryByText(/old-balance/)).toBeNull();
+  expect(screen.queryByText(/#7/)).toBeNull();
+  expect(screen.getByText("开始查询").disabled).toBe(false);
+});

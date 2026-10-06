@@ -12,3 +12,6 @@ pub mod write;
 pub mod observation;
 
 pub mod preparation;
+
+pub mod connection;
+pub mod explorer;

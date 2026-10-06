@@ -17,7 +17,7 @@
 | M01 接线与基线 | DONE | 默认 RPC 与网络标识一致；ABI JSON/重载/多返回值完整；无回执不显示成功；补齐 IPC fixtures；离线前后端检查 |
 | M02 秘密与写入生命周期 | DONE | Rust 会话身份；Native prepare/fees/nonce/ABI；冻结计划；持久化 broadcast intent；最多一次广播；不确定结果与显式 reconcile；重复/崩溃/秘密扫描 |
 | M03 Operation/Batch/Observation | DONE | UI 重建、取消、Trace；不可变 Batch 和子记录；Rust 有界调度与观察游标；删除执行旁路 |
-| M04 外部数据与 Solana | READY | Explorer 与 Solana HTTP 在 Rust；凭据与设置分离；原生网络身份；独立协议语义与离线 stub 验证 |
+| M04 外部数据与 Solana | IN_PROGRESS | Explorer 与 Solana HTTP 在 Rust；凭据与设置分离；原生网络身份；独立协议语义与离线 stub 验证 |
 | M05 依赖与旧入口收尾 | BLOCKED（依赖 M04） | 去掉 JS 链/密钥 SDK 权威调用；依架构移除不属于核心的旧密钥工具；统一用户可见失败/待确认状态 |
 | M06 质量与平台验证 | BLOCKED（依赖 M05） | Rust fmt/clippy/test + 前端 lint/test/build 纳入 CI；恢复与秘密扫描；桌面打包/IPC 演练。GUI/平台未核验时维持 VERIFYING |
 
@@ -90,7 +90,15 @@
 - M03f：任务中心可查看准备过程和失败原因，成功后以 source ID/digest 验证关联并打开冻结计划；前端显示失败任务 ID，关闭视图释放等待与订阅，不自动取消或授权。IPC v7（evm-write-preparation），schema v8 显式标记新增记录语法，保留 v1–v7。
 - M03f 验证：最终完整 Rust 139 passed / 0 failed / 6 ignored（5 个崩溃 fixture 由父测试实际执行，live RPC 未启用）；前端完整 17 文件/48 项；fmt、clippy(all-targets/all-features -D warnings)、lint/build、Tauri check --offline --locked 通过。覆盖并发 request claim、失败报价重开/不重试、取消/晚到结果/容量释放、报价中进程崩溃、逐次真实 quote/validate RPC 对照、RPC 超时、完整 revert artifact、凭据碰撞及既有签名/nonce/广播/恢复回归。schema v1–v7 迁移保留记录、claim、nonce、membership 和 Observation checkpoint。
 - M03f 暂存边界：37 个明确源码、测试、fixture、README 和进度文档路径；完整 staged diff 与 allowlist/秘密模式/whitespace gate 后本地保存，不推送。没有连接真实链；packaged GUI/跨平台/a11y 实机未核验，M06 尚未完成。构建仍有既有大 chunk 提示。
-- M03 的 CLI/离线垂直切片验收完成；整体仍 IN_PROGRESS。下一精确动作：M04，先接独立会话连接凭据 UI，随后迁移 Explorer HTTP 与 Solana 原生 RPC/网络身份；禁止把 EVM chain ID/nonce/receipt 语义套到 Solana。M05 旧密钥/SDK 收尾及 M06 CI/平台验证仍待后续。
+- M03f 本地提交：0cff39d。
+- 2026-10-06 Codex 继续 M04a/M04b：基线干净；Native 会话凭据绑定 + Explorer HTTP 一起接线，避免旧 JS 查询继续取用共享明文 key。官方 Etherscan 文档确认 V2 统一 API base 与 chainid；更换旧 V1 endpoints。Solana HTTP 随后的 M04c 独立推进。
+- M04a/M04b（DONE，CLI/离线切片）：Native 以 family + canonical public endpoint 绑定会话凭据，查询只返回绑定状态/不可逆指纹/revision；共享 React settings 不再持有 API key 或会话引用。公开 RPC 草稿在保存前由 Native 校验；认证部分改为 {credential} 模板，凭据由隔离输入一次性导入并清理。忘记/替换影响后续捕获；已发出的操作继续使用其冻结连接。Native 保持 128 profile / 16 KiB credential 容量，重启清空绑定。
+- M04b：Explorer balance/txlist 使用独立 Port + V2 GET Adapter，chainid 只是第三方数据来源选择，不设置 observed_chain_id。请求有明确页码/1–500 rows、HTTP 字节/超时/全局并发边界；每次查询先持久化 claim，再执行。空历史与服务拒绝区分；精确数量保持十进制字符串；失败/取消/Interrupted 重建可查，不自动重试。Request/Response/Error/Timeout、耗时、安全原始证据和 artifact 进入 journal。EVM 与 Explorer 共享唯一有界 HTTP transport/credential guard；规范化数字及 hex 字节回显在持久化前拒绝。
+- M04b：两个 Explorer 页面移除 JS fetch 与明文 key 参数，显示 durable ID/持续失败状态；关闭或切换链上下文释放等待、拒绝迟到结果，不取消已启动的 Native 操作；绑定失败不会被后台状态刷新清除。交易历史每次最多 500 条，Native RPC 备用视图也限制 4 个并行读取、使用精确 BigInt 区块号及 expected identity；首次失败或视图关闭后不再发出后续读取。IPC v8 增加 connection-credentials/explorer-read 与 reviewed fixtures；schema v9 标记新的 record/trace 语法，保留 v1–v8，包括 preparation/frozen link/claim。
+- M04a/M04b 验证：完整 Rust 152 passed / 0 failed / 6 ignored（5 个崩溃 fixture 由父测试实际执行；live 未启用）；最后收紧校验后 Explorer/绑定/IPC fixtures 24 项复验通过。前端完整 21 文件/61 项通过；fmt/clippy(all-targets/all-features -D warnings)、lint/build、Tauri check --offline --locked 通过。包含 V2 GET 参数、精确余额、空历史/限流拒绝、非法/超量响应、取消/晚到/容量/超时、Interrupted 重建、重复请求不 HTTP、凭据替换/忘记/重启/数字及 hex 回显扫描、v1–v8 数据保留、跨语言 DTO、前端旧结果/旧状态拒绝与草稿清理。
+- M04a/M04b 提交审查：57 个明确路径；所有新增文件 mode 100644，完整差异及 allowlist/whitespace/凭据模式核对后本地保存；不推送。排除 .env、本地工具配置、target、dist、node_modules、数据库和日志。构建保留既有大 chunk 提示；真实 API/链、packaged GUI/跨平台/a11y 未核验，M06 尚未完成。
+- V2 接口依据：[官方介绍](https://docs.etherscan.io/introduction)、[balance](https://docs.etherscan.io/api-reference/endpoint/balance)、[txlist](https://docs.etherscan.io/api-reference/endpoint/txlist)。离线桩仅验证协议与本地行为；链支持/套餐/服务可用性由实际第三方错误显式返回，不猜测成功或自动重试。
+- M03 的 CLI/离线垂直切片验收完成；整体仍 IN_PROGRESS。当前精确动作：M04c 独立 Solana HTTP/genesis 身份/精确 SOL/SPL 余额；禁止把 EVM chain ID/nonce/receipt 语义套到 Solana。M05 旧密钥/SDK 收尾及 M06 CI/平台验证仍待后续。
 
 ---
 

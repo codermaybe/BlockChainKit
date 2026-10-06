@@ -1,0 +1,7 @@
+{
+  "request_id": "explorer-fixture",
+  "endpoint": "https://api.etherscan.io/v2/api",
+  "chain_id": "11155111",
+  "address": "0x1111111111111111111111111111111111111111",
+  "query": { "kind": "transactions", "page": 1, "limit": 50 }
+}

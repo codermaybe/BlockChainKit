@@ -25,8 +25,8 @@ export function useSolanaCluster() {
 
   const onChangeRpc = (nextRpc) => {
     const value = nextRpc || "";
-    setRpc(value);
     settings.setSolanaRpcOverride(clusterKey, value);
+    setRpc(value);
   };
 
   return {

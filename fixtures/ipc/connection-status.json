@@ -1,0 +1,6 @@
+{
+  "revision": 4,
+  "profile": { "family": "explorer", "endpoint": "https://api.etherscan.io/v2/api" },
+  "has_credential": false,
+  "fingerprint": null
+}

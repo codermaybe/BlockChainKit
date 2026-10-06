@@ -270,3 +270,38 @@ fn observation_start_fixture_roundtrips() {
         serde_json::from_value(value.clone()).unwrap();
     assert_eq!(serde_json::to_value(request).unwrap(), value);
 }
+
+#[test]
+fn explorer_fixture_has_a_bounded_selector_without_claiming_observed_identity() {
+    use engine::domain::explorer::{ExplorerQuery, StartExplorerRequest};
+    let request = StartExplorerRequest {
+        request_id: "explorer-fixture".into(),
+        endpoint: "https://api.etherscan.io/v2/api".into(),
+        chain_id: "11155111".into(),
+        address: "0x1111111111111111111111111111111111111111".into(),
+        query: ExplorerQuery::Transactions { page: 1, limit: 50 },
+    };
+    assert_matches_fixture(
+        "explorer-start.json",
+        serde_json::to_value(&request).unwrap(),
+    );
+    assert_eq!(request.validate().unwrap().chain_id, "11155111");
+}
+
+#[test]
+fn connection_status_fixture_cannot_carry_secret_material_or_session_references() {
+    use engine::domain::connection::{ConnectionFamily, ConnectionProfile, ConnectionStatus};
+    assert_matches_fixture(
+        "connection-status.json",
+        serde_json::to_value(ConnectionStatus {
+            revision: 4,
+            profile: ConnectionProfile {
+                family: ConnectionFamily::Explorer,
+                endpoint: "https://api.etherscan.io/v2/api".into(),
+            },
+            has_credential: false,
+            fingerprint: None,
+        })
+        .unwrap(),
+    );
+}
