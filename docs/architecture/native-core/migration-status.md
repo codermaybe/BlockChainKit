@@ -8,11 +8,21 @@
 
 当前阶段、验收和提交证据以 docs/plan/implementation-map.md 为准。下列 2026-09-19 清单是历史迁移声明，不作为本轮验收通过证据。
 
-M01 已验证完成：RPC/网络/ABI 接线修复、回执 pending 语义、契约 fixtures；前端 13 测试、Rust 72 测试、lint/build/fmt/clippy/Tauri check 通过。M02 正在实现，不能据 M01 推断写入生命周期完成。
+M01 已验证完成：RPC/网络/ABI 接线修复、回执 pending 语义、契约 fixtures；前端 13 测试、Rust 72 测试、lint/build/fmt/clippy/Tauri check 通过。M02 已完成单笔原生币转账与通用 ABI 合约写垂直切片；Rust 86 测试、前端 20 测试及 CLI gates 通过。整体迁移仍在进行，不能据这些切片推断全部 EVM/Solana 或桌面实机验证完成。
 
 生产目录结构见 [`production-repository-structure.md`](production-repository-structure.md)。
 
-## 已迁移能力
+## 当前可验证范围（M02）
+
+- Rust Session Identity、不可变 quote/digest、Native fee/nonce/ABI/amount 校验。
+- 广播前原子持久化 hash/intent/nonce ownership，重复确认至多一次广播。
+- Submitted/Indeterminate 与显式 receipt reconciliation；进程崩溃恢复不重发。
+- 单笔转账和通用合约写界面已接入。
+- read RPC 已有限制方法/大小/timeout 的 core adapter，但其他 queries 尚无 Finite Record。
+
+剩余：Operation Center、报价细粒度 trace、Batch、Observation、连接凭据 UI、Explorer/Solana、旧密钥工具、CI Rust gates 和 packaged GUI 核验。旧 batch/aggregator 写入口临时保留，须在对应切片通过后删除。
+
+## 2026-09-19 历史迁移声明
 
 - EVM chain identity、native balance、transaction count
 - ABI contract reads and result decoding
@@ -21,7 +31,7 @@ M01 已验证完成：RPC/网络/ABI 接线修复、回执 pending 语义、契�
 - Native transfers, ERC20 transfers, ERC20 aggregation and ABI contract writes
 - EIP-1559 transaction construction, secp256k1 signing and raw transaction broadcast
 
-## 当前边界
+## 2026-09-19 历史边界声明
 
 - `src/native/client.js` 是前端唯一的 Tauri 调用边界。
 - `src-tauri` 只负责 composition root、DTO/command adapter 和 Rust event forwarding。
@@ -35,7 +45,7 @@ M01 已验证完成：RPC/网络/ABI 接线修复、回执 pending 语义、契�
 - 已删除旧 EVM `providerFactory`、`signerFactory`、`contractService` 及对应过时测试。
 - 已删除构建产物目录 `build/`、`dist/` 和 prototype 依赖/构建目录。
 
-## 验证
+## 2026-09-19 历史验证记录
 
 - Rust engine tests: 18 passed.
 - Rust signer test: passed.

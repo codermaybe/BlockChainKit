@@ -11,6 +11,7 @@ pub enum ErrorCode {
     InvalidScenario,
     InvalidRequest,
     RequestIdConflict,
+    NonceConflict,
     UnknownOperation,
     InvalidTransition,
     RequestTimeout,

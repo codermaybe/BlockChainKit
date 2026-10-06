@@ -20,6 +20,9 @@ pub enum OperationState {
     Failed,
     Cancelled,
     Interrupted,
+    Broadcasting,
+    Submitted,
+    Indeterminate,
 }
 
 impl OperationState {
@@ -32,6 +35,9 @@ impl OperationState {
             OperationState::Failed => "failed",
             OperationState::Cancelled => "cancelled",
             OperationState::Interrupted => "interrupted",
+            OperationState::Broadcasting => "broadcasting",
+            OperationState::Submitted => "submitted",
+            OperationState::Indeterminate => "indeterminate",
         }
     }
 
@@ -44,6 +50,9 @@ impl OperationState {
             "failed" => Some(OperationState::Failed),
             "cancelled" => Some(OperationState::Cancelled),
             "interrupted" => Some(OperationState::Interrupted),
+            "broadcasting" => Some(OperationState::Broadcasting),
+            "submitted" => Some(OperationState::Submitted),
+            "indeterminate" => Some(OperationState::Indeterminate),
             _ => None,
         }
     }
@@ -66,11 +75,15 @@ impl OperationState {
 #[serde(rename_all = "snake_case")]
 pub enum EffectClass {
     Read,
+    Broadcast,
 }
 
 impl EffectClass {
     pub fn as_str(&self) -> &'static str {
-        "read"
+        match self {
+            Self::Read => "read",
+            Self::Broadcast => "broadcast",
+        }
     }
 }
 
@@ -108,6 +121,9 @@ pub enum Transition {
     CancelConfirmed,
     /// Startup recovery found the operation non-terminal after a restart.
     Interrupt,
+    BeginBroadcast,
+    Submit,
+    Unknown,
 }
 
 /// Apply one transition. Late definite results win over a pending cancel
@@ -145,6 +161,28 @@ pub fn advance(
     Ok(to)
 }
 
+/// The Write lifecycle has its own transition entry point. Once broadcast
+/// intent exists, interruption/cancellation cannot erase the external effect.
+pub fn advance_write(
+    from: OperationState,
+    transition: Transition,
+) -> Result<OperationState, StructuredError> {
+    use OperationState as S;
+    use Transition as T;
+    match (from, transition) {
+        (S::Running, T::BeginBroadcast) => Ok(S::Broadcasting),
+        (S::Broadcasting, T::Submit) => Ok(S::Submitted),
+        (S::Broadcasting | S::Submitted, T::Unknown) => Ok(S::Indeterminate),
+        (S::Submitted | S::Indeterminate, T::Succeed) => Ok(S::Succeeded),
+        (S::Submitted | S::Indeterminate, T::Fail) => Ok(S::Failed),
+        (S::Broadcasting | S::Submitted | S::Indeterminate, _) => Err(StructuredError::new(
+            ErrorCode::InvalidTransition,
+            "submitted write permits only receipt reconciliation",
+        )),
+        _ => advance(from, transition),
+    }
+}
+
 /// What a completed read produced, plus how its raw evidence is kept.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -153,6 +191,7 @@ pub enum ReadKind {
     Balance,
     TransactionCount,
     ContractCall,
+    Transaction,
 }
 
 impl ReadKind {
@@ -162,6 +201,7 @@ impl ReadKind {
             ReadKind::Balance => "balance",
             ReadKind::TransactionCount => "transaction_count",
             ReadKind::ContractCall => "contract_call",
+            ReadKind::Transaction => "transaction",
         }
     }
 }

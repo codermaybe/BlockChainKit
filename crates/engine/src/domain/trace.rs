@@ -21,6 +21,9 @@ pub enum TraceKind {
     RecoveryInterrupted,
     ArtifactStored,
     RetrySource,
+    BroadcastIntent,
+    BroadcastResponse,
+    Reconciliation,
 }
 
 impl TraceKind {
@@ -39,6 +42,9 @@ impl TraceKind {
             TraceKind::RecoveryInterrupted => "recovery_interrupted",
             TraceKind::ArtifactStored => "artifact_stored",
             TraceKind::RetrySource => "retry_source",
+            TraceKind::BroadcastIntent => "broadcast_intent",
+            TraceKind::BroadcastResponse => "broadcast_response",
+            TraceKind::Reconciliation => "reconciliation",
         }
     }
 
@@ -57,6 +63,9 @@ impl TraceKind {
             "recovery_interrupted" => Some(TraceKind::RecoveryInterrupted),
             "artifact_stored" => Some(TraceKind::ArtifactStored),
             "retry_source" => Some(TraceKind::RetrySource),
+            "broadcast_intent" => Some(TraceKind::BroadcastIntent),
+            "broadcast_response" => Some(TraceKind::BroadcastResponse),
+            "reconciliation" => Some(TraceKind::Reconciliation),
             _ => None,
         }
     }

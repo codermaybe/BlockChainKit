@@ -85,9 +85,9 @@ docs/                      # Architecture and task notes
                            # 架构与任务文档
 ```
 
-The migration from a JavaScript-led Tauri shell to a Rust-owned execution layer is complete for the current EVM capability set. React keeps drafts, forms, task presentation and ABI display parsing. Rust owns RPC execution, validation, durable Operations, contract encoding, transaction signing, broadcasting and receipt-facing results. `prototypes/` and the old EVM provider/signer/contract services have been removed.
+The Native Core migration is in progress. Account/ABI reads use the Rust Operation engine. Native transfers and contract writes now use session-only signing identities, immutable Rust-prepared plans, durable broadcast intent, nonce ownership and explicit receipt reconciliation. Batch writes, Observation, Operation UI, Explorer/Solana and legacy key utilities remain on the phased migration plan. See [the active migration plan](docs/plan/implementation-map.md) for verified checkpoints and remaining work.
 
-当前 EVM 能力已完成从 JavaScript 主导的 Tauri 薄壳向 Rust 实现层迁移。React 负责草稿、表单、任务展示和 ABI 展示解析；Rust 负责 RPC 执行、校验、持久化 Operation、合约编码、交易签名、广播及交易结果。`prototypes/` 与旧 EVM provider/signer/contract service 已删除。
+Native Core 迁移正在进行。账户/ABI 读取已进入 Rust Operation 引擎；单笔原生币转账与合约写入已接入会话签名身份、Rust 固定计划、持久化广播意图、nonce 归属及显式回执核对。批量写入、观察任务、Operation 界面、Explorer/Solana 和旧密钥工具仍在后续阶段；真实进度与证据见[当前迁移计划](docs/plan/implementation-map.md)。
 
 ## Requirements / 环境要求
 

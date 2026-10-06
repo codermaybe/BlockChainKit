@@ -312,6 +312,7 @@ impl ExecContext {
             ),
         ];
         let fields = RecordPatchFields {
+            nonce_claim: None,
             observed_chain_id: Some(observed.chain_id),
             result: None,
             error: Some(mismatch),
@@ -348,6 +349,7 @@ impl ExecContext {
                     json!({ "method": method.rpc_method() }),
                 );
                 let fields = RecordPatchFields {
+                    nonce_claim: None,
                     observed_chain_id: Some(observed.chain_id.clone()),
                     result: None,
                     error: Some(internal),
@@ -389,6 +391,7 @@ impl ExecContext {
             artifact,
         };
         let fields = RecordPatchFields {
+            nonce_claim: None,
             observed_chain_id: Some(observed.chain_id.clone()),
             result: Some(result),
             error: None,
@@ -435,6 +438,7 @@ impl ExecContext {
         ));
         let structured = chain_error_to_structured(&failure.error);
         let fields = RecordPatchFields {
+            nonce_claim: None,
             observed_chain_id: observed.map(|o| o.chain_id.clone()),
             result: None,
             error: Some(structured),

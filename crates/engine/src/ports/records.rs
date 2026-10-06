@@ -11,6 +11,8 @@ use crate::domain::trace::{TraceKind, TracePage};
 /// `SchemaTooNew` are startup-refusal conditions, not runtime faults.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum StorageError {
+    #[error("nonce is already reserved by an operation")]
+    NonceConflict,
     #[error("data directory is locked by another writer")]
     Locked,
     #[error("integrity check failed: {reason}")]
@@ -51,6 +53,14 @@ pub struct RecordPatchFields {
     pub observed_chain_id: Option<String>,
     pub result: Option<ReadResult>,
     pub error: Option<StructuredError>,
+    pub nonce_claim: Option<NonceClaim>,
+}
+
+#[derive(Debug, Clone)]
+pub struct NonceClaim {
+    pub chain_id: u64,
+    pub address: String,
+    pub nonce: u64,
 }
 
 /// Input to the atomic claim-and-create transaction.
@@ -91,6 +101,10 @@ pub struct CommitReceipt {
 /// appends inside one call are atomic (code-constraints §3).
 #[async_trait]
 pub trait RecordsPort: Send + Sync {
+    async fn get_by_request_id(
+        &self,
+        request_id: &str,
+    ) -> Result<Option<OperationRecord>, StorageError>;
     /// Atomically claim a request id and create the Operation Record in
     /// `Prepared`, appending `first_entries`. A repeated request id returns
     /// the existing record with `existed: true` and makes no change.

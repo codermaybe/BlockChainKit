@@ -9,8 +9,10 @@ use std::sync::Arc;
 use engine::adapters::credentials::SessionCredentialVault;
 use engine::adapters::factory::DefaultChainFactory;
 use engine::adapters::store::SqliteStore;
+use engine::adapters::transactions::EvmTransactions;
 use engine::domain::error::StructuredError;
 use engine::domain::operation::OperationId;
+use engine::domain::write::{ExecuteWriteRequest, PrepareWriteRequest, SessionIdentity};
 use engine::engine::{Engine, EngineConfig};
 use engine::interface::{
     self, CancelDto, EngineEventDto, ErrorDto, HandshakeDto, OperationDto, StartDto, TracePageDto,
@@ -32,13 +34,17 @@ pub fn run() -> tauri::Result<()> {
         .setup(|app| {
             let data_dir = app.path().app_local_data_dir()?.join("records");
             let engine = tauri::async_runtime::block_on(async move {
-                let store =
-                    SqliteStore::open(&data_dir).map_err(engine::engine::storage_error)?;
-                Engine::open(
+                let store = SqliteStore::open(&data_dir).map_err(engine::engine::storage_error)?;
+                let config = EngineConfig::prototype();
+                Engine::open_with_transactions(
                     Arc::new(store),
                     Arc::new(DefaultChainFactory),
                     Arc::new(SessionCredentialVault::bounded(128, 16 * 1024)),
-                    EngineConfig::prototype(),
+                    Some(Arc::new(EvmTransactions::new(
+                        config.read_timeout,
+                        config.max_response_bytes,
+                    ))),
+                    config,
                 )
                 .await
             })?;
@@ -81,13 +87,82 @@ pub fn run() -> tauri::Result<()> {
             list_operations,
             get_trace_page,
             rpc_read,
-            send_evm_transaction
+            send_evm_transaction,
+            import_session_identity,
+            revoke_session_identity,
+            prepare_evm_write,
+            execute_evm_write,
+            reconcile_evm_write
         ])
         .run(tauri::generate_context!())
 }
 
 fn structured_to_dto(error: StructuredError) -> ErrorDto {
     ErrorDto::from_structured(&error)
+}
+
+#[tauri::command]
+async fn import_session_identity(
+    state: tauri::State<'_, AppState>,
+    secret: String,
+) -> Result<SessionIdentity, ErrorDto> {
+    state
+        .engine
+        .import_session_identity(secret)
+        .await
+        .map_err(structured_to_dto)
+}
+
+#[tauri::command]
+async fn revoke_session_identity(
+    state: tauri::State<'_, AppState>,
+    reference: String,
+) -> Result<(), ErrorDto> {
+    state
+        .engine
+        .revoke_session_identity(&reference)
+        .await
+        .map_err(structured_to_dto)
+}
+
+#[tauri::command]
+async fn prepare_evm_write(
+    state: tauri::State<'_, AppState>,
+    request: PrepareWriteRequest,
+) -> Result<OperationDto, ErrorDto> {
+    state
+        .engine
+        .prepare_write(request)
+        .await
+        .map(|record| interface::operation_dto(&record))
+        .map_err(structured_to_dto)
+}
+
+#[tauri::command]
+async fn execute_evm_write(
+    state: tauri::State<'_, AppState>,
+    request: ExecuteWriteRequest,
+) -> Result<OperationDto, ErrorDto> {
+    state
+        .engine
+        .execute_write(request)
+        .await
+        .map(|record| interface::operation_dto(&record))
+        .map_err(structured_to_dto)
+}
+
+#[tauri::command]
+async fn reconcile_evm_write(
+    state: tauri::State<'_, AppState>,
+    operation_id: i64,
+    credential_ref: Option<String>,
+) -> Result<OperationDto, ErrorDto> {
+    state
+        .engine
+        .reconcile_write(OperationId(operation_id), credential_ref.as_deref())
+        .await
+        .map(|record| interface::operation_dto(&record))
+        .map_err(structured_to_dto)
 }
 
 #[tauri::command]
@@ -192,25 +267,14 @@ async fn get_trace_page(
 /// inspections (blocks, fees, logs, and transaction history). It does not
 /// expose credentials and returns only the JSON-RPC result payload.
 #[tauri::command]
-async fn rpc_read(endpoint: String, method: String, params: serde_json::Value) -> Result<serde_json::Value, String> {
-    let client = reqwest::Client::new();
-    let response = client
-        .post(endpoint)
-        .json(&serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params }))
-        .send()
+async fn rpc_read(
+    endpoint: String,
+    method: String,
+    params: serde_json::Value,
+) -> Result<serde_json::Value, ErrorDto> {
+    engine::adapters::rpc::read_json_rpc(endpoint, method, params)
         .await
-        .map_err(|error| error.to_string())?;
-    let status = response.status();
-    let body: serde_json::Value = response.json().await.map_err(|error| error.to_string())?;
-    if !status.is_success() {
-        return Err(format!("RPC HTTP status {status}"));
-    }
-    if let Some(error) = body.get("error") {
-        return Err(error.to_string());
-    }
-    body.get("result")
-        .cloned()
-        .ok_or_else(|| "RPC response did not contain result".to_string())
+        .map_err(structured_to_dto)
 }
 
 #[tauri::command]
@@ -224,17 +288,42 @@ async fn send_evm_transaction(
     value: String,
     input: Option<String>,
 ) -> Result<String, String> {
-    let to = to.parse().map_err(|error| format!("invalid recipient: {error}"))?;
+    let to = to
+        .parse()
+        .map_err(|error| format!("invalid recipient: {error}"))?;
     let value = alloy_primitives::U256::from_str_radix(value.trim_start_matches("0x"), 16)
         .map_err(|error| format!("invalid transaction value: {error}"))?;
     let input = input.unwrap_or_default();
-    let input = alloy_primitives::Bytes::from(hex::decode(input.trim_start_matches("0x")).map_err(|error| error.to_string())?);
-    let raw = engine::signing::sign_transaction(&private_key, chain_id, nonce, gas_limit, to, value, input)
+    let input = alloy_primitives::Bytes::from(
+        hex::decode(input.trim_start_matches("0x")).map_err(|error| error.to_string())?,
+    );
+    let raw = engine::signing::sign_transaction(
+        &private_key,
+        chain_id,
+        nonce,
+        gas_limit,
+        to,
+        value,
+        input,
+    )
+    .await
+    .map_err(|error| error.to_string())?;
+    let body = serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": "eth_sendRawTransaction", "params": [format!("0x{}", hex::encode(raw))] });
+    let response: serde_json::Value = reqwest::Client::new()
+        .post(endpoint)
+        .json(&body)
+        .send()
+        .await
+        .map_err(|error| error.to_string())?
+        .json()
         .await
         .map_err(|error| error.to_string())?;
-    let body = serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": "eth_sendRawTransaction", "params": [format!("0x{}", hex::encode(raw))] });
-    let response: serde_json::Value = reqwest::Client::new().post(endpoint).json(&body).send().await
-        .map_err(|error| error.to_string())?.json().await.map_err(|error| error.to_string())?;
-    if let Some(error) = response.get("error") { return Err(error.to_string()); }
-    response.get("result").and_then(|value| value.as_str()).map(str::to_owned).ok_or_else(|| "RPC response did not contain transaction hash".into())
+    if let Some(error) = response.get("error") {
+        return Err(error.to_string());
+    }
+    response
+        .get("result")
+        .and_then(|value| value.as_str())
+        .map(str::to_owned)
+        .ok_or_else(|| "RPC response did not contain transaction hash".into())
 }

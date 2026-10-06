@@ -79,7 +79,7 @@ async fn newer_schema_is_refused_never_downgraded() {
     match refusal {
         Err(StorageError::SchemaTooNew { found, supported }) => {
             assert_eq!(found, 99);
-            assert_eq!(supported, 2);
+            assert_eq!(supported, 3);
         }
         other => panic!("expected SchemaTooNew, got {other:?}"),
     }
@@ -93,6 +93,33 @@ async fn newer_schema_is_refused_never_downgraded() {
         )
         .expect("version row");
     assert_eq!(version, "99");
+}
+
+#[tokio::test]
+async fn version_two_records_survive_the_write_lifecycle_migration() {
+    let dir = TempDir::new("store-v2-writes");
+    drop(SqliteStore::open(dir.path()).unwrap());
+    {
+        let conn = rusqlite::Connection::open(dir.path().join("records.db")).unwrap();
+        conn.execute_batch("DROP TABLE nonce_claim; UPDATE meta SET value = '2' WHERE key = 'schema_version'; INSERT INTO operation (id, request_id, plan_digest, plan_snapshot, state, effect_class, adapter_kind, created_at, updated_at, last_event_seq) VALUES (7, 'v2-read', 'digest', '{}', 'succeeded', 'read', 'fake', 1, 1, 0);").unwrap();
+    }
+    let store = SqliteStore::open(dir.path()).unwrap();
+    let record = store.get_record(OperationId(7)).await.unwrap().unwrap();
+    assert_eq!(record.request_id, "v2-read");
+    assert_eq!(
+        record.state,
+        engine::domain::operation::OperationState::Succeeded
+    );
+    drop(store);
+    let conn = rusqlite::Connection::open(dir.path().join("records.db")).unwrap();
+    let version: String = conn
+        .query_row(
+            "SELECT value FROM meta WHERE key = 'schema_version'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(version, "3");
 }
 
 #[tokio::test]
@@ -120,7 +147,12 @@ async fn claim_and_terminal_commit_are_durable_across_reopen() {
             ))
             .await
             .expect("start");
-        until_terminal(&engine, record.id).await.id
+        let completed = until_terminal(&engine, record.id).await;
+        engine
+            .wait_for_idle()
+            .await
+            .expect("executor resources released before reopen");
+        completed.id
     };
 
     // Reopen on the same directory: the record and its journal survive.

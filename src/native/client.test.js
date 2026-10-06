@@ -1,7 +1,8 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
-import { startAccountInspection, waitForTransactionReceipt } from "./client.js";
+import { listen } from "@tauri-apps/api/event";
+import { startAccountInspection, waitForTransactionReceipt, waitForOperation } from "./client.js";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
@@ -29,5 +30,19 @@ describe("Native Core request boundary", () => {
     expect((await waitForTransactionReceipt({ endpoint: "http://rpc.test", txHash: "0xhash" })).status).toBe("succeeded");
     invoke.mockResolvedValue({ status: "0x0" });
     expect((await waitForTransactionReceipt({ endpoint: "http://rpc.test", txHash: "0xhash" })).status).toBe("failed");
+  });
+
+  it("cleans up late IPC listener registrations when a view closes", async () => {
+    let register;
+    const stop = vi.fn();
+    listen.mockImplementationOnce(() => new Promise((resolve) => { register = resolve; }));
+    const controller = new AbortController();
+    const pending = waitForOperation({ id: 7, state: "running" }, { signal: controller.signal });
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    register(stop);
+    await Promise.resolve();
+    expect(stop).toHaveBeenCalledTimes(1);
+    expect(listen).toHaveBeenCalledTimes(1);
   });
 });

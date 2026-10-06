@@ -5,3 +5,4 @@ pub mod error;
 pub mod operation;
 pub mod plan;
 pub mod trace;
+pub mod write;

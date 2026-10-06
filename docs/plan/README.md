@@ -1,8 +1,8 @@
 # Native Core 开发计划入口
 
 状态：`IN_PROGRESS`
-当前阶段：M02 — 会话身份与写入生命周期。
-下一动作：实现 Rust Session Identity、固定写入计划、广播唯一性与显式 reconciliation。
+当前阶段：M03 — Operation/Batch/Observation（READY）。
+下一动作：接入 Operation Center 的快照重建、诊断与核对结果；推进 Native Batch/Observation 并删除旧写旁路。
 
 2026-10-06：用户授权按审计结果继续生产迁移并按阶段创建本地 Git 提交。旧有“迁移 DONE”结论撤回；当前可验证事实和验收条件见 implementation-map.md。
 

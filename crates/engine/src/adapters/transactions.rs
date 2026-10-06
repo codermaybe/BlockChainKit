@@ -1,0 +1,469 @@
+//! EVM protocol preparation and session-only identities. The engine owns submission policy.
+use std::collections::HashMap;
+use std::time::Duration;
+
+use alloy_primitives::U256;
+use alloy_signer_local::PrivateKeySigner;
+use async_trait::async_trait;
+use serde_json::{Value, json};
+use tokio::sync::Mutex;
+use zeroize::Zeroizing;
+
+use crate::domain::error::{ErrorCode, StructuredError};
+use crate::domain::plan::Address;
+use crate::domain::write::{SessionIdentity, TransactionFees, TransactionPlan, WriteIntent};
+use crate::ports::chain::{ChainCallError, ChainPort};
+use crate::ports::transactions::{SignedTransaction, TransactionPort, WriteConnection};
+
+use super::evm_abi::{decode_contract_result, encode_contract_call};
+use super::rpc::JsonRpcChain;
+
+const TOKEN_ABI: &str = r#"["function decimals() view returns (uint8)","function transfer(address,uint256) returns (bool)"]"#;
+
+struct IdentityEntry {
+    secret: Zeroizing<String>,
+    address: String,
+}
+
+pub struct EvmTransactions {
+    identities: Mutex<HashMap<String, IdentityEntry>>,
+    timeout: Duration,
+    max_response_bytes: u64,
+}
+
+impl EvmTransactions {
+    pub fn new(timeout: Duration, max_response_bytes: u64) -> Self {
+        Self {
+            identities: Mutex::new(HashMap::new()),
+            timeout,
+            max_response_bytes,
+        }
+    }
+
+    fn chain(&self, connection: &WriteConnection) -> Result<JsonRpcChain, StructuredError> {
+        JsonRpcChain::build(
+            connection.endpoint.clone(),
+            connection.redactions.clone(),
+            self.timeout,
+            self.max_response_bytes,
+        )
+        .map_err(rpc_error)
+    }
+}
+
+fn invalid(message: &str) -> StructuredError {
+    StructuredError::new(ErrorCode::InvalidRequest, message)
+}
+
+fn rpc_error(error: ChainCallError) -> StructuredError {
+    let code = match error {
+        ChainCallError::Timeout { .. } => ErrorCode::RequestTimeout,
+        ChainCallError::TooLarge { .. } => ErrorCode::ResponseTooLarge,
+        ChainCallError::Rpc { .. } => ErrorCode::RpcRejected,
+        ChainCallError::Malformed { .. } => ErrorCode::MalformedResponse,
+        _ => ErrorCode::Transport,
+    };
+    // Node-controlled text and endpoint URLs never enter signing errors or records.
+    StructuredError::new(
+        code,
+        "EVM transaction RPC could not establish the requested outcome",
+    )
+}
+
+async fn call(
+    chain: &JsonRpcChain,
+    method: &'static str,
+    params: Value,
+) -> Result<Value, StructuredError> {
+    chain
+        .call(method, params)
+        .await
+        .map(|(value, _)| value)
+        .map_err(rpc_error)
+}
+
+fn quantity(chain: &JsonRpcChain, value: &Value) -> Result<U256, StructuredError> {
+    let decimal = chain.safe_transaction_quantity(value).map_err(rpc_error)?;
+    U256::from_str_radix(&decimal, 10).map_err(|_| invalid("RPC quantity exceeds uint256"))
+}
+
+fn amount_units(amount: &str, decimals: usize) -> Result<U256, StructuredError> {
+    if amount.len() > 160 || decimals > 77 {
+        return Err(invalid("amount exceeds EVM precision limits"));
+    }
+    let mut parts = amount.trim().split('.');
+    let integer = parts.next().unwrap_or_default();
+    let fraction = parts.next().unwrap_or_default();
+    if parts.next().is_some()
+        || integer.is_empty()
+        || fraction.len() > decimals
+        || !integer.bytes().all(|byte| byte.is_ascii_digit())
+        || !fraction.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        return Err(invalid(
+            "amount must be a non-negative decimal with valid precision",
+        ));
+    }
+    let digits = format!(
+        "{integer}{fraction}{}",
+        "0".repeat(decimals - fraction.len())
+    );
+    U256::from_str_radix(&digits, 10).map_err(|_| invalid("amount exceeds uint256"))
+}
+
+fn transaction_rpc(plan: &TransactionPlan) -> Result<Value, StructuredError> {
+    let value = U256::from_str_radix(&plan.value, 10)
+        .map_err(|_| invalid("transaction value is invalid"))?;
+    Ok(
+        json!({ "from": plan.from, "to": plan.to, "value": format!("0x{value:x}"), "data": plan.input }),
+    )
+}
+
+fn maximum_fee(plan: &TransactionPlan) -> Result<U256, StructuredError> {
+    let price = match &plan.fees {
+        TransactionFees::Legacy { gas_price } => gas_price,
+        TransactionFees::Eip1559 {
+            max_fee_per_gas, ..
+        } => max_fee_per_gas,
+    };
+    U256::from_str_radix(price, 10).map_err(|_| invalid("fee is invalid"))
+}
+
+#[async_trait]
+impl TransactionPort for EvmTransactions {
+    async fn import_identity(&self, secret: String) -> Result<SessionIdentity, StructuredError> {
+        let secret = Zeroizing::new(secret);
+        if secret.len() > 4096 {
+            return Err(invalid("session identity input exceeds its limit"));
+        }
+        let signer: PrivateKeySigner = secret
+            .trim()
+            .trim_start_matches("0x")
+            .parse()
+            .map_err(|_| invalid("session identity private key is invalid"))?;
+        let address = format!("0x{}", hex::encode(signer.address().as_slice()));
+        let mut identities = self.identities.lock().await;
+        if let Some((reference, _)) = identities
+            .iter()
+            .find(|(_, entry)| entry.address == address)
+        {
+            return Ok(SessionIdentity {
+                reference: reference.clone(),
+                address,
+            });
+        }
+        if identities.len() >= 128 {
+            return Err(invalid(
+                "session identity capacity has been reached; revoke unused identities",
+            ));
+        }
+        let reference = uuid::Uuid::new_v4().to_string();
+        identities.insert(
+            reference.clone(),
+            IdentityEntry {
+                secret,
+                address: address.clone(),
+            },
+        );
+        Ok(SessionIdentity { reference, address })
+    }
+
+    async fn revoke_identity(&self, reference: &str) -> Result<(), StructuredError> {
+        self.identities.lock().await.remove(reference);
+        Ok(())
+    }
+
+    async fn identity(&self, reference: &str) -> Result<SessionIdentity, StructuredError> {
+        let identities = self.identities.lock().await;
+        let entry = identities
+            .get(reference)
+            .ok_or_else(|| invalid("session identity is unavailable; import it for this run"))?;
+        Ok(SessionIdentity {
+            reference: reference.to_string(),
+            address: entry.address.clone(),
+        })
+    }
+
+    async fn prepare(
+        &self,
+        connection: &WriteConnection,
+        identity: &SessionIdentity,
+        expected_network: &str,
+        intent: &WriteIntent,
+    ) -> Result<TransactionPlan, StructuredError> {
+        let chain = self.chain(connection)?;
+        let observed = chain.probe_identity().await.map_err(rpc_error)?;
+        let chain_id = u64::from_str_radix(observed.chain_id.trim_start_matches("0x"), 16)
+            .map_err(|_| invalid("chain id exceeds uint64"))?;
+        if observed.chain_id != expected_network {
+            return Err(StructuredError::new(
+                ErrorCode::IdentityMismatch,
+                "RPC network differs from the reviewed network",
+            ));
+        }
+        let (to, value, input) = match intent {
+            WriteIntent::Transfer { to, amount } => (
+                Address::parse(to)?.as_str().to_string(),
+                amount_units(amount, 18)?,
+                "0x".to_string(),
+            ),
+            WriteIntent::TokenTransfer { token, to, amount } => {
+                let token = Address::parse(token)?.as_str().to_string();
+                let to = Address::parse(to)?.as_str().to_string();
+                let data = encode_contract_call(TOKEN_ABI, "decimals()", &[])?;
+                let result = call(
+                    &chain,
+                    "eth_call",
+                    json!([{ "to": token, "data": data }, "pending"]),
+                )
+                .await?;
+                let decimals = decode_contract_result(
+                    TOKEN_ABI,
+                    "decimals()",
+                    result
+                        .as_str()
+                        .ok_or_else(|| invalid("token decimals response is invalid"))?,
+                )?
+                .parse::<usize>()
+                .map_err(|_| invalid("token decimals are invalid"))?;
+                let units = amount_units(amount, decimals)?;
+                let input = encode_contract_call(
+                    TOKEN_ABI,
+                    "transfer(address,uint256)",
+                    &[to, units.to_string()],
+                )?;
+                (token, U256::ZERO, input)
+            }
+            WriteIntent::ContractCall {
+                to,
+                abi,
+                function,
+                args,
+            } => {
+                if abi.len() > 512 * 1024
+                    || args.len() > 64
+                    || args.iter().any(|value| value.len() > 64 * 1024)
+                {
+                    return Err(invalid("contract input exceeds bounds"));
+                }
+                (
+                    Address::parse(to)?.as_str().to_string(),
+                    U256::ZERO,
+                    encode_contract_call(abi, function, args)?,
+                )
+            }
+        };
+        let nonce: u64 = quantity(
+            &chain,
+            &call(
+                &chain,
+                "eth_getTransactionCount",
+                json!([identity.address, "pending"]),
+            )
+            .await?,
+        )?
+        .try_into()
+        .map_err(|_| invalid("nonce exceeds uint64"))?;
+        let gas_price = quantity(&chain, &call(&chain, "eth_gasPrice", json!([])).await?)?;
+        let _: u128 = gas_price
+            .try_into()
+            .map_err(|_| invalid("gas price exceeds signer precision"))?;
+        let block = call(&chain, "eth_getBlockByNumber", json!(["latest", false])).await?;
+        if !block.is_object() {
+            return Err(invalid("latest block response is invalid"));
+        }
+        let fees = match block.get("baseFeePerGas") {
+            Some(value) => {
+                let base = quantity(&chain, value)?;
+                let priority = gas_price.saturating_sub(base).max(U256::from(1u64));
+                let maximum = base
+                    .checked_mul(U256::from(2u64))
+                    .and_then(|value| value.checked_add(priority))
+                    .ok_or_else(|| invalid("fee quote overflows"))?;
+                let _: u128 = maximum
+                    .try_into()
+                    .map_err(|_| invalid("maximum fee exceeds signer precision"))?;
+                TransactionFees::Eip1559 {
+                    max_fee_per_gas: maximum.to_string(),
+                    max_priority_fee_per_gas: priority.to_string(),
+                }
+            }
+            None => TransactionFees::Legacy {
+                gas_price: gas_price.to_string(),
+            },
+        };
+        let mut plan = TransactionPlan {
+            chain_id,
+            from: identity.address.clone(),
+            to,
+            value: value.to_string(),
+            input,
+            nonce,
+            gas_limit: 0,
+            fees,
+        };
+        let estimated: u64 = quantity(
+            &chain,
+            &call(&chain, "eth_estimateGas", json!([transaction_rpc(&plan)?])).await?,
+        )?
+        .try_into()
+        .map_err(|_| invalid("gas estimate exceeds uint64"))?;
+        if estimated == 0 {
+            return Err(invalid("gas estimate must be nonzero"));
+        }
+        plan.gas_limit = estimated
+            .checked_add(estimated / 5)
+            .ok_or_else(|| invalid("gas limit overflows"))?;
+        self.validate(connection, &plan).await?;
+        Ok(plan)
+    }
+
+    async fn validate(
+        &self,
+        connection: &WriteConnection,
+        plan: &TransactionPlan,
+    ) -> Result<(), StructuredError> {
+        let chain = self.chain(connection)?;
+        let observed = chain.probe_identity().await.map_err(rpc_error)?;
+        if observed.chain_id != format!("0x{:x}", plan.chain_id) {
+            return Err(StructuredError::new(
+                ErrorCode::IdentityMismatch,
+                "RPC network changed after preparation",
+            ));
+        }
+        let nonce = quantity(
+            &chain,
+            &call(
+                &chain,
+                "eth_getTransactionCount",
+                json!([plan.from, "pending"]),
+            )
+            .await?,
+        )?;
+        if nonce != U256::from(plan.nonce) {
+            return Err(invalid("nonce changed; prepare and review a new operation"));
+        }
+        let gas = quantity(
+            &chain,
+            &call(&chain, "eth_estimateGas", json!([transaction_rpc(plan)?])).await?,
+        )?;
+        if gas > U256::from(plan.gas_limit) {
+            return Err(invalid("gas requirements changed; prepare a new operation"));
+        }
+        let block = call(&chain, "eth_getBlockByNumber", json!(["latest", false])).await?;
+        if let Some(base) = block.get("baseFeePerGas")
+            && quantity(&chain, base)? > maximum_fee(plan)?
+        {
+            return Err(invalid("base fee exceeds the frozen maximum fee"));
+        }
+        let balance = quantity(
+            &chain,
+            &call(&chain, "eth_getBalance", json!([plan.from, "pending"])).await?,
+        )?;
+        let fee = maximum_fee(plan)?
+            .checked_mul(U256::from(plan.gas_limit))
+            .ok_or_else(|| invalid("total fee overflows"))?;
+        let value =
+            U256::from_str_radix(&plan.value, 10).map_err(|_| invalid("value is invalid"))?;
+        let required = value
+            .checked_add(fee)
+            .ok_or_else(|| invalid("total transaction cost overflows"))?;
+        if balance < required {
+            return Err(invalid(
+                "balance is insufficient for value and the maximum fee",
+            ));
+        }
+        Ok(())
+    }
+
+    async fn sign(
+        &self,
+        reference: &str,
+        plan: &TransactionPlan,
+    ) -> Result<SignedTransaction, StructuredError> {
+        let secret = {
+            let identities = self.identities.lock().await;
+            let identity = identities
+                .get(reference)
+                .ok_or_else(|| invalid("session identity is unavailable"))?;
+            if identity.address != plan.from {
+                return Err(invalid("signing identity differs from the frozen sender"));
+            }
+            identity.secret.clone()
+        };
+        crate::signing::sign_plan(&secret, plan).await
+    }
+
+    async fn broadcast(
+        &self,
+        connection: &WriteConnection,
+        signed: &SignedTransaction,
+    ) -> Result<(), StructuredError> {
+        let chain = self.chain(connection)?;
+        let result = call(
+            &chain,
+            "eth_sendRawTransaction",
+            json!([format!("0x{}", hex::encode(&signed.raw))]),
+        )
+        .await?;
+        if result
+            .as_str()
+            .is_none_or(|hash| !hash.eq_ignore_ascii_case(&signed.hash))
+        {
+            return Err(invalid(
+                "broadcast response does not match the locally known transaction hash",
+            ));
+        }
+        Ok(())
+    }
+
+    async fn receipt(
+        &self,
+        connection: &WriteConnection,
+        plan: &TransactionPlan,
+        hash: &str,
+    ) -> Result<Option<bool>, StructuredError> {
+        let chain = self.chain(connection)?;
+        let observed = chain.probe_identity().await.map_err(rpc_error)?;
+        if observed.chain_id != format!("0x{:x}", plan.chain_id) {
+            return Err(StructuredError::new(
+                ErrorCode::IdentityMismatch,
+                "receipt endpoint has a different network",
+            ));
+        }
+        let result = call(&chain, "eth_getTransactionReceipt", json!([hash])).await?;
+        if result.is_null() {
+            return Ok(None);
+        }
+        if result
+            .get("transactionHash")
+            .and_then(Value::as_str)
+            .is_none_or(|returned| !returned.eq_ignore_ascii_case(hash))
+        {
+            return Err(invalid("receipt has a different transaction hash"));
+        }
+        match result.get("status").and_then(Value::as_str) {
+            Some("0x1") => Ok(Some(true)),
+            Some("0x0") => Ok(Some(false)),
+            _ => Err(invalid("receipt does not establish execution status")),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decimal_amounts_are_exact_and_bounded() {
+        assert_eq!(
+            amount_units("1.000000000000000001", 18)
+                .unwrap()
+                .to_string(),
+            "1000000000000000001"
+        );
+        for value in ["-1", "1e3", "NaN", "1.2.3", "0.0000000000000000001"] {
+            assert!(amount_units(value, 18).is_err());
+        }
+    }
+}

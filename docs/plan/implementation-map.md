@@ -15,8 +15,8 @@
 |---|---|---|
 | M00 计划与提交边界 | DONE | 持久化本计划；选择性跟踪文档；本地 .env 停止跟踪并保留磁盘文件；明确检查 staged diff |
 | M01 接线与基线 | DONE | 默认 RPC 与网络标识一致；ABI JSON/重载/多返回值完整；无回执不显示成功；补齐 IPC fixtures；离线前后端检查 |
-| M02 秘密与写入生命周期 | IN_PROGRESS | Rust 会话身份；Native prepare/fees/nonce/ABI；冻结计划；持久化 broadcast intent；最多一次广播；不确定结果与显式 reconcile；重复/崩溃/秘密扫描 |
-| M03 Operation/Batch/Observation | BLOCKED（依赖 M02） | UI 重建、取消、Trace；不可变 Batch 和子记录；Rust 有界调度与观察游标；删除执行旁路 |
+| M02 秘密与写入生命周期 | DONE | Rust 会话身份；Native prepare/fees/nonce/ABI；冻结计划；持久化 broadcast intent；最多一次广播；不确定结果与显式 reconcile；重复/崩溃/秘密扫描 |
+| M03 Operation/Batch/Observation | READY | UI 重建、取消、Trace；不可变 Batch 和子记录；Rust 有界调度与观察游标；删除执行旁路 |
 | M04 外部数据与 Solana | BLOCKED（依赖 M03） | Explorer 与 Solana HTTP 在 Rust；凭据与设置分离；原生网络身份；独立协议语义与离线 stub 验证 |
 | M05 依赖与旧入口收尾 | BLOCKED（依赖 M04） | 去掉 JS 链/密钥 SDK 权威调用；依架构移除不属于核心的旧密钥工具；统一用户可见失败/待确认状态 |
 | M06 质量与平台验证 | BLOCKED（依赖 M05） | Rust fmt/clippy/test + 前端 lint/test/build 纳入 CI；恢复与秘密扫描；桌面打包/IPC 演练。GUI/平台未核验时维持 VERIFYING |
@@ -40,8 +40,18 @@
 - M01 验证：前端 lint 通过；5 文件/13 测试通过；Vite build 通过（4873 modules，仍有大 chunk 提示）；Rust 72 测试通过，1 live 测试未启用；Rust fmt/clippy(-D warnings) 通过；Tauri cargo check --offline --locked 通过。
 - Rust secret_scan 本机 bind 在沙箱内 PermissionDenied；同一套离线测试在批准的沙箱外执行后 6 项全部通过，未访问真实链。
 - 已新增 scripts/check-staged.js：必须提供精确 allowlist，拒绝本地配置/构建产物/数据库及已知凭据格式，最后执行 staged diff --check；仍需人工审阅内容。
-- 最后已验证位置：M01 生产接线与完整离线检查。
-- 下一精确动作：M02，Session Identity + Native prepare/execute/reconcile；写入广播前必须持久化 hash/intent，旧 Tauri 写入口在替代路径验证后删除。
+- M01 本地提交：e744e21。
+- M02：Rust session identity（zeroizing、opaque reference、容量限制）；Transfer/TokenTransfer/ABI intents；Native 精确金额、网络/nonce/gas/余额/费用核验；固定计划 digest/到期/完整性校验；确认后开始独立 Write lifecycle。
+- M02：broadcast intent + known hash + nonce ownership 原子持久化；CAS 与提交 lane 防止重复广播；响应丢失为 Indeterminate；重启前/后 intent 的子进程崩溃测试；显式 receipt reconciliation；已广播取消返回 too_late。
+- M02：单笔原生币转账、通用合约写 UI 接入 Native prepare/authorize/reconcile；不再构造 JS Wallet 或编码写 calldata；退出视图清理订阅，不取消已经授权的 Native 执行。
+- M02：协议 v2；SQLite schema v3（保留 v1/v2 read records，nonce_claim）；常见认证 URL 要求单独会话凭据；浏览器设置仅持久化明确非秘密字段；RPC read 方法白名单/timeout/大小限制已移入 core adapter。
+- M02：发现已有 reopen 测试在终态与执行器 teardown 间竞争；增加 wait_for_idle 确保资源交接，保留单 writer lock。
+- M02 验证：Rust 86 passed / 0 failed / 2 ignored（live RPC 未启用；crash fixture 由父测试实际执行）；前端完整 8 文件/20 测试通过，最后设置/客户端/确认面板改动的 10 项针对性回归通过；lint、Vite build、Rust fmt/clippy(-D warnings)、Tauri cargo check --offline --locked 通过。
+- HTTP/signature 测试仅连接 loopback stub，核对实际已签名交易的 chain/nonce/gas/maxFee/value，并扫描 DB/trace/request 无测试密钥；没有连接真实链。
+- 剩余：batch sender 与多身份 aggregator 仍调用旧 send_evm_transaction/sign_transaction，M03/M05 必须替代/移除；其他 RPC reads 尚未纳入 Finite record；报价的细粒度 RPC trace、Operation Center、Native observation 仍待 M03。
+- 完整连接凭据 UI、Explorer、Solana、旧密钥工具与 SDK 清理仍待 M04/M05；本次没有 packaged GUI/IPC/a11y 实机核验，M06 不能宣称 DONE。
+- 最后已验证位置：M02 单笔/通用合约写垂直切片及 CLI/组件质量门槛。
+- 下一精确动作：M03，先接 Operation Center 的 reload/list/trace/cancel/reconcile；再把 RPC queries、Batch 和 Observation 接入 Native engine，删除旧 Tauri 写旁路。
 
 ---
 

@@ -31,7 +31,7 @@ use crate::ports::records::{
 };
 
 /// Current schema version. Bump only with a migration step in [`migrate`].
-const SCHEMA_VERSION: i64 = 2;
+const SCHEMA_VERSION: i64 = 3;
 const MAX_MANAGED_ARTIFACT_BYTES: u64 = 16 * 1024 * 1024;
 
 const SCHEMA_V1: &str = "
@@ -219,6 +219,10 @@ fn migrate(conn: &mut Connection) -> Result<(), StorageError> {
         )
         .map_err(sqlite_err)?;
     }
+    // Version 3 adds durable nonce ownership alongside Write lifecycle labels.
+    if found < 3 {
+        tx.execute_batch("CREATE TABLE IF NOT EXISTS nonce_claim (chain_id TEXT NOT NULL, address TEXT NOT NULL, nonce TEXT NOT NULL, operation_id INTEGER NOT NULL, PRIMARY KEY(chain_id, address, nonce))").map_err(sqlite_err)?;
+    }
     tx.execute(
         "INSERT INTO meta (key, value) VALUES ('schema_version', ?1)
          ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -282,6 +286,7 @@ fn record_from_row(row: RecordRow) -> Result<OperationRecord, StorageError> {
     };
     let effect_class = match row.effect_class.as_str() {
         "read" => EffectClass::Read,
+        "broadcast" => EffectClass::Broadcast,
         other => {
             return Err(StorageError::InvalidData {
                 reason: format!("unknown effect class '{other}'"),
@@ -478,6 +483,15 @@ fn commit_transition_sync(
             last_seq: last,
             applied: false,
         });
+    }
+    if let Some(claim) = &fields.nonce_claim {
+        let inserted = tx.execute(
+            "INSERT OR IGNORE INTO nonce_claim (chain_id, address, nonce, operation_id) VALUES (?1, ?2, ?3, ?4)",
+            params![claim.chain_id.to_string(), claim.address, claim.nonce.to_string(), op.0],
+        ).map_err(sqlite_err)?;
+        if inserted == 0 {
+            return Err(StorageError::NonceConflict);
+        }
     }
     let result_json = fields
         .result
@@ -708,6 +722,26 @@ where
 
 #[async_trait]
 impl RecordsPort for SqliteStore {
+    async fn get_by_request_id(
+        &self,
+        request_id: &str,
+    ) -> Result<Option<OperationRecord>, StorageError> {
+        let conn = self.conn.clone();
+        let request_id = request_id.to_string();
+        run_blocking(move || {
+            let guard = conn.blocking_lock();
+            let row = guard
+                .query_row(
+                    &format!("SELECT {RECORD_COLUMNS} FROM operation WHERE id = (SELECT operation_id FROM request_claim WHERE request_id = ?1)"),
+                    [request_id],
+                    record_row_from,
+                )
+                .optional()
+                .map_err(sqlite_err)?;
+            row.map(record_from_row).transpose()
+        })
+        .await
+    }
     async fn claim_and_create(&self, request: ClaimRequest) -> Result<Claimed, StorageError> {
         let conn = self.conn.clone();
         run_blocking(move || {
@@ -869,7 +903,7 @@ impl RecordsPort for SqliteStore {
         run_blocking(move || {
             let guard = conn.blocking_lock();
             let sql = format!(
-                "SELECT {RECORD_COLUMNS} FROM operation WHERE state IN ('prepared', 'running', 'cancel_requested') ORDER BY id ASC"
+                "SELECT {RECORD_COLUMNS} FROM operation WHERE state IN ('prepared', 'running', 'cancel_requested', 'broadcasting', 'submitted') ORDER BY id ASC"
             );
             let mut stmt = guard.prepare(&sql).map_err(sqlite_err)?;
             let rows = stmt

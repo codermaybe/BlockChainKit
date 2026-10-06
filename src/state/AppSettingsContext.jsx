@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useEffect, useMemo, useState } from "react";
+import { nonSecretSettings } from "../config/settingsPersistence.js";
 import {
   getEvmChainByKey,
   getSolanaClusterByKey,
@@ -73,14 +74,14 @@ export function AppSettingsProvider({ children }) {
     if (typeof window === "undefined") return DEFAULT_SETTINGS;
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return DEFAULT_SETTINGS;
-    const parsed = safeParse(raw, DEFAULT_SETTINGS);
+    const parsed = nonSecretSettings(safeParse(raw, DEFAULT_SETTINGS));
     return normalizeSettings(parsed);
   });
   const [isHydrated] = useState(true);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(nonSecretSettings(settings)));
   }, [settings]);
 
   const api = useMemo(

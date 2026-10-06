@@ -4,3 +4,4 @@
 pub mod chain;
 pub mod credentials;
 pub mod records;
+pub mod transactions;

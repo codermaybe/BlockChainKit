@@ -3,6 +3,7 @@
 //! world only through the ports (code-constraints §2, §3).
 
 mod executor;
+mod writes;
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -76,6 +77,7 @@ pub struct EngineEvent {
 /// a guarantee).
 #[derive(Debug, Clone, PartialEq)]
 pub enum CancelOutcome {
+    TooLate(OperationRecord),
     /// The record moved to `Cancelled` (was Prepared) or `CancelRequested`
     /// (was Running).
     Applied(OperationRecord),
@@ -104,6 +106,13 @@ struct Inner {
     execution_slots: Arc<Semaphore>,
     events: broadcast::Sender<EngineEvent>,
     cancels: Mutex<HashMap<OperationId, watch::Sender<bool>>>,
+    jobs: Mutex<Vec<tokio::task::JoinHandle<()>>>,
+    transactions: Option<Arc<dyn crate::ports::transactions::TransactionPort>>,
+    write_runtime: Mutex<HashMap<OperationId, writes::WriteRuntime>>,
+    write_gate: Mutex<()>,
+    write_preparation_gate: Mutex<()>,
+    write_authorization_gate: Mutex<()>,
+    prepared_write_slots: Arc<Semaphore>,
 }
 
 use std::sync::Arc;
@@ -123,8 +132,15 @@ pub(crate) fn now_ms() -> i64 {
 /// Public wrapper so the Tauri shell can map storage startup failures
 /// (Locked, SchemaTooNew, ...) into structured DTOs without touching ports.
 pub fn storage_error(err: StorageError) -> StructuredError {
+    if matches!(err, StorageError::NonceConflict) {
+        return StructuredError::new(
+            ErrorCode::NonceConflict,
+            "sender nonce already belongs to another submitted operation; reconcile that operation before preparing another write",
+        );
+    }
     let kind = match &err {
         StorageError::Locked => "locked",
+        StorageError::NonceConflict => "nonce_conflict",
         StorageError::Corrupt { .. } => "corrupt",
         StorageError::SchemaTooNew { .. } => "schema_too_new",
         StorageError::Sqlite { .. } => "sqlite",
@@ -160,9 +176,31 @@ impl Engine {
         credentials: Arc<dyn CredentialVault>,
         config: EngineConfig,
     ) -> Result<Arc<Engine>, StructuredError> {
+        Self::open_with_transactions(store, chain_factory, credentials, None, config).await
+    }
+
+    pub async fn open_with_transactions(
+        store: Arc<dyn RecordsPort>,
+        chain_factory: Arc<dyn ChainFactory>,
+        credentials: Arc<dyn CredentialVault>,
+        transactions: Option<Arc<dyn crate::ports::transactions::TransactionPort>>,
+        config: EngineConfig,
+    ) -> Result<Arc<Engine>, StructuredError> {
         let recovery_candidates = store.nonterminal_records().await.map_err(storage_error)?;
         for record in recovery_candidates {
-            let target = advance(record.state, Transition::Interrupt)?;
+            let transition = if matches!(
+                record.state,
+                OperationState::Broadcasting | OperationState::Submitted
+            ) {
+                Transition::Unknown
+            } else {
+                Transition::Interrupt
+            };
+            let target = if record.effect_class == EffectClass::Broadcast {
+                crate::domain::operation::advance_write(record.state, transition)?
+            } else {
+                advance(record.state, transition)?
+            };
             let now = now_ms();
             let receipt = store
                 .commit_transition(
@@ -202,6 +240,13 @@ impl Engine {
                 execution_slots: Arc::new(Semaphore::new(config.max_concurrent_operations.max(1))),
                 events,
                 cancels: Mutex::new(HashMap::new()),
+                jobs: Mutex::new(Vec::new()),
+                transactions,
+                write_runtime: Mutex::new(HashMap::new()),
+                write_gate: Mutex::new(()),
+                write_preparation_gate: Mutex::new(()),
+                write_authorization_gate: Mutex::new(()),
+                prepared_write_slots: Arc::new(Semaphore::new(128)),
             }),
             config,
         }))
@@ -209,6 +254,28 @@ impl Engine {
 
     pub fn subscribe(&self) -> broadcast::Receiver<EngineEvent> {
         self.inner.events.subscribe()
+    }
+
+    pub(super) async fn register_job(&self, job: tokio::task::JoinHandle<()>) {
+        let mut jobs = self.inner.jobs.lock().await;
+        jobs.retain(|job| !job.is_finished());
+        jobs.push(job);
+    }
+
+    /// Drain the jobs registered so far after producers have stopped. A terminal
+    /// snapshot may precede executor teardown; this establishes resource hand-off.
+    /// It never retries, resumes, cancels, or broadcasts an Operation.
+    pub async fn wait_for_idle(&self) -> Result<(), StructuredError> {
+        let jobs = std::mem::take(&mut *self.inner.jobs.lock().await);
+        for job in jobs {
+            job.await.map_err(|_| {
+                StructuredError::new(
+                    ErrorCode::Storage,
+                    "operation executor stopped unexpectedly",
+                )
+            })?;
+        }
+        Ok(())
     }
 
     /// Import a Connection Credential into Native Core session memory and
@@ -435,6 +502,7 @@ impl Engine {
                         OperationState::Running,
                         failed_state,
                         RecordPatchFields {
+                            nonce_claim: None,
                             observed_chain_id: None,
                             result: None,
                             error: Some(capacity_error),
@@ -472,7 +540,7 @@ impl Engine {
             max_response_bytes: self.config.max_response_bytes,
             _execution_permit: execution_permit,
         };
-        tokio::spawn(task.run());
+        self.register_job(tokio::spawn(task.run())).await;
         self.publish(
             claimed.record.id,
             claimed.last_seq,
@@ -532,6 +600,9 @@ impl Engine {
                         let _ = sender.send(true);
                     }
                     self.publish(op, receipt.last_seq, target);
+                    if target == OperationState::Cancelled {
+                        self.inner.write_runtime.lock().await.remove(&op);
+                    }
                     return Ok(CancelOutcome::Applied(receipt.record));
                 }
                 OperationState::CancelRequested => {
@@ -553,7 +624,18 @@ impl Engine {
                         .await
                         .map_err(storage_error)?;
                     self.publish(op, receipt.last_seq, state);
-                    return Ok(CancelOutcome::AlreadyTerminal(record));
+                    return Ok(
+                        if matches!(
+                            state,
+                            OperationState::Broadcasting
+                                | OperationState::Submitted
+                                | OperationState::Indeterminate
+                        ) {
+                            CancelOutcome::TooLate(receipt.record)
+                        } else {
+                            CancelOutcome::AlreadyTerminal(receipt.record)
+                        },
+                    );
                 }
             }
         }

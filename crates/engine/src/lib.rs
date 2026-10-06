@@ -1,4 +1,4 @@
-//! Foundation prototype core — the isolated Phase 01 Native Core vertical slice.
+//! BlockchainKit Native Core: authoritative local operations and protocol adapters.
 //!
 //! Layering (see docs/plan/code-constraints.md §2):
 //! - [`domain`]: pure model, no I/O, no async runtime, no SDKs.

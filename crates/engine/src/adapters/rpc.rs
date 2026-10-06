@@ -9,6 +9,66 @@ use crate::ports::chain::{
 
 use super::evmjson;
 
+/// Transitional read entry point for legacy views. The execution owner and
+/// transport bounds already live in the core; M03 records these as Finite Operations.
+pub async fn read_json_rpc(
+    endpoint: String,
+    method: String,
+    params: Value,
+) -> Result<Value, crate::domain::error::StructuredError> {
+    use crate::domain::error::{ErrorCode, StructuredError};
+    let method = match method.as_str() {
+        "eth_chainId" => "eth_chainId",
+        "eth_blockNumber" => "eth_blockNumber",
+        "eth_gasPrice" => "eth_gasPrice",
+        "eth_maxPriorityFeePerGas" => "eth_maxPriorityFeePerGas",
+        "eth_getBalance" => "eth_getBalance",
+        "eth_getTransactionCount" => "eth_getTransactionCount",
+        "eth_getBlockByNumber" => "eth_getBlockByNumber",
+        "eth_getBlockByHash" => "eth_getBlockByHash",
+        "eth_getTransactionByHash" => "eth_getTransactionByHash",
+        "eth_getTransactionReceipt" => "eth_getTransactionReceipt",
+        "eth_getLogs" => "eth_getLogs",
+        "eth_call" => "eth_call",
+        "eth_estimateGas" => "eth_estimateGas",
+        "eth_getCode" => "eth_getCode",
+        "eth_getStorageAt" => "eth_getStorageAt",
+        "web3_clientVersion" => "web3_clientVersion",
+        "net_version" => "net_version",
+        _ => {
+            return Err(StructuredError::new(
+                ErrorCode::Unsupported,
+                "RPC read method is unsupported or has an external effect",
+            ));
+        }
+    };
+    if !params.is_array() || params.to_string().len() > 1024 * 1024 {
+        return Err(StructuredError::new(
+            ErrorCode::InvalidRequest,
+            "RPC parameters must be a bounded array",
+        ));
+    }
+    let prepared = crate::domain::plan::prepare_endpoint(&endpoint, None)?;
+    let transport_error = |_| {
+        StructuredError::new(
+            ErrorCode::Transport,
+            "RPC read could not establish a result",
+        )
+    };
+    let chain = JsonRpcChain::build(
+        prepared.raw,
+        prepared.redactions,
+        Duration::from_secs(10),
+        1024 * 1024,
+    )
+    .map_err(transport_error)?;
+    chain
+        .call(method, params)
+        .await
+        .map(|(value, _)| value)
+        .map_err(transport_error)
+}
+
 /// Minimal, exact JSON-RPC Adapter for the Phase 01 methods. Responses are
 /// bounded before decoding. Literal wire evidence is retained only when no
 /// connection credential is active; credentialed responses are parsed in
@@ -39,6 +99,7 @@ impl JsonRpcChain {
         let client = reqwest::Client::builder()
             .timeout(timeout + Duration::from_millis(500))
             .redirect(reqwest::redirect::Policy::none())
+            .retry(reqwest::retry::never())
             .build()
             .map_err(|_| ChainCallError::Internal {
                 reason: "http client construction failed".into(),
@@ -51,7 +112,7 @@ impl JsonRpcChain {
         })
     }
 
-    async fn call(
+    pub(crate) async fn call(
         &self,
         method: &'static str,
         params: Value,
@@ -199,6 +260,21 @@ impl JsonRpcChain {
         }
     }
 
+    pub(crate) fn safe_transaction_quantity(
+        &self,
+        result: &Value,
+    ) -> Result<String, ChainCallError> {
+        self.result_quantity(
+            result,
+            &RawResponse {
+                body: "[transaction quantity]".into(),
+                size: 0,
+                decoded_form: true,
+            },
+        )
+        .map(|(_, normalized)| normalized)
+    }
+
     fn result_quantity(
         &self,
         result: &Value,
@@ -309,6 +385,30 @@ impl ChainPort for JsonRpcChain {
                     raw,
                 })
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod read_boundary_tests {
+    use super::*;
+    #[tokio::test]
+    async fn rejects_effectful_and_unknown_rpc_methods_before_network_access() {
+        for method in [
+            "eth_sendRawTransaction",
+            "eth_sendTransaction",
+            "personal_unlockAccount",
+            "admin_addPeer",
+            "unknown",
+        ] {
+            let error = read_json_rpc(
+                "http://unused.invalid".into(),
+                method.into(),
+                serde_json::json!([]),
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(error.code, crate::domain::error::ErrorCode::Unsupported);
         }
     }
 }

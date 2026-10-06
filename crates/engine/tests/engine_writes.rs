@@ -1,0 +1,430 @@
+//! Public write lifecycle regressions: no network and no real signing identities.
+mod common;
+use common::*;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use async_trait::async_trait;
+use engine::adapters::credentials::SessionCredentialVault;
+use engine::adapters::factory::DefaultChainFactory;
+use engine::domain::error::{ErrorCode, StructuredError};
+use engine::domain::operation::{OperationState, Transition, advance, advance_write};
+use engine::domain::write::{
+    ExecuteWriteRequest, PrepareWriteRequest, SessionIdentity, TransactionFees, TransactionPlan,
+    WriteIntent,
+};
+use engine::engine::Engine;
+use engine::ports::transactions::{SignedTransaction, TransactionPort, WriteConnection};
+
+#[derive(Default)]
+struct FakeTransactions {
+    broadcasts: AtomicUsize,
+    lost_response: bool,
+    receipt: AtomicUsize,
+    crash: Option<String>,
+}
+
+#[async_trait]
+impl TransactionPort for FakeTransactions {
+    async fn import_identity(&self, _secret: String) -> Result<SessionIdentity, StructuredError> {
+        self.identity("test-session").await
+    }
+    async fn revoke_identity(&self, _reference: &str) -> Result<(), StructuredError> {
+        Ok(())
+    }
+    async fn identity(&self, reference: &str) -> Result<SessionIdentity, StructuredError> {
+        Ok(SessionIdentity {
+            reference: reference.into(),
+            address: format!("0x{}", "1".repeat(40)),
+        })
+    }
+    async fn prepare(
+        &self,
+        _connection: &WriteConnection,
+        identity: &SessionIdentity,
+        _network: &str,
+        intent: &WriteIntent,
+    ) -> Result<TransactionPlan, StructuredError> {
+        let WriteIntent::Transfer { to, .. } = intent else {
+            return Err(StructuredError::new(
+                ErrorCode::Unsupported,
+                "fake only supports transfer",
+            ));
+        };
+        Ok(TransactionPlan {
+            chain_id: 1,
+            from: identity.address.clone(),
+            to: to.clone(),
+            value: "1".into(),
+            input: "0x".into(),
+            nonce: 0,
+            gas_limit: 21000,
+            fees: TransactionFees::Eip1559 {
+                max_fee_per_gas: "2000000000".into(),
+                max_priority_fee_per_gas: "1000000000".into(),
+            },
+        })
+    }
+    async fn validate(
+        &self,
+        _connection: &WriteConnection,
+        _plan: &TransactionPlan,
+    ) -> Result<(), StructuredError> {
+        Ok(())
+    }
+    async fn sign(
+        &self,
+        _reference: &str,
+        _plan: &TransactionPlan,
+    ) -> Result<SignedTransaction, StructuredError> {
+        if self.crash.as_deref() == Some("before_intent") {
+            std::process::exit(0);
+        }
+        Ok(SignedTransaction {
+            hash: format!("0x{}", "a".repeat(64)),
+            raw: vec![2, 1],
+        })
+    }
+    async fn broadcast(
+        &self,
+        _connection: &WriteConnection,
+        _signed: &SignedTransaction,
+    ) -> Result<(), StructuredError> {
+        self.broadcasts.fetch_add(1, Ordering::SeqCst);
+        if self.crash.as_deref() == Some("after_intent") {
+            std::process::exit(0);
+        }
+        if self.lost_response {
+            Err(StructuredError::new(ErrorCode::Transport, "response lost"))
+        } else {
+            Ok(())
+        }
+    }
+    async fn receipt(
+        &self,
+        _connection: &WriteConnection,
+        _plan: &TransactionPlan,
+        _hash: &str,
+    ) -> Result<Option<bool>, StructuredError> {
+        Ok(match self.receipt.load(Ordering::SeqCst) {
+            1 => Some(false),
+            2 => Some(true),
+            _ => None,
+        })
+    }
+}
+
+async fn engine_at(dir: &TempDir, port: Arc<FakeTransactions>) -> Arc<Engine> {
+    Engine::open_with_transactions(
+        open_store(dir.path()).await,
+        Arc::new(DefaultChainFactory),
+        Arc::new(SessionCredentialVault::bounded(8, 1024)),
+        Some(port),
+        fast_config(),
+    )
+    .await
+    .unwrap()
+}
+
+fn request(id: &str) -> PrepareWriteRequest {
+    PrepareWriteRequest {
+        request_id: id.into(),
+        endpoint: "http://rpc.test".into(),
+        credential_ref: None,
+        identity_ref: "test-session".into(),
+        expected_network: "0x1".into(),
+        intent: WriteIntent::Transfer {
+            to: format!("0x{}", "2".repeat(40)),
+            amount: "1".into(),
+        },
+    }
+}
+
+fn authorization(record: &engine::domain::operation::OperationRecord) -> ExecuteWriteRequest {
+    ExecuteWriteRequest {
+        operation_id: record.id.0,
+        plan_digest: record.plan_digest.clone(),
+        confirmed: true,
+    }
+}
+
+#[test]
+fn finite_and_write_transitions_enforce_distinct_effect_boundaries() {
+    assert!(advance(OperationState::Running, Transition::BeginBroadcast).is_err());
+    assert_eq!(
+        advance_write(OperationState::Running, Transition::BeginBroadcast).unwrap(),
+        OperationState::Broadcasting
+    );
+    for state in [
+        OperationState::Broadcasting,
+        OperationState::Submitted,
+        OperationState::Indeterminate,
+    ] {
+        assert!(advance_write(state, Transition::Start).is_err());
+        assert!(advance_write(state, Transition::CancelConfirmed).is_err());
+        assert!(advance_write(state, Transition::Interrupt).is_err());
+    }
+}
+
+#[tokio::test]
+async fn duplicate_authorizations_broadcast_once_and_receipts_require_evidence() {
+    let dir = TempDir::new("write-once");
+    let port = Arc::new(FakeTransactions::default());
+    let engine = engine_at(&dir, port.clone()).await;
+    let prepared = engine.prepare_write(request("once")).await.unwrap();
+    let mut wrong = authorization(&prepared);
+    wrong.plan_digest = "different".into();
+    assert_eq!(
+        engine.execute_write(wrong).await.unwrap_err().code,
+        ErrorCode::RequestIdConflict
+    );
+    let mut unconfirmed = authorization(&prepared);
+    unconfirmed.confirmed = false;
+    assert!(engine.execute_write(unconfirmed).await.is_err());
+    let (first, second) = tokio::join!(
+        engine.execute_write(authorization(&prepared)),
+        engine.execute_write(authorization(&prepared))
+    );
+    assert_eq!(first.unwrap().id, second.unwrap().id);
+    until(&engine, prepared.id, |record| {
+        record.state == OperationState::Submitted
+    })
+    .await;
+    assert_eq!(port.broadcasts.load(Ordering::SeqCst), 1);
+    assert!(matches!(
+        engine.cancel(prepared.id).await.unwrap(),
+        engine::engine::CancelOutcome::TooLate(_)
+    ));
+    assert_eq!(
+        engine
+            .reconcile_write(prepared.id, None)
+            .await
+            .unwrap()
+            .state,
+        OperationState::Submitted
+    );
+    port.receipt.store(2, Ordering::SeqCst);
+    assert_eq!(
+        engine
+            .reconcile_write(prepared.id, None)
+            .await
+            .unwrap()
+            .state,
+        OperationState::Succeeded
+    );
+    engine
+        .execute_write(authorization(&prepared))
+        .await
+        .unwrap();
+    assert_eq!(port.broadcasts.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn response_loss_stays_indeterminate_and_never_rebroadcasts() {
+    let dir = TempDir::new("write-lost");
+    let port = Arc::new(FakeTransactions {
+        lost_response: true,
+        ..Default::default()
+    });
+    let engine = engine_at(&dir, port.clone()).await;
+    let prepared = engine.prepare_write(request("lost")).await.unwrap();
+    engine
+        .execute_write(authorization(&prepared))
+        .await
+        .unwrap();
+    let unknown = until(&engine, prepared.id, |record| {
+        record.state == OperationState::Indeterminate
+    })
+    .await;
+    assert!(unknown.result.is_some());
+    assert!(unknown.error.is_none());
+    engine
+        .execute_write(authorization(&prepared))
+        .await
+        .unwrap();
+    engine.reconcile_write(prepared.id, None).await.unwrap();
+    assert_eq!(port.broadcasts.load(Ordering::SeqCst), 1);
+    port.receipt.store(1, Ordering::SeqCst);
+    assert_eq!(
+        engine
+            .reconcile_write(prepared.id, None)
+            .await
+            .unwrap()
+            .state,
+        OperationState::Failed
+    );
+}
+
+#[tokio::test]
+async fn immutable_request_replay_and_nonce_ownership_survive_independent_operations() {
+    let dir = TempDir::new("write-nonce");
+    let port = Arc::new(FakeTransactions::default());
+    let engine = engine_at(&dir, port.clone()).await;
+    let first = engine.prepare_write(request("original")).await.unwrap();
+    assert_eq!(
+        engine.prepare_write(request("original")).await.unwrap().id,
+        first.id
+    );
+    let mut changed = request("original");
+    changed.intent = WriteIntent::Transfer {
+        to: format!("0x{}", "3".repeat(40)),
+        amount: "2".into(),
+    };
+    assert_eq!(
+        engine.prepare_write(changed).await.unwrap_err().code,
+        ErrorCode::RequestIdConflict
+    );
+    engine.execute_write(authorization(&first)).await.unwrap();
+    until(&engine, first.id, |record| {
+        record.state == OperationState::Submitted
+    })
+    .await;
+    let second = engine.prepare_write(request("second")).await.unwrap();
+    engine.execute_write(authorization(&second)).await.unwrap();
+    let failed = until_terminal(&engine, second.id).await;
+    assert_eq!(failed.state, OperationState::Failed);
+    assert_eq!(port.broadcasts.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn cancellation_of_a_prepared_write_cannot_submit() {
+    let dir = TempDir::new("write-cancel");
+    let port = Arc::new(FakeTransactions::default());
+    let engine = engine_at(&dir, port.clone()).await;
+    let prepared = engine.prepare_write(request("cancel")).await.unwrap();
+    engine.cancel(prepared.id).await.unwrap();
+    assert_eq!(
+        engine
+            .execute_write(authorization(&prepared))
+            .await
+            .unwrap()
+            .state,
+        OperationState::Cancelled
+    );
+    assert_eq!(port.broadcasts.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn authorization_refuses_a_corrupted_snapshot_even_when_the_supplied_digest_matches_the_row()
+{
+    use engine::domain::operation::{AdapterKind, EffectClass};
+    use engine::domain::plan::digest_hex;
+    use engine::domain::write::WritePlan;
+    use engine::ports::records::{ClaimRequest, RecordsPort};
+    let dir = TempDir::new("write-corrupt-plan");
+    let port = Arc::new(FakeTransactions::default());
+    let store = open_store(dir.path()).await;
+    let core = Engine::open_with_transactions(
+        store.clone(),
+        Arc::new(DefaultChainFactory),
+        Arc::new(SessionCredentialVault::bounded(8, 1024)),
+        Some(port.clone()),
+        fast_config(),
+    )
+    .await
+    .unwrap();
+    let identity = port.identity("test-session").await.unwrap();
+    let intent = request("corrupt").intent;
+    let tx = port
+        .prepare(
+            &WriteConnection {
+                endpoint: "http://rpc.test".into(),
+                redactions: vec![],
+            },
+            &identity,
+            "0x1",
+            &intent,
+        )
+        .await
+        .unwrap();
+    let plan = WritePlan {
+        endpoint: "http://rpc.test".into(),
+        intent_digest: "intent".into(),
+        intent,
+        transaction: tx,
+        valid_until_ms: i64::MAX,
+    };
+    let digest = digest_hex(&serde_json::to_string(&plan).unwrap());
+    let mut snapshot = serde_json::to_value(plan).unwrap();
+    snapshot["transaction"]["to"] = serde_json::json!(format!("0x{}", "3".repeat(40)));
+    let claimed = store
+        .claim_and_create(ClaimRequest {
+            now_ms: 1,
+            request_id: "corrupt".into(),
+            plan_digest: digest.clone(),
+            plan_snapshot: snapshot,
+            adapter_kind: AdapterKind::JsonRpc,
+            effect_class: EffectClass::Broadcast,
+            source_operation_id: None,
+            first_entries: vec![],
+        })
+        .await
+        .unwrap();
+    let error = core
+        .execute_write(ExecuteWriteRequest {
+            operation_id: claimed.record.id.0,
+            plan_digest: digest,
+            confirmed: true,
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, ErrorCode::Storage);
+    assert_eq!(port.broadcasts.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn process_crashes_before_and_after_broadcast_intent_never_replay_submission() {
+    for mode in ["before_intent", "after_intent"] {
+        let dir = TempDir::new(mode);
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "crash_fixture_child", "--ignored", "--nocapture"])
+            .env("BK_CRASH_ROOT", dir.path())
+            .env("BK_CRASH_MODE", mode)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let port = Arc::new(FakeTransactions::default());
+        let engine = engine_at(&dir, port.clone()).await;
+        let record = engine.list_operations(None, 10).await.unwrap().remove(0);
+        assert_eq!(
+            record.state,
+            if mode == "after_intent" {
+                OperationState::Indeterminate
+            } else {
+                OperationState::Interrupted
+            }
+        );
+        assert_eq!(record.result.is_some(), mode == "after_intent");
+        engine.execute_write(authorization(&record)).await.unwrap();
+        engine.reconcile_write(record.id, None).await.unwrap();
+        assert_eq!(port.broadcasts.load(Ordering::SeqCst), 0);
+    }
+}
+
+#[tokio::test]
+#[ignore = "subprocess fixture invoked by the crash regression"]
+async fn crash_fixture_child() {
+    let Some(root) = std::env::var_os("BK_CRASH_ROOT") else {
+        return;
+    };
+    let port = Arc::new(FakeTransactions {
+        crash: Some(std::env::var("BK_CRASH_MODE").unwrap()),
+        ..Default::default()
+    });
+    let engine = Engine::open_with_transactions(
+        Arc::new(engine::adapters::store::SqliteStore::open(std::path::Path::new(&root)).unwrap()),
+        Arc::new(DefaultChainFactory),
+        Arc::new(SessionCredentialVault::bounded(8, 1024)),
+        Some(port),
+        fast_config(),
+    )
+    .await
+    .unwrap();
+    let prepared = engine.prepare_write(request("crash")).await.unwrap();
+    engine
+        .execute_write(authorization(&prepared))
+        .await
+        .unwrap();
+    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    panic!("crash injection was not reached");
+}

@@ -1,6 +1,5 @@
 import React, { useMemo, useState } from "react";
 import { Alert, Button, Card, Input, Select, Space, Typography, message } from "antd";
-import { ethers } from "ethers";
 import { CONTRACT_PRESETS } from "../../config/abis.js";
 import { LOG_CATEGORY } from "../../config/categories.js";
 import { parseAbi } from "../../services/evm/abiService.js";
@@ -10,7 +9,9 @@ import { useI18n } from "../../lib/i18n.jsx";
 import { useTaskLog } from "../../state/TaskLogContext";
 import ChainRpcSelector from "./ChainRpcSelector.jsx";
 import SensitiveField from "./SensitiveField.jsx";
-import { rpcRead, sendEvmTransaction, startAccountInspection, waitForOperation } from "../../native/client.js";
+import { importSessionIdentity, prepareEvmWrite, startAccountInspection, waitForOperation } from "../../native/client.js";
+
+import WriteOperationPanel from "./WriteOperationPanel.jsx";
 
 const { Text } = Typography;
 
@@ -86,9 +87,14 @@ export default function ContractInteractPanel({ presets = CONTRACT_PRESETS }) {
   const [params, setParams] = useState([]);
   const [result, setResult] = useState("-");
   const [loading, setLoading] = useState(false);
+  const [sessionIdentity, setSessionIdentity] = useState(null);
+  const [writeOperation, setWriteOperation] = useState(null);
+  const [writeContext, setWriteContext] = useState("");
+  const [callError, setCallError] = useState("");
 
   const selectedPreset = presets.find((item) => item.key === presetKey) || presets[0];
   const abiInput = selectedPreset?.abi || customAbi;
+  const draftContext = JSON.stringify([chain.rpc, chain.chainId, contractAddress, abiInput, selectedSignature, params]);
   const getPresetName = (item) => {
     if (!item) return "";
     return isEn ? item.nameEn || item.name : item.nameZh || item.name;
@@ -128,6 +134,7 @@ export default function ContractInteractPanel({ presets = CONTRACT_PRESETS }) {
     }
 
     setLoading(true);
+    setCallError("");
     addLog({
       level: "info",
       category: LOG_CATEGORY.CONTRACT,
@@ -150,14 +157,14 @@ export default function ContractInteractPanel({ presets = CONTRACT_PRESETS }) {
         const completed = await waitForOperation(operation);
         value = completed.result?.value;
       } else {
-        const signingKey = privateKey.getOnce();
-        const wallet = new ethers.Wallet(signingKey);
-        const iface = new ethers.Interface(parsed.abi);
-        const input = iface.encodeFunctionData(selectedFunction.signature, params);
-        const chainId = Number(BigInt(await rpcRead({ endpoint: chain.rpc, method: "eth_chainId" })));
-        const nonce = Number(BigInt(await rpcRead({ endpoint: chain.rpc, method: "eth_getTransactionCount", params: [wallet.address, "pending"] })));
-        const gasLimit = Number(BigInt(await rpcRead({ endpoint: chain.rpc, method: "eth_estimateGas", params: [{ from: wallet.address, to: contractAddress, data: input }] })));
-        value = await sendEvmTransaction({ endpoint: chain.rpc, privateKey: signingKey, chainId, nonce, gasLimit, to: contractAddress, value: "0x0", input });
+        const identity = privateKey.value ? await importSessionIdentity(privateKey.getOnce()) : sessionIdentity;
+        if (!identity) throw new Error(isEn ? "Import a session signing identity" : "请导入会话签名身份");
+        setSessionIdentity(identity);
+        const prepared = await prepareEvmWrite({ endpoint: chain.rpc, expectedNetwork: chain.chainId, identityRef: identity.reference, intent: { kind: "contract_call", to: contractAddress, abi: abiInput, function: selectedFunction.signature, args: params } });
+        setWriteContext(draftContext);
+        setWriteOperation(prepared);
+        setResult(isEn ? "Prepared; review the transaction plan" : "准备完成，请核对固定交易计划");
+        return;
       }
       const output = stringifyResult(value);
       setResult(output || text.successResult);
@@ -169,6 +176,7 @@ export default function ContractInteractPanel({ presets = CONTRACT_PRESETS }) {
       });
       message.success(text.successResult);
     } catch (error) {
+      setCallError(error?.message || text.callFailed);
       addLog({
         level: "error",
         category: LOG_CATEGORY.CONTRACT,
@@ -185,6 +193,8 @@ export default function ContractInteractPanel({ presets = CONTRACT_PRESETS }) {
     <Card title={text.title}>
       <Space orientation="vertical" size="middle" style={{ width: "100%" }}>
         <ChainRpcSelector {...chain} disabled={loading} />
+        {callError && <Alert type="error" title={callError} />}
+        {writeContext === draftContext && <WriteOperationPanel key={writeOperation?.id} operation={writeOperation} onChange={(record) => setWriteOperation((current) => current?.id === record.id ? record : current)} />}
 
         <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
           <div className="space-y-2">
@@ -274,7 +284,7 @@ export default function ContractInteractPanel({ presets = CONTRACT_PRESETS }) {
 
         <Space wrap>
           <Button type="primary" loading={loading} onClick={handleCall}>
-            {text.callButton}
+            {selectedFunction?.isReadOnly ? text.callButton : isEn ? "Prepare write plan" : "准备写入计划"}
           </Button>
           <Text>{text.resultLabel}: {result}</Text>
         </Space>

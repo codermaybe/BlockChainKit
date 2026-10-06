@@ -17,7 +17,7 @@ use crate::engine::{CancelOutcome, EngineEvent, StartRequest};
 /// Exact protocol handshake between bundled Interaction Layer and Native
 /// Core (architecture-plan B14): versions must match exactly; there is no
 /// compatibility matrix.
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;
 pub const CORE_IDENTITY: &str = "blockchainkit-native-core";
 pub const CAPABILITY_ACCOUNT_INSPECTION: &str = "account-inspection";
 
@@ -32,7 +32,10 @@ pub fn handshake() -> HandshakeDto {
     HandshakeDto {
         protocol: PROTOCOL_VERSION,
         core: CORE_IDENTITY.to_string(),
-        capabilities: vec![CAPABILITY_ACCOUNT_INSPECTION.to_string()],
+        capabilities: vec![
+            CAPABILITY_ACCOUNT_INSPECTION.to_string(),
+            "evm-write".into(),
+        ],
     }
 }
 
@@ -320,6 +323,7 @@ fn read_result_dto(result: &ReadResult) -> ReadResultDto {
             ReadKind::Balance => "balance",
             ReadKind::TransactionCount => "transaction_count",
             ReadKind::ContractCall => "contract_call",
+            ReadKind::Transaction => "transaction",
         }
         .to_string(),
         value: result.value.clone(),
@@ -339,28 +343,22 @@ pub struct CancelDto {
     pub applied: bool,
     pub already_requested: bool,
     pub already_terminal: bool,
+    pub too_late: bool,
 }
 
 pub fn cancel_dto(outcome: &CancelOutcome) -> CancelDto {
-    match outcome {
-        CancelOutcome::Applied(record) => CancelDto {
-            operation: operation_dto(record),
-            applied: true,
-            already_requested: false,
-            already_terminal: false,
-        },
-        CancelOutcome::AlreadyRequested(record) => CancelDto {
-            operation: operation_dto(record),
-            applied: false,
-            already_requested: true,
-            already_terminal: false,
-        },
-        CancelOutcome::AlreadyTerminal(record) => CancelDto {
-            operation: operation_dto(record),
-            applied: false,
-            already_requested: false,
-            already_terminal: true,
-        },
+    let (record, applied, already_requested, already_terminal, too_late) = match outcome {
+        CancelOutcome::Applied(record) => (record, true, false, false, false),
+        CancelOutcome::AlreadyRequested(record) => (record, false, true, false, false),
+        CancelOutcome::AlreadyTerminal(record) => (record, false, false, true, false),
+        CancelOutcome::TooLate(record) => (record, false, false, false, true),
+    };
+    CancelDto {
+        operation: operation_dto(record),
+        applied,
+        already_requested,
+        already_terminal,
+        too_late,
     }
 }
 

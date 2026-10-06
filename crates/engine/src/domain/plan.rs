@@ -317,7 +317,7 @@ pub fn prepare_endpoint(
         ),
     };
 
-    let parsed = url::Url::parse(&canonical_input).map_err(|reason| {
+    let mut parsed = url::Url::parse(&canonical_input).map_err(|reason| {
         StructuredError::new(
             ErrorCode::InvalidEndpoint,
             "endpoint must be an absolute http(s) URL",
@@ -350,6 +350,42 @@ pub fn prepare_endpoint(
             "userinfo credentials are forbidden; provide the credential separately",
         ));
     }
+    for (name, value) in parsed.query_pairs() {
+        if matches!(
+            name.to_ascii_lowercase().replace('-', "_").as_str(),
+            "apikey"
+                | "api_key"
+                | "key"
+                | "token"
+                | "access_token"
+                | "auth"
+                | "authorization"
+                | "password"
+                | "secret"
+                | "x_api_key"
+        ) && (credential.is_none() || value != MARKER)
+        {
+            return Err(StructuredError::new(
+                ErrorCode::InvalidEndpoint,
+                "RPC authentication must use a separate session credential and a {credential} placeholder",
+            ));
+        }
+    }
+    let segments: Vec<_> = parsed
+        .path()
+        .split('/')
+        .filter(|part| !part.is_empty())
+        .collect();
+    if segments.windows(2).any(|pair| {
+        (pair[0].eq_ignore_ascii_case("v2") || pair[0].eq_ignore_ascii_case("v3"))
+            && (credential.is_none() || pair[1] != MARKER)
+    }) {
+        return Err(StructuredError::new(
+            ErrorCode::InvalidEndpoint,
+            "RPC provider path credentials must use a separate session credential",
+        ));
+    }
+    parsed.set_fragment(None);
     let canonical = parsed.to_string();
     let display = credential
         .map(|secret| canonical.replace(MARKER, &fingerprint10(secret)))
@@ -528,6 +564,24 @@ mod tests {
             }
             .validate()
             .is_err()
+        );
+    }
+    #[test]
+    fn embedded_authentication_is_never_accepted_as_a_durable_endpoint() {
+        for endpoint in [
+            "https://rpc.test?apikey=not-a-real-key",
+            "https://rpc.test?TOKEN=not-a-real-key",
+            "https://rpc.test/v3/not-a-real-key",
+            "https://rpc.test/V3/not-a-real-key",
+        ] {
+            assert!(prepare_endpoint(endpoint, None).is_err());
+        }
+        assert!(
+            prepare_endpoint(
+                "https://rpc.test?apikey={credential}",
+                Some("synthetic-session-token")
+            )
+            .is_ok()
         );
     }
 }

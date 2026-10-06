@@ -1,7 +1,8 @@
 {
-  "protocol": 1,
+  "protocol": 2,
   "core": "blockchainkit-native-core",
   "capabilities": [
-    "account-inspection"
+    "account-inspection",
+    "evm-write"
   ]
 }
