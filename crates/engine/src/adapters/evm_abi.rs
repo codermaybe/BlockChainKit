@@ -95,7 +95,7 @@ pub fn decode_contract_result(
     })
 }
 
-fn json_value(value: &DynSolValue) -> Value {
+pub(crate) fn json_value(value: &DynSolValue) -> Value {
     match value {
         DynSolValue::Uint(value, _) => json!(value.to_string()),
         DynSolValue::Int(value, _) => json!(value.to_string()),

@@ -4,6 +4,7 @@
 
 mod batches;
 mod executor;
+mod observations;
 mod read_batches;
 mod writes;
 
@@ -112,6 +113,7 @@ struct Inner {
     transactions: Option<Arc<dyn crate::ports::transactions::TransactionPort>>,
     write_runtime: Mutex<HashMap<OperationId, writes::WriteRuntime>>,
     write_gate: Mutex<()>,
+    observation_gate: Mutex<()>,
     write_preparation_gate: Mutex<()>,
     write_authorization_gate: Mutex<()>,
     prepared_write_slots: Arc<Semaphore>,
@@ -198,7 +200,9 @@ impl Engine {
             } else {
                 Transition::Interrupt
             };
-            let target = if crate::domain::batch::is_write_batch(&record) {
+            let target = if crate::domain::observation::is_observation(&record) {
+                crate::domain::observation::advance_observation(record.state, transition)?
+            } else if crate::domain::batch::is_write_batch(&record) {
                 crate::domain::batch::advance_batch(record.state, transition)?
             } else if record.effect_class == EffectClass::Broadcast {
                 crate::domain::operation::advance_write(record.state, transition)?
@@ -211,7 +215,10 @@ impl Engine {
                     record.id,
                     record.state,
                     target,
-                    RecordPatchFields::default(),
+                    RecordPatchFields {
+                        result: observations::recovery_checkpoint(store.as_ref(), &record).await?,
+                        ..RecordPatchFields::default()
+                    },
                     vec![
                         NewEntry::new(
                             now,
@@ -248,6 +255,7 @@ impl Engine {
                 transactions,
                 write_runtime: Mutex::new(HashMap::new()),
                 write_gate: Mutex::new(()),
+                observation_gate: Mutex::new(()),
                 write_preparation_gate: Mutex::new(()),
                 write_authorization_gate: Mutex::new(()),
                 prepared_write_slots: Arc::new(Semaphore::new(128)),
@@ -558,6 +566,12 @@ impl Engine {
             .is_some_and(crate::domain::read_batch::is_read_batch)
         {
             return self.cancel_read_batch(op).await;
+        }
+        if record
+            .as_ref()
+            .is_some_and(crate::domain::observation::is_observation)
+        {
+            return self.stop_observation(op).await;
         }
         self.cancel_single(op).await
     }

@@ -10,7 +10,7 @@ let protocolReady;
 export async function assertNativeProtocol() {
   if (!protocolReady) {
     protocolReady = invoke("handshake").then((reply) => {
-      if (reply.protocol !== 5 || reply.core !== "blockchainkit-native-core") {
+      if (reply.protocol !== 6 || reply.core !== "blockchainkit-native-core") {
         throw new Error("Native Core protocol mismatch. Restart with matching application files.");
       }
       return reply;
@@ -287,4 +287,17 @@ export function formatNativeUnits(value, decimals = 18) {
   const fraction = raw % base;
   const rendered = fraction.toString().padStart(decimals, "0").replace(/0+$/, "");
   return rendered ? `${integer}.${rendered}` : integer.toString();
+}
+
+export function startEvmObservation({ endpoint, expectedNetwork, address, abi, events, fromBlock = null, pollIntervalMs = 3000, maxPolls = 100, blockSpan = 64, maxEvents = 200, credentialRef = null, requestId = globalThis.crypto.randomUUID() }) {
+  return nativeInvoke("start_evm_observation", { request: { request_id:requestId, endpoint, credential_ref:credentialRef, expected_network:`0x${BigInt(expectedNetwork).toString(16)}`, address, abi:typeof abi === "string" ? abi : JSON.stringify(abi), events, from_block:fromBlock === "" ? null : fromBlock, poll_interval_ms:pollIntervalMs, max_polls:maxPolls, block_span:blockSpan, max_events:maxEvents } });
+}
+export function getEvmObservation(operationId) {
+  return nativeInvoke("get_evm_observation", { operationId });
+}
+export function resumeEvmObservation(operation, credentialRef = null) {
+  return nativeInvoke("resume_evm_observation", { request: { operation_id:operation.id, plan_digest:operation.plan_digest, credential_ref:credentialRef } });
+}
+export function watchEvmObservation({ operationId, ...options }) {
+  return watchSnapshot({ ...options, query: () => getEvmObservation(operationId) });
 }

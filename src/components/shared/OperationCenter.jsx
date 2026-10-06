@@ -5,7 +5,8 @@ import { useI18n } from "../../lib/i18n.jsx";
 import WriteOperationPanel from "./WriteOperationPanel.jsx";
 import BatchOperationPanel from "./BatchOperationPanel.jsx";
 import ReadBatchOperationPanel from "./ReadBatchOperationPanel.jsx";
-import { getEvmReadBatch, getEvmWriteBatch } from "../../native/client.js";
+import ObservationOperationPanel from "./ObservationOperationPanel.jsx";
+import { getEvmReadBatch, getEvmWriteBatch, getEvmObservation } from "../../native/client.js";
 
 const PAGE_SIZE = 50;
 const CANCELLABLE = new Set(["prepared", "running", "cancel_requested"]);
@@ -15,6 +16,7 @@ const json = (value) => JSON.stringify(value, null, 2);
 function operationLabel(record) {
   const plan = record.plan_snapshot;
   if (plan.kind === "evm_write_batch") return "EVM Batch";
+  if (plan.kind === "evm_log_observation") return "EVM Observation";
   if (plan.kind === "evm_read_batch") return "EVM Read Batch";
   if (plan.intent?.kind) return plan.intent.kind;
   if (typeof plan.method === "string") return plan.method;
@@ -65,22 +67,23 @@ export default function OperationCenter({ active }) {
       <Button disabled={cursor === null} onClick={() => changePage(null)}>{zh ? "最新任务" : "Newest tasks"}</Button>
       <Button disabled={records.length < PAGE_SIZE} onClick={() => changePage(records.at(-1).id)}>{zh ? "更早任务" : "Older tasks"}</Button>
     </Space>
-    {selected && <OperationDetail key={selected.id} operation={selected} onChange={update} active={active} zh={zh} />}
+    {selected && <OperationDetail key={selected.id} operation={selected} onChange={update} onContinuation={(next) => {setRecords((previous) => [next.operation,...previous.filter((record) => record.id !== next.operation.id)].slice(0,PAGE_SIZE));setSelectedId(next.operation.id);}} active={active} zh={zh} />}
   </Space>;
 }
 
-function OperationDetail({ operation, onChange, active, zh }) {
+function OperationDetail({ operation, onChange, onContinuation, active, zh }) {
   const [notice, setNotice] = useState("");
+  const isObservation = operation.plan_snapshot.kind === "evm_log_observation";
   const isReadBatch = operation.plan_snapshot.kind === "evm_read_batch";
   const isBatch = isReadBatch || operation.plan_snapshot.kind === "evm_write_batch";
   const [batch, setBatch] = useState(null);
   useEffect(() => {
-    if (!active || !isBatch) return;
+    if (!active || (!isBatch && !isObservation)) return;
     let closed = false;
-    const query = isReadBatch ? getEvmReadBatch : getEvmWriteBatch;
+    const query = isObservation ? getEvmObservation : isReadBatch ? getEvmReadBatch : getEvmWriteBatch;
     void query(operation.id).then((next) => { if (!closed) setBatch(next); }).catch((cause) => { if (!closed) setNotice(cause.message); });
     return () => { closed = true; };
-  }, [active, isBatch, isReadBatch, operation.id]);
+  }, [active, isBatch, isReadBatch, isObservation, operation.id]);
   const [busy, setBusy] = useState(false);
   const [traceCursor, setTraceCursor] = useState(null);
   const [trace, setTrace] = useState(null);
@@ -112,9 +115,9 @@ function OperationDetail({ operation, onChange, active, zh }) {
       { key: "network", label: zh ? "实际网络" : "Observed network", children: operation.observed_chain_id || "—" },
       { key: "state", label: zh ? "状态" : "State", children: operation.state },
     ]} />
-    {!isBatch && CANCELLABLE.has(operation.state) && <Button loading={busy} onClick={cancel}>{zh ? "取消任务" : "Cancel task"}</Button>}
+    {!isBatch && !isObservation && CANCELLABLE.has(operation.state) && <Button loading={busy} onClick={cancel}>{zh ? "取消任务" : "Cancel task"}</Button>}
     {notice && <Alert title={notice} type="info" showIcon />}
-    {isBatch ? (batch && (isReadBatch ? <ReadBatchOperationPanel key={operation.id} batch={batch} active={active} /> : <BatchOperationPanel key={operation.id} batch={batch} active={active} />)) : operation.effect_class === "broadcast" && operation.plan_snapshot.transaction
+    {isObservation ? (batch && <ObservationOperationPanel key={operation.id} observation={batch} active={active} onContinuation={onContinuation} />) : isBatch ? (batch && (isReadBatch ? <ReadBatchOperationPanel key={operation.id} batch={batch} active={active} /> : <BatchOperationPanel key={operation.id} batch={batch} active={active} />)) : operation.effect_class === "broadcast" && operation.plan_snapshot.transaction
       ? <WriteOperationPanel operation={operation} onChange={onChange} active={active} />
       : <>
         {operation.error && <Alert type="error" title={operation.error.message} description={json(operation.error)} />}

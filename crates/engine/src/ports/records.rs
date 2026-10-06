@@ -46,8 +46,8 @@ impl NewEntry {
 }
 
 /// Snapshot fields that may be set while transitioning. `None` means "leave
-/// unchanged"; fields are write-once in practice (observed identity at probe
-/// time, result/error at terminal time).
+/// unchanged". Finite/Write results settle once; Observation checkpoints
+/// replace their result atomically with the corresponding journal entries.
 #[derive(Debug, Clone, Default)]
 pub struct RecordPatchFields {
     pub observed_chain_id: Option<String>,

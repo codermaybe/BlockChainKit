@@ -17,7 +17,7 @@ use crate::engine::{CancelOutcome, EngineEvent, StartRequest};
 /// Exact protocol handshake between bundled Interaction Layer and Native
 /// Core (architecture-plan B14): versions must match exactly; there is no
 /// compatibility matrix.
-pub const PROTOCOL_VERSION: u32 = 5;
+pub const PROTOCOL_VERSION: u32 = 6;
 pub const CORE_IDENTITY: &str = "blockchainkit-native-core";
 pub const CAPABILITY_ACCOUNT_INSPECTION: &str = "account-inspection";
 
@@ -38,6 +38,7 @@ pub fn handshake() -> HandshakeDto {
             "rpc-inspection".into(),
             "evm-write-batch".into(),
             "evm-read-batch".into(),
+            "evm-log-observation".into(),
         ],
     }
 }
@@ -418,6 +419,7 @@ fn read_result_dto(result: &ReadResult) -> ReadResultDto {
             ReadKind::ContractCall => "contract_call",
             ReadKind::Transaction => "transaction",
             ReadKind::RpcRead => "rpc_read",
+            ReadKind::Observation => "observation",
         }
         .to_string(),
         value: result.value.clone(),
@@ -519,4 +521,24 @@ pub fn state_label(state: OperationState) -> &'static str {
 // TraceKind string is needed by contract fixtures; expose it for tests.
 pub fn trace_kind_label(kind: TraceKind) -> &'static str {
     kind.as_str()
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ObservationDto {
+    pub operation: OperationDto,
+    pub checkpoint: crate::domain::observation::ObservationCheckpoint,
+}
+pub fn observation_dto(record: &OperationRecord) -> Result<ObservationDto, StructuredError> {
+    let checkpoint = match &record.result {
+        Some(result) => serde_json::from_str(&result.value).map_err(|_| {
+            crate::domain::error::invalid_request(
+                "observation projection contains an invalid checkpoint",
+            )
+        })?,
+        None => crate::domain::observation::ObservationCheckpoint::default(),
+    };
+    Ok(ObservationDto {
+        operation: operation_dto(record),
+        checkpoint,
+    })
 }

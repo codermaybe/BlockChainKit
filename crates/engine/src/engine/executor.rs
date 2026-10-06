@@ -712,7 +712,7 @@ fn bounded_detail_value(value: &serde_json::Value) -> serde_json::Value {
     }
 }
 
-fn evidence_for_failure(
+pub(super) fn evidence_for_failure(
     stage: &str,
     call_error: &ChainCallError,
     artifact_threshold: u64,
@@ -779,7 +779,7 @@ fn evidence_for_failure(
     NewEntry::new(now_ms(), kind, detail)
 }
 
-fn failure_raw(call_error: &ChainCallError) -> Option<&str> {
+pub(super) fn failure_raw(call_error: &ChainCallError) -> Option<&str> {
     match call_error {
         ChainCallError::Rpc { raw, .. } => raw.as_deref(),
         ChainCallError::Malformed { raw, .. } => Some(raw),
@@ -790,7 +790,7 @@ fn failure_raw(call_error: &ChainCallError) -> Option<&str> {
     }
 }
 
-fn chain_error_to_structured(call_error: &ChainCallError) -> StructuredError {
+pub(super) fn chain_error_to_structured(call_error: &ChainCallError) -> StructuredError {
     let structured = match call_error {
         ChainCallError::Timeout { after_ms } => error(
             ErrorCode::RequestTimeout,

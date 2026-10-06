@@ -79,7 +79,7 @@ async fn newer_schema_is_refused_never_downgraded() {
     match refusal {
         Err(StorageError::SchemaTooNew { found, supported }) => {
             assert_eq!(found, 99);
-            assert_eq!(supported, 6);
+            assert_eq!(supported, 7);
         }
         other => panic!("expected SchemaTooNew, got {other:?}"),
     }
@@ -119,7 +119,7 @@ async fn version_two_records_survive_the_write_lifecycle_migration() {
             |row| row.get(0),
         )
         .unwrap();
-    assert_eq!(version, "6");
+    assert_eq!(version, "7");
 }
 
 #[tokio::test]
@@ -149,7 +149,7 @@ async fn version_three_migration_preserves_write_results_claims_and_nonce_owners
             |row| row.get::<_, String>(0)
         )
         .unwrap(),
-        "6"
+        "7"
     );
     assert_eq!(conn.query_row("SELECT operation_id FROM nonce_claim WHERE chain_id = '1' AND address = 'sender' AND nonce = '7'", [], |row| row.get::<_, i64>(0)).unwrap(), 7);
 }
@@ -288,4 +288,46 @@ async fn claim_and_terminal_commit_are_durable_across_reopen() {
         .await
         .expect("replay");
     assert_eq!(replay.id, op_id);
+}
+
+#[tokio::test]
+async fn version_six_read_result_trace_and_request_claim_survive_observation_migration() {
+    let dir = TempDir::new("store-v6-observation");
+    let store = open_store(dir.path()).await;
+    let e = open_engine(store.clone(), fast_config()).await;
+    let record = e
+        .start_account_inspection(fake_request(
+            "v6-record",
+            success_scenario("0x1", "0x1", 0),
+            engine::domain::plan::RawMethod::ChainId,
+        ))
+        .await
+        .unwrap();
+    let before = until_terminal(&e, record.id).await;
+    e.wait_for_idle().await.unwrap();
+    let trace = e.trace_page(record.id, None, 500).await.unwrap();
+    drop(e);
+    drop(store);
+    let conn = rusqlite::Connection::open(dir.path().join("records.db")).unwrap();
+    conn.execute("UPDATE meta SET value='6' WHERE key='schema_version'", [])
+        .unwrap();
+    drop(conn);
+    let store = open_store(dir.path()).await;
+    assert_eq!(store.get_record(record.id).await.unwrap().unwrap(), before);
+    assert_eq!(
+        store.get_by_request_id("v6-record").await.unwrap().unwrap(),
+        before
+    );
+    assert_eq!(store.trace_page(record.id, None, 500).await.unwrap(), trace);
+    drop(store);
+    let conn = rusqlite::Connection::open(dir.path().join("records.db")).unwrap();
+    assert_eq!(
+        conn.query_row(
+            "SELECT value FROM meta WHERE key='schema_version'",
+            [],
+            |r| r.get::<_, String>(0)
+        )
+        .unwrap(),
+        "7"
+    );
 }

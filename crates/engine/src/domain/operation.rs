@@ -23,6 +23,7 @@ pub enum OperationState {
     Broadcasting,
     Submitted,
     Indeterminate,
+    Dormant,
 }
 
 impl OperationState {
@@ -38,6 +39,7 @@ impl OperationState {
             OperationState::Broadcasting => "broadcasting",
             OperationState::Submitted => "submitted",
             OperationState::Indeterminate => "indeterminate",
+            OperationState::Dormant => "dormant",
         }
     }
 
@@ -53,6 +55,7 @@ impl OperationState {
             "broadcasting" => Some(OperationState::Broadcasting),
             "submitted" => Some(OperationState::Submitted),
             "indeterminate" => Some(OperationState::Indeterminate),
+            "dormant" => Some(OperationState::Dormant),
             _ => None,
         }
     }
@@ -124,6 +127,7 @@ pub enum Transition {
     BeginBroadcast,
     Submit,
     Unknown,
+    Checkpoint,
 }
 
 /// Apply one transition. Late definite results win over a pending cancel
@@ -193,6 +197,7 @@ pub enum ReadKind {
     ContractCall,
     Transaction,
     RpcRead,
+    Observation,
 }
 
 impl ReadKind {
@@ -204,6 +209,7 @@ impl ReadKind {
             ReadKind::ContractCall => "contract_call",
             ReadKind::Transaction => "transaction",
             ReadKind::RpcRead => "rpc_read",
+            ReadKind::Observation => "observation",
         }
     }
 }

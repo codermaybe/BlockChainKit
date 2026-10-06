@@ -24,6 +24,7 @@ pub enum TraceKind {
     BroadcastIntent,
     BroadcastResponse,
     Reconciliation,
+    Checkpoint,
 }
 
 impl TraceKind {
@@ -45,6 +46,7 @@ impl TraceKind {
             TraceKind::BroadcastIntent => "broadcast_intent",
             TraceKind::BroadcastResponse => "broadcast_response",
             TraceKind::Reconciliation => "reconciliation",
+            TraceKind::Checkpoint => "checkpoint",
         }
     }
 
@@ -66,6 +68,7 @@ impl TraceKind {
             "broadcast_intent" => Some(TraceKind::BroadcastIntent),
             "broadcast_response" => Some(TraceKind::BroadcastResponse),
             "reconciliation" => Some(TraceKind::Reconciliation),
+            "checkpoint" => Some(TraceKind::Checkpoint),
             _ => None,
         }
     }

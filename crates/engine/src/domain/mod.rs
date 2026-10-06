@@ -8,3 +8,5 @@ pub mod plan;
 pub mod read_batch;
 pub mod trace;
 pub mod write;
+
+pub mod observation;

@@ -7,7 +7,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
 beforeEach(() => {
   vi.resetAllMocks();
-  invoke.mockImplementation(async (command) => command === "handshake" ? { protocol: 5, core: "blockchainkit-native-core" } : {});
+  invoke.mockImplementation(async (command) => command === "handshake" ? { protocol: 6, core: "blockchainkit-native-core" } : {});
 });
 it("matches the Rust batch fixture and authorizes the immutable parent digest once", async () => {
   await prepareEvmWriteBatch({ endpoint: fixture.endpoint, identityRef: fixture.identity_ref, expectedNetwork: 1, requestId: fixture.request_id, intents: fixture.intents });

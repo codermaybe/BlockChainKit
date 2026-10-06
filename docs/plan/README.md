@@ -2,7 +2,7 @@
 
 状态：`IN_PROGRESS`
 当前阶段：M03 — Operation/Batch/Observation（IN_PROGRESS）。
-已完成 M03a–M03d：任务中心、RPC records、固定写批次、Native 读取批次。下一动作：有界 Observation 与报价诊断证据；M03 未全部完成。
+已完成 M03a–M03e：任务中心、RPC records、固定读写批次与 Native 有界 Observation。下一动作：报价诊断证据与失败准备记录；M03 未全部完成。
 
 2026-10-06：用户授权按审计结果继续生产迁移并按阶段创建本地 Git 提交。旧有“迁移 DONE”结论撤回；当前可验证事实和验收条件见 implementation-map.md。
 

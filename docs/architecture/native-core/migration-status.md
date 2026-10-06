@@ -12,7 +12,7 @@ M01 已验证完成：RPC/网络/ABI 接线修复、回执 pending 语义、契�
 
 生产目录结构见 [`production-repository-structure.md`](production-repository-structure.md)。
 
-## 当前可验证范围（M02 + M03a–M03d）
+## 当前可验证范围（M02 + M03a–M03e）
 
 - Rust Session Identity、不可变 quote/digest、Native fee/nonce/ABI/amount 校验。
 - 广播前原子持久化 hash/intent/nonce ownership，重复确认至多一次广播。
@@ -24,11 +24,13 @@ M01 已验证完成：RPC/网络/ABI 接线修复、回执 pending 语义、契�
 
 M03d 读取批次已接固定地址列表、独立元数据/余额记录、Native 有界并发、取消与恢复；缺少 token decimals 时保留原始值，不默认使用 18。ABI 编解码失败不再挂起，ABI 解码后的凭据回显在持久化前拒绝。
 
-Rust 完整 113 项通过（4 ignored），前端完整 39 项通过；lint/build/fmt/clippy/Tauri check 通过。IPC v5，schema v6 保留 v1–v5 records。没有真实链或 packaged GUI 核验。
+Rust 完整 130 项通过（5 ignored），前端完整 44 项通过；lint/build/fmt/clippy/Tauri check 通过。IPC v6，schema v7 保留 v1–v6 records。没有真实链或 packaged GUI 核验。
 
 旧 send_evm_transaction/sign_transaction 与 Tauri 重复 HTTP 依赖已删除；依据 ADR-0004，移除初期范围之外的多身份 ERC20 归集入口。
 
-剩余：Observation、准备失败记录及报价/核验细粒度 trace、连接凭据 UI、Explorer/Solana、旧密钥工具、CI Rust gates 和 packaged GUI 核验。M03 仍为 IN_PROGRESS。
+M03e Native Observation 已接固定过滤器/轮询预算、串行 HTTP、原子 checkpoint、暂停和 Dormant 恢复。遵循 ADR-0003，继续创建关联新任务，继承游标与剩余预算；重启不联网。区块 hash 变化停止并保留证据；不承诺事件 finality，WebSocket 尚未接入。关联继续、预算/空间/并发边界、子进程崩溃和 claim/launch 间恢复均有离线回归证据。
+
+剩余：准备失败记录及报价/核验细粒度 trace、连接凭据 UI、Explorer/Solana、旧密钥工具、CI Rust gates 和 packaged GUI 核验。M03 仍为 IN_PROGRESS。
 
 ## 2026-09-19 历史迁移声明
 

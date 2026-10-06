@@ -1,0 +1,71 @@
+import { useEffect, useRef, useState } from "react";
+import { Alert, Button, Descriptions, Space, Table, Typography } from "antd";
+import { cancelOperation, getEvmObservation, resumeEvmObservation, watchEvmObservation } from "../../native/client.js";
+import { useI18n } from "../../lib/i18n.jsx";
+
+export default function ObservationOperationPanel({ observation, active = true, onContinuation }) {
+  const { locale } = useI18n();
+  const zh = locale === "zh";
+  const [snapshot, setSnapshot] = useState(observation);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const view = useRef(null);
+  const id = snapshot.operation.id;
+  const update = (next) => setSnapshot((previous) => previous.operation.id === next.operation.id && previous.operation.last_event_seq > next.operation.last_event_seq ? previous : next);
+  useEffect(() => {
+    const controller = new AbortController();
+    view.current = controller;
+    setBusy(false);
+    if (!active) { controller.abort(); return; }
+    const stop = watchEvmObservation({ operationId:id, onSnapshot: (next) => { if (!controller.signal.aborted && next.operation.id === id) { update(next); setError(""); } }, onError: (cause) => { if (!controller.signal.aborted) setError(cause.message); } });
+    return () => { controller.abort(); stop(); };
+  }, [active, id]);
+  const action = async (resume) => {
+    const signal = view.current.signal;
+    setBusy(true); setError("");
+    try {
+      if (resume) {
+        const next = await resumeEvmObservation(snapshot.operation);
+        if (!signal.aborted) {
+          if (next.operation.id !== id) { view.current.abort(); onContinuation?.(next); }
+          update(next);
+        }
+      } else {
+        await cancelOperation(id);
+        if (!signal.aborted) {
+          const next = await getEvmObservation(id);
+          if (!signal.aborted) update(next);
+        }
+      }
+    } catch (cause) { if (!signal.aborted) setError(cause.message); }
+    finally { if (!signal.aborted) setBusy(false); }
+  };
+  const { operation, checkpoint } = snapshot;
+  const plan = operation.plan_snapshot;
+  const resumable = operation.state === "dormant" && checkpoint.polls_used < plan.max_polls && checkpoint.logs.length < plan.max_events && !["reorganization","record_limit","event_limit"].includes(checkpoint.stop_reason);
+  const labels = zh ? {prepared:"观察计划已记录",running:"正在按预算观察事件",cancel_requested:"正在暂停观察",dormant:"观察已休眠，游标已保存",succeeded:"观察窗口已结束"} : {prepared:"Observation recorded",running:"Observing within budget",cancel_requested:"Pausing observation",dormant:"Dormant; checkpoint saved",succeeded:"Observation window ended"};
+  const reasons = zh ? {paused:"已暂停",capacity:"执行容量暂时不足",read_error:"读取失败，可在剩余预算内继续",budget_exhausted:"观察预算已用完",reorganization:"区块发生重组，请创建新的观察范围",event_limit:"事件超出预算，请缩小新任务范围",record_limit:"记录超出大小限制，请缩小新任务范围"} : {paused:"Paused",capacity:"Execution capacity unavailable",read_error:"Read failed; may resume within remaining budget",budget_exhausted:"Observation budget exhausted",reorganization:"Block reorganization detected; create a new observation range",event_limit:"Event budget exceeded; narrow a new observation range",record_limit:"Record size exceeded; narrow a new observation range"};
+  return <Space orientation="vertical" style={{width:"100%"}}>
+    <Alert showIcon type={operation.state === "dormant" ? "warning" : "info"} title={labels[operation.state] || operation.state} />
+    <Typography.Text type="secondary">{zh ? "使用串行 HTTP 轮询。关闭页面不暂停任务；重启后保持休眠，点击继续后创建关联的新任务，继承游标和剩余预算。事件可能受链重组影响。" : "Sequential HTTP polling. Closing this view keeps the bounded task running. After restart it stays dormant. Continuing creates a linked task with its cursor and remaining budget. Events may be affected by chain reorganizations."}</Typography.Text>
+    <Descriptions column={1} size="small" items={[
+      {key:"id",label:zh ? "观察 ID" : "Observation ID",children:id},
+      {key:"address",label:zh ? "合约" : "Contract",children:plan.address},
+      {key:"cursor",label:zh ? "下次读取区块" : "Next block",children:checkpoint.next_block || (zh ? "首次读取时定位最新区块" : "Anchors at first observed tip")},
+      {key:"budget",label:zh ? "轮询预算" : "Poll budget",children:`${checkpoint.polls_used} / ${plan.max_polls}`},
+      {key:"events",label:zh ? "事件预算" : "Event budget",children:`${checkpoint.logs.length} / ${plan.max_events}`},
+      {key:"reason",label:zh ? "停止原因" : "Stop reason",children:reasons[checkpoint.stop_reason] || checkpoint.stop_reason || "—"},
+    ]} />
+    {(error || checkpoint.last_error) && <Alert type="error" title={error || checkpoint.last_error.message} description={checkpoint.last_error ? JSON.stringify(checkpoint.last_error) : null} />}
+    <Space>
+      {["prepared","running","cancel_requested"].includes(operation.state) && <Button loading={busy} onClick={() => action(false)}>{zh ? "暂停观察" : "Pause observation"}</Button>}
+      {resumable && <Button loading={busy} onClick={() => action(true)}>{zh ? "继续观察" : "Resume observation"}</Button>}
+    </Space>
+    <Table rowKey="id" size="small" dataSource={checkpoint.logs} pagination={{pageSize:10}} scroll={{x:"max-content"}} columns={[
+      {title:zh ? "区块" : "Block",dataIndex:"block_number"},
+      {title:zh ? "事件" : "Event",dataIndex:"signature"},
+      {title:zh ? "参数" : "Arguments",dataIndex:"args",render:(args) => JSON.stringify(args)},
+      {title:zh ? "交易哈希" : "Transaction hash",dataIndex:"transaction_hash"},
+    ]} />
+  </Space>;
+}

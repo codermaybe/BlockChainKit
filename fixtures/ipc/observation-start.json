@@ -1,0 +1,14 @@
+{
+  "request_id": "observation-fixture",
+  "endpoint": "http://rpc.test",
+  "credential_ref": null,
+  "expected_network": "0x1",
+  "address": "0x0000000000000000000000000000000000000001",
+  "abi": "[\"event Changed(uint256 value)\"]",
+  "events": ["Changed(uint256)"],
+  "from_block": "9007199254740993",
+  "poll_interval_ms": 3000,
+  "max_polls": 100,
+  "block_span": 64,
+  "max_events": 200
+}

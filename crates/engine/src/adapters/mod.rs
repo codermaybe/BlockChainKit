@@ -8,3 +8,5 @@ pub mod fake;
 pub mod rpc;
 pub mod store;
 pub mod transactions;
+
+pub mod evm_events;

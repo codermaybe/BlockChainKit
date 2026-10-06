@@ -12,13 +12,14 @@ use engine::adapters::store::SqliteStore;
 use engine::adapters::transactions::EvmTransactions;
 use engine::domain::batch::PrepareBatchRequest;
 use engine::domain::error::StructuredError;
+use engine::domain::observation::{ResumeObservationRequest, StartObservationRequest};
 use engine::domain::operation::OperationId;
 use engine::domain::read_batch::StartReadBatchRequest;
 use engine::domain::write::{ExecuteWriteRequest, PrepareWriteRequest, SessionIdentity};
 use engine::engine::{Engine, EngineConfig};
 use engine::interface::{
-    self, BatchDto, CancelDto, EngineEventDto, ErrorDto, HandshakeDto, OperationDto, ReadBatchDto,
-    StartDto, TracePageDto,
+    self, BatchDto, CancelDto, EngineEventDto, ErrorDto, HandshakeDto, ObservationDto,
+    OperationDto, ReadBatchDto, StartDto, TracePageDto,
 };
 use tauri::{Emitter, Manager};
 use tokio::sync::broadcast;
@@ -99,7 +100,10 @@ pub fn run() -> tauri::Result<()> {
             get_evm_write_batch,
             reconcile_evm_write_batch,
             start_evm_read_batch,
-            get_evm_read_batch
+            get_evm_read_batch,
+            start_evm_observation,
+            get_evm_observation,
+            resume_evm_observation
         ])
         .run(tauri::generate_context!())
 }
@@ -343,4 +347,41 @@ async fn get_trace_page(
         .await
         .map_err(structured_to_dto)?;
     Ok(page.as_ref().map(interface::trace_page_dto))
+}
+
+#[tauri::command]
+async fn start_evm_observation(
+    state: tauri::State<'_, AppState>,
+    request: StartObservationRequest,
+) -> Result<ObservationDto, ErrorDto> {
+    let record = state
+        .engine
+        .start_observation(request)
+        .await
+        .map_err(structured_to_dto)?;
+    interface::observation_dto(&record).map_err(structured_to_dto)
+}
+#[tauri::command]
+async fn get_evm_observation(
+    state: tauri::State<'_, AppState>,
+    operation_id: i64,
+) -> Result<ObservationDto, ErrorDto> {
+    let record = state
+        .engine
+        .get_observation(OperationId(operation_id))
+        .await
+        .map_err(structured_to_dto)?;
+    interface::observation_dto(&record).map_err(structured_to_dto)
+}
+#[tauri::command]
+async fn resume_evm_observation(
+    state: tauri::State<'_, AppState>,
+    request: ResumeObservationRequest,
+) -> Result<ObservationDto, ErrorDto> {
+    let record = state
+        .engine
+        .resume_observation(request)
+        .await
+        .map_err(structured_to_dto)?;
+    interface::observation_dto(&record).map_err(structured_to_dto)
 }

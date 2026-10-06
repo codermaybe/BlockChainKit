@@ -261,3 +261,12 @@ fn cancel_dto_labels_each_outcome() {
 
 #[allow(unused)]
 fn _handshake_type_check(_dto: HandshakeDto) {}
+
+#[test]
+fn observation_start_fixture_roundtrips() {
+    let value: serde_json::Value =
+        serde_json::from_str(include_str!("../../../fixtures/ipc/observation-start.json")).unwrap();
+    let request: engine::domain::observation::StartObservationRequest =
+        serde_json::from_value(value.clone()).unwrap();
+    assert_eq!(serde_json::to_value(request).unwrap(), value);
+}

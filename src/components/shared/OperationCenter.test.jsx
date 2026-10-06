@@ -1,14 +1,15 @@
 import React from "react";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
-import { cancelOperation, getTracePage, watchOperationPage } from "../../native/client.js";
+import { cancelOperation, getTracePage, getEvmObservation, watchOperationPage } from "../../native/client.js";
 import OperationCenter from "./OperationCenter.jsx";
 
 vi.mock("../../lib/i18n.jsx", () => ({ useI18n: () => ({ locale: "zh" }) }));
-vi.mock("../../native/client.js", () => ({ cancelOperation: vi.fn(), getTracePage: vi.fn(), watchOperationPage: vi.fn() }));
+vi.mock("../../native/client.js", () => ({ cancelOperation: vi.fn(), getTracePage: vi.fn(), getEvmObservation:vi.fn(), watchOperationPage: vi.fn() }));
 vi.mock("./WriteOperationPanel.jsx", () => ({ default: ({ operation }) => <div>write-state: {operation.state}</div> }));
 vi.mock("./BatchOperationPanel.jsx", () => ({ default: () => <div>batch detail</div> }));
 vi.mock("./ReadBatchOperationPanel.jsx", () => ({ default: () => <div>read batch detail</div> }));
+vi.mock("./ObservationOperationPanel.jsx", () => ({ default: ({observation}) => <div>observation-state: {observation.operation.state}</div> }));
 vi.mock("antd", () => ({
   Alert: ({ title }) => <div role="status">{title}</div>,
   Button: ({ children, onClick, disabled, loading }) => <button onClick={onClick} disabled={disabled || loading}>{children}</button>,
@@ -51,5 +52,16 @@ it("keeps pending writes available for reconciliation after reopening", async ()
   view.rerender(<OperationCenter active={false} />);
   view.rerender(<OperationCenter active />);
   expect(watchOperationPage).toHaveBeenCalledTimes(2);
+  expect(cancelOperation).not.toHaveBeenCalled();
+});
+
+it("restores dormant observation details from Native records without resuming", async () => {
+  const observationRecord={...record,state:"dormant",plan_snapshot:{kind:"evm_log_observation"}};
+  getEvmObservation.mockResolvedValue({operation:observationRecord,checkpoint:{logs:[],next_block:"17"}});
+  render(<OperationCenter active />);
+  act(() => snapshot([observationRecord]));
+  fireEvent.click(screen.getByRole("button",{name:"查看 #7"}));
+  await screen.findByText("observation-state: dormant");
+  expect(getEvmObservation).toHaveBeenCalledWith(7);
   expect(cancelOperation).not.toHaveBeenCalled();
 });

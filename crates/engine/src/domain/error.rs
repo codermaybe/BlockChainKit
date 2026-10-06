@@ -20,6 +20,7 @@ pub enum ErrorCode {
     MalformedResponse,
     Transport,
     IdentityMismatch,
+    ReorganizationDetected,
     Storage,
     Unsupported,
 }
