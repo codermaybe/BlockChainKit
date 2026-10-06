@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Alert, Button, Card, Input, Radio, Space, Typography } from "antd";
 import { importSessionIdentity, prepareEvmWriteBatch } from "../../../native/client.js";
 import { useChainRpc } from "../../../hooks/useChainRpc.js";
@@ -21,8 +21,11 @@ export default function BatchTokenSender() {
   const [draftContext, setDraftContext] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const view=useRef(null);
+  useEffect(() => {const controller=new AbortController();view.current=controller;return () => controller.abort();}, []);
   const context = JSON.stringify([chain.rpc, chain.chainId, assetType, token, recipients]);
   const prepare = async () => {
+    const signal=view.current.signal;
     setBusy(true); setError(""); setBatch(null);
     try {
       // Splitting input is presentation work; Native Core validates and executes.
@@ -33,11 +36,13 @@ export default function BatchTokenSender() {
       });
       const current = privateKey.value ? await importSessionIdentity(privateKey.getOnce()) : identity;
       if (!current) throw new Error(zh ? "请导入当前会话的签名私钥" : "Import a signing identity for this session");
+      if (signal.aborted) return;
       setIdentity(current);
-      const result = await prepareEvmWriteBatch({ endpoint: chain.rpc, expectedNetwork: chain.chainId, identityRef: current.reference, intents });
+      const result = await prepareEvmWriteBatch({ endpoint: chain.rpc, expectedNetwork: chain.chainId, identityRef: current.reference, intents }, {signal});
+      if (signal.aborted) return;
       setDraftContext(context); setBatch(result);
-    } catch (cause) { setError(cause.message); }
-    finally { setBusy(false); }
+    } catch (cause) { if (!signal.aborted) setError(cause.message); }
+    finally { if (!signal.aborted) setBusy(false); }
   };
   return <Card title={zh ? "批量转账" : "Batch transfers"}>
     <Space orientation="vertical" style={{ width: "100%" }}>

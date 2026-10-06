@@ -5,7 +5,9 @@
 mod batches;
 mod executor;
 mod observations;
+mod preparations;
 mod read_batches;
+mod transaction_trace;
 mod writes;
 
 use std::collections::HashMap;
@@ -121,6 +123,7 @@ struct Inner {
 
 use std::sync::Arc;
 
+#[derive(Clone)]
 pub struct Engine {
     inner: Arc<Inner>,
     pub config: EngineConfig,

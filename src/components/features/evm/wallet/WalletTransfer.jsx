@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Alert, Button, Card, Input, Space, Typography } from "antd";
 import { importSessionIdentity, prepareEvmWrite } from "../../../../native/client.js";
 import { useChainRpc } from "../../../../hooks/useChainRpc.js";
@@ -19,18 +19,23 @@ export default function WalletTransfer() {
   const [operation, setOperation] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const view=useRef(null);
+  useEffect(() => {const controller=new AbortController();view.current=controller;return () => controller.abort();}, []);
   const [draftContext, setDraftContext] = useState("");
   const context = `${chain.rpc}|${chain.chainId}|${target}|${amount}`;
   const prepare = async () => {
+    const signal=view.current.signal;
     setBusy(true); setError(""); setOperation(null);
     try {
       const currentIdentity = privateKey.value ? await importSessionIdentity(privateKey.getOnce()) : identity;
       if (!currentIdentity) throw new Error(zh ? "请导入当前会话的签名私钥" : "Import a signing identity for this session");
+      if (signal.aborted) return;
       setIdentity(currentIdentity);
-      const record = await prepareEvmWrite({ endpoint: chain.rpc, expectedNetwork: chain.chainId, identityRef: currentIdentity.reference, intent: { kind: "transfer", to: target, amount } });
+      const record = await prepareEvmWrite({ endpoint: chain.rpc, expectedNetwork: chain.chainId, identityRef: currentIdentity.reference, intent: { kind: "transfer", to: target, amount } }, {signal});
+      if (signal.aborted) return;
       setDraftContext(context); setOperation(record);
-    } catch (cause) { setError(cause?.message || "Native Core request failed"); }
-    finally { setBusy(false); }
+    } catch (cause) { if (!signal.aborted) setError(cause?.message || "Native Core request failed"); }
+    finally { if (!signal.aborted) setBusy(false); }
   };
   return <Card title={zh ? "原生币转账" : "Native Transfer"}>
     <Space orientation="vertical" style={{ width: "100%" }}>

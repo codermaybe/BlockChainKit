@@ -19,6 +19,11 @@ use engine::ports::transactions::{SignedTransaction, TransactionPort, WriteConne
 #[derive(Default)]
 struct FakeTransactions {
     broadcasts: AtomicUsize,
+    quotes: AtomicUsize,
+    quote_fail: bool,
+    quote_hang: bool,
+    quote_crash: bool,
+    quote_barrier: Option<Arc<tokio::sync::Barrier>>,
     lost_response: bool,
     receipt: AtomicUsize,
     crash: Option<String>,
@@ -48,11 +53,51 @@ impl TransactionPort for FakeTransactions {
     }
     async fn prepare(
         &self,
-        _connection: &WriteConnection,
+        connection: &WriteConnection,
         identity: &SessionIdentity,
         _network: &str,
         intent: &WriteIntent,
     ) -> Result<TransactionPlan, StructuredError> {
+        self.quotes.fetch_add(1, Ordering::SeqCst);
+        if let Some(sink) = &connection.evidence {
+            sink.record(engine::ports::transactions::TransactionEvidence::Request {
+                method: "eth_estimateGas",
+                params: serde_json::json!([]),
+            })
+            .await?;
+        }
+        if let Some(barrier) = &self.quote_barrier {
+            barrier.wait().await;
+        }
+        if self.quote_crash {
+            std::process::exit(0);
+        }
+        if self.quote_hang {
+            std::future::pending::<()>().await;
+        }
+        if self.quote_fail {
+            if let Some(sink) = &connection.evidence {
+                sink.record(engine::ports::transactions::TransactionEvidence::Failure {
+                    method: "eth_estimateGas",
+                    elapsed_ms: 1,
+                    error: engine::ports::chain::ChainCallError::Rpc {
+                        code: -32000,
+                        message: "execution reverted".into(),
+                        data: Some(serde_json::json!("0xdeadbeef")),
+                        raw: Some(
+                            serde_json::json!({"error":{"code":-32000,"data":"0xdeadbeef"}})
+                                .to_string(),
+                        ),
+                    },
+                })
+                .await?;
+            }
+            return Err(
+                StructuredError::new(ErrorCode::RpcRejected, "estimate reverted")
+                    .with_detail(serde_json::json!({"code":-32000,"data":"0xdeadbeef"}))
+                    .with_source("rpc_adapter", "json-rpc error code -32000"),
+            );
+        }
         let WriteIntent::Transfer { to, .. } = intent else {
             return Err(StructuredError::new(
                 ErrorCode::Unsupported,
@@ -338,6 +383,7 @@ async fn authorization_refuses_a_corrupted_snapshot_even_when_the_supplied_diges
             &WriteConnection {
                 endpoint: "http://rpc.test".into(),
                 redactions: vec![],
+                evidence: None,
             },
             &identity,
             "0x1",
@@ -436,4 +482,213 @@ async fn crash_fixture_child() {
         .unwrap();
     tokio::time::sleep(std::time::Duration::from_secs(2)).await;
     panic!("crash injection was not reached");
+}
+
+#[tokio::test]
+async fn failed_preparation_is_durable_and_replaying_it_does_not_quote_again() {
+    let dir = TempDir::new("quote-failure");
+    let port = Arc::new(FakeTransactions {
+        quote_fail: true,
+        ..Default::default()
+    });
+    let e = engine_at(&dir, port.clone()).await;
+    let prep = e
+        .start_write_preparation(request("bad-quote"))
+        .await
+        .unwrap();
+    assert_eq!(
+        prep.effect_class,
+        engine::domain::operation::EffectClass::Read
+    );
+    assert_eq!(prep.plan_snapshot["kind"], "evm_write_preparation");
+    let failed = until_terminal(&e, prep.id).await;
+    assert_eq!(failed.state, OperationState::Failed);
+    assert_eq!(failed.error.as_ref().unwrap().code, ErrorCode::RpcRejected);
+    assert_eq!(failed.error.as_ref().unwrap().detail["data"], "0xdeadbeef");
+    assert!(!failed.error.as_ref().unwrap().sources.is_empty());
+    assert_eq!(
+        e.start_write_preparation(request("bad-quote"))
+            .await
+            .unwrap()
+            .id,
+        prep.id
+    );
+    assert!(e.prepare_write(request("bad-quote")).await.is_err());
+    assert_eq!(port.quotes.load(Ordering::SeqCst), 1);
+    assert_eq!(port.broadcasts.load(Ordering::SeqCst), 0);
+    let trace = e.trace_page(prep.id, None, 100).await.unwrap().unwrap();
+    assert!(trace.entries.iter().any(|entry| entry.kind
+        == engine::domain::trace::TraceKind::RpcError
+        && entry.detail["method"] == "eth_estimateGas"
+        && entry.detail["stage"] == "quote"));
+    assert_eq!(e.list_operations(None, 10).await.unwrap().len(), 1);
+    e.wait_for_idle().await.unwrap();
+    drop(e);
+    let reopened = engine_at(&dir, port.clone()).await;
+    assert_eq!(
+        reopened.get_operation(prep.id).await.unwrap().unwrap(),
+        failed
+    );
+}
+#[tokio::test]
+async fn concurrent_quote_requests_share_a_claim_and_cancel_before_any_write_exists() {
+    let dir = TempDir::new("quote-cancel");
+    let port = Arc::new(FakeTransactions {
+        quote_hang: true,
+        ..Default::default()
+    });
+    let e = engine_at(&dir, port.clone()).await;
+    let (a, b) = tokio::join!(
+        e.start_write_preparation(request("same")),
+        e.start_write_preparation(request("same"))
+    );
+    let a = a.unwrap();
+    assert_eq!(a.id, b.unwrap().id);
+    until_state(&e, a.id, OperationState::Running).await;
+    let mut changed = request("same");
+    changed.intent = WriteIntent::Transfer {
+        to: format!("0x{}", "3".repeat(40)),
+        amount: "1".into(),
+    };
+    assert_eq!(
+        e.start_write_preparation(changed).await.unwrap_err().code,
+        ErrorCode::RequestIdConflict
+    );
+    e.cancel(a.id).await.unwrap();
+    let stopped = until_terminal(&e, a.id).await;
+    assert_eq!(stopped.state, OperationState::Cancelled);
+    e.wait_for_idle().await.unwrap();
+    assert_eq!(e.list_operations(None, 10).await.unwrap().len(), 1);
+    assert_eq!(port.broadcasts.load(Ordering::SeqCst), 0);
+}
+#[tokio::test]
+async fn quote_crash_restores_interrupted_without_a_write_or_automatic_rpc() {
+    let dir = TempDir::new("quote-crash");
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--ignored", "--exact", "quote_crash_child"])
+        .env("BK_QUOTE_CRASH_DIR", dir.path())
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let port = Arc::new(FakeTransactions::default());
+    let e = engine_at(&dir, port.clone()).await;
+    let record = e.list_operations(None, 10).await.unwrap().remove(0);
+    assert_eq!(record.state, OperationState::Interrupted);
+    assert_eq!(
+        record.effect_class,
+        engine::domain::operation::EffectClass::Read
+    );
+    e.start_write_preparation(request("crashed-quote"))
+        .await
+        .unwrap();
+    assert_eq!(port.quotes.load(Ordering::SeqCst), 0);
+    assert_eq!(port.broadcasts.load(Ordering::SeqCst), 0);
+}
+#[tokio::test]
+#[ignore = "subprocess fixture called by quote crash recovery"]
+async fn quote_crash_child() {
+    let dir = std::path::PathBuf::from(std::env::var_os("BK_QUOTE_CRASH_DIR").unwrap());
+    let e = Engine::open_with_transactions(
+        open_store(&dir).await,
+        Arc::new(DefaultChainFactory),
+        Arc::new(SessionCredentialVault::bounded(8, 1024)),
+        Some(Arc::new(FakeTransactions {
+            quote_crash: true,
+            ..Default::default()
+        })),
+        fast_config(),
+    )
+    .await
+    .unwrap();
+    e.start_write_preparation(request("crashed-quote"))
+        .await
+        .unwrap();
+    e.wait_for_idle().await.unwrap();
+    panic!("quote crash not reached");
+}
+
+#[tokio::test]
+async fn preparation_capacity_rejects_without_queueing_and_releases_cancelled_reservations() {
+    let dir = TempDir::new("quote-capacity");
+    let port = Arc::new(FakeTransactions {
+        quote_hang: true,
+        ..Default::default()
+    });
+    let e = Engine::open_with_transactions(
+        open_store(dir.path()).await,
+        Arc::new(DefaultChainFactory),
+        Arc::new(SessionCredentialVault::bounded(8, 1024)),
+        Some(port.clone()),
+        engine::engine::EngineConfig {
+            max_concurrent_operations: 1,
+            ..fast_config()
+        },
+    )
+    .await
+    .unwrap();
+    let first = e.start_write_preparation(request("occupy")).await.unwrap();
+    let rejected = e
+        .start_write_preparation(request("capacity"))
+        .await
+        .unwrap();
+    assert_eq!(rejected.state, OperationState::Failed);
+    assert_eq!(
+        rejected.error.as_ref().unwrap().code,
+        ErrorCode::Unsupported
+    );
+    e.cancel(first.id).await.unwrap();
+    until_terminal(&e, first.id).await;
+    e.wait_for_idle().await.unwrap();
+    let next = e
+        .start_write_preparation(request("after-cancel"))
+        .await
+        .unwrap();
+    assert_ne!(next.state, OperationState::Failed);
+    e.cancel(next.id).await.unwrap();
+    until_terminal(&e, next.id).await;
+    e.wait_for_idle().await.unwrap();
+    assert_eq!(port.broadcasts.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn a_decided_late_quote_wins_a_pending_cancel_and_journals_the_race() {
+    let dir = TempDir::new("quote-late-result");
+    let barrier = Arc::new(tokio::sync::Barrier::new(2));
+    let port = Arc::new(FakeTransactions {
+        quote_barrier: Some(barrier.clone()),
+        ..Default::default()
+    });
+    let e = engine_at(&dir, port.clone()).await;
+    let prep = e
+        .start_write_preparation(request("late-quote"))
+        .await
+        .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            let trace = e.trace_page(prep.id, None, 100).await.unwrap().unwrap();
+            if trace
+                .entries
+                .iter()
+                .any(|entry| entry.kind == engine::domain::trace::TraceKind::RpcRequest)
+            {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+        }
+    })
+    .await
+    .unwrap();
+    e.cancel(prep.id).await.unwrap();
+    barrier.wait().await;
+    let settled = until_terminal(&e, prep.id).await;
+    assert_eq!(settled.state, OperationState::Succeeded);
+    e.wait_for_idle().await.unwrap();
+    let trace = e.trace_page(prep.id, None, 100).await.unwrap().unwrap();
+    assert!(
+        trace
+            .entries
+            .iter()
+            .any(|entry| entry.kind == engine::domain::trace::TraceKind::CancelRace)
+    );
+    assert_eq!(port.broadcasts.load(Ordering::SeqCst), 0);
 }

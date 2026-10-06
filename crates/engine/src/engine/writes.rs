@@ -5,13 +5,13 @@ use serde_json::{Value, json};
 
 use crate::domain::error::{ErrorCode, StructuredError, invalid_request};
 use crate::domain::operation::{
-    AdapterKind, EffectClass, OperationId, OperationRecord, OperationState, ReadKind, ReadResult,
-    Transition, advance_write,
+    EffectClass, OperationId, OperationRecord, OperationState, ReadKind, ReadResult, Transition,
+    advance_write,
 };
 use crate::domain::plan::{digest_hex, prepare_endpoint};
 use crate::domain::trace::TraceKind;
 use crate::domain::write::{ExecuteWriteRequest, PrepareWriteRequest, SessionIdentity, WritePlan};
-use crate::ports::records::{ClaimRequest, CommitReceipt, NewEntry, NonceClaim, RecordPatchFields};
+use crate::ports::records::{CommitReceipt, NewEntry, NonceClaim, RecordPatchFields};
 use crate::ports::transactions::{TransactionPort, WriteConnection};
 
 use super::{Engine, credential_error, now_ms, storage_error};
@@ -63,6 +63,7 @@ impl Engine {
             WriteConnection {
                 endpoint: prepared.raw,
                 redactions: prepared.redactions,
+                evidence: None,
             },
         ))
     }
@@ -71,117 +72,10 @@ impl Engine {
         &self,
         request: PrepareWriteRequest,
     ) -> Result<OperationRecord, StructuredError> {
-        if request.request_id.is_empty()
-            || request.request_id.len() > 128
-            || request.identity_ref.len() > 128
-        {
-            return Err(invalid_request(
-                "write request id or identity reference is invalid",
-            ));
-        }
-        let expected = request
-            .expected_network
-            .strip_prefix("0x")
-            .and_then(|value| u64::from_str_radix(value, 16).ok())
-            .map(|value| format!("0x{value:x}"))
-            .ok_or_else(|| {
-                invalid_request("write expected network must be a hexadecimal uint64")
-            })?;
-        let port = self.transactions()?;
-        let identity = port.identity(&request.identity_ref).await?;
-        let (canonical_endpoint, connection) = self
-            .write_connection(&request.endpoint, request.credential_ref.as_deref())
+        let preparation = Arc::new(self.clone())
+            .start_write_preparation(request)
             .await?;
-        let intent_json = serde_json::to_string(&json!([
-            canonical_endpoint,
-            identity.address,
-            expected,
-            request.intent
-        ]))
-        .map_err(|_| invalid_request("write intent could not be serialized"))?;
-        if intent_json.len() > 1024 * 1024 {
-            return Err(invalid_request("write intent exceeds the payload limit"));
-        }
-        let intent_digest = digest_hex(&intent_json);
-        let handoff = self.inner.write_preparation_gate.lock().await;
-        if let Some(record) = self
-            .inner
-            .store
-            .get_by_request_id(&request.request_id)
-            .await
-            .map_err(storage_error)?
-        {
-            return check_intent(record, &intent_digest);
-        }
-        drop(handoff);
-        let _permit = self
-            .inner
-            .execution_slots
-            .clone()
-            .try_acquire_owned()
-            .map_err(|_| {
-                StructuredError::new(
-                    ErrorCode::Unsupported,
-                    "operation capacity has been reached",
-                )
-            })?;
-        let mut runtimes = self.inner.write_runtime.lock().await;
-        runtimes.retain(|_, runtime| runtime.valid_until_ms > now_ms());
-        if runtimes.len() >= 128 {
-            return Err(invalid_request("prepared write capacity has been reached"));
-        }
-        drop(runtimes);
-        let preparation_slot = self
-            .inner
-            .prepared_write_slots
-            .clone()
-            .try_acquire_owned()
-            .map_err(|_| invalid_request("prepared write capacity has been reached"))?;
-        let transaction = tokio::time::timeout(
-            self.config.read_timeout * 12,
-            port.prepare(&connection, &identity, &expected, &request.intent),
-        )
-        .await
-        .map_err(|_| {
-            StructuredError::new(
-                ErrorCode::RequestTimeout,
-                "write preparation exceeded its time limit",
-            )
-        })??;
-        let now = now_ms();
-        let plan = WritePlan {
-            batch_request_id: None,
-            endpoint: canonical_endpoint,
-            intent_digest: intent_digest.clone(),
-            intent: request.intent,
-            transaction,
-            valid_until_ms: now + 300_000,
-        };
-        let plan_json = serde_json::to_string(&plan)
-            .map_err(|_| invalid_request("prepared write could not be serialized"))?;
-        let plan_digest = digest_hex(&plan_json);
-        let plan_snapshot = serde_json::to_value(&plan)
-            .map_err(|_| invalid_request("prepared write snapshot could not be serialized"))?;
-        let _handoff = self.inner.write_preparation_gate.lock().await;
-        let claimed = self.inner.store.claim_and_create(ClaimRequest {
-            now_ms: now, request_id: request.request_id, plan_digest: plan_digest.clone(), plan_snapshot,
-            adapter_kind: AdapterKind::JsonRpc, effect_class: EffectClass::Broadcast, source_operation_id: None,
-            first_entries: vec![NewEntry::new(now, TraceKind::PlanPrepared, json!({ "digest": plan_digest, "chain_id": expected, "from": identity.address }))],
-        }).await.map_err(storage_error)?;
-        if claimed.existed {
-            return check_intent(claimed.record, &intent_digest);
-        }
-        self.inner.write_runtime.lock().await.insert(
-            claimed.record.id,
-            WriteRuntime {
-                connection,
-                identity_ref: request.identity_ref,
-                valid_until_ms: plan.valid_until_ms,
-                _preparation_slot: Arc::new(preparation_slot),
-            },
-        );
-        self.publish(claimed.record.id, claimed.last_seq, claimed.record.state);
-        Ok(claimed.record)
+        self.await_prepared_write(preparation).await
     }
 
     pub async fn execute_write(
@@ -313,8 +207,11 @@ impl Engine {
             if plan.valid_until_ms <= now_ms() {
                 return Err(invalid_request("write quote expired before execution"));
             }
-            port.validate(&runtime.connection, &plan.transaction)
-                .await?;
+            port.validate(
+                &self.traced_connection(&runtime.connection, op, "validation"),
+                &plan.transaction,
+            )
+            .await?;
             port.sign(&runtime.identity_ref, &plan.transaction).await
         };
         let signed = match tokio::time::timeout(self.config.read_timeout * 8, work).await {
@@ -483,8 +380,11 @@ impl Engine {
             .map_err(|_| invalid_request("operation capacity has been reached"))?;
         let outcome = tokio::time::timeout(
             self.config.read_timeout * 2,
-            self.transactions()?
-                .receipt(&connection, &plan.transaction, hash),
+            self.transactions()?.receipt(
+                &self.traced_connection(&connection, op, "reconciliation"),
+                &plan.transaction,
+                hash,
+            ),
         )
         .await;
         match outcome {
@@ -580,23 +480,6 @@ impl Engine {
             .map_err(storage_error)?;
         self.publish(op, receipt.last_seq, receipt.record.state);
         Ok(receipt)
-    }
-}
-
-fn check_intent(record: OperationRecord, digest: &str) -> Result<OperationRecord, StructuredError> {
-    if record.effect_class == EffectClass::Broadcast
-        && record
-            .plan_snapshot
-            .get("intent_digest")
-            .and_then(Value::as_str)
-            == Some(digest)
-    {
-        Ok(record)
-    } else {
-        Err(StructuredError::new(
-            ErrorCode::RequestIdConflict,
-            "request id already belongs to a different immutable intent",
-        ))
     }
 }
 

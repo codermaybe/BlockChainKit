@@ -79,7 +79,7 @@ async fn newer_schema_is_refused_never_downgraded() {
     match refusal {
         Err(StorageError::SchemaTooNew { found, supported }) => {
             assert_eq!(found, 99);
-            assert_eq!(supported, 7);
+            assert_eq!(supported, 8);
         }
         other => panic!("expected SchemaTooNew, got {other:?}"),
     }
@@ -119,7 +119,7 @@ async fn version_two_records_survive_the_write_lifecycle_migration() {
             |row| row.get(0),
         )
         .unwrap();
-    assert_eq!(version, "7");
+    assert_eq!(version, "8");
 }
 
 #[tokio::test]
@@ -149,7 +149,7 @@ async fn version_three_migration_preserves_write_results_claims_and_nonce_owners
             |row| row.get::<_, String>(0)
         )
         .unwrap(),
-        "7"
+        "8"
     );
     assert_eq!(conn.query_row("SELECT operation_id FROM nonce_claim WHERE chain_id = '1' AND address = 'sender' AND nonce = '7'", [], |row| row.get::<_, i64>(0)).unwrap(), 7);
 }
@@ -328,6 +328,81 @@ async fn version_six_read_result_trace_and_request_claim_survive_observation_mig
             |r| r.get::<_, String>(0)
         )
         .unwrap(),
-        "7"
+        "8"
+    );
+}
+
+#[tokio::test]
+async fn version_seven_dormant_observation_and_checkpoint_survive_preparation_migration() {
+    use engine::domain::{
+        observation::ObservationCheckpoint,
+        operation::{AdapterKind, EffectClass, OperationState, ReadKind, ReadResult},
+    };
+    use engine::ports::records::{ClaimRequest, RecordPatchFields};
+    let dir = TempDir::new("store-v7-preparation");
+    let store = open_store(dir.path()).await;
+    let claimed = store
+        .claim_and_create(ClaimRequest {
+            now_ms: 1,
+            request_id: "v7-observation".into(),
+            plan_digest: "legacy-digest".into(),
+            plan_snapshot: serde_json::json!({"kind":"evm_log_observation","legacy":"v7"}),
+            adapter_kind: AdapterKind::JsonRpc,
+            effect_class: EffectClass::Read,
+            source_operation_id: None,
+            first_entries: vec![],
+        })
+        .await
+        .unwrap();
+    let cp = ObservationCheckpoint {
+        next_block: Some("9007199254740993".into()),
+        polls_used: 7,
+        ..Default::default()
+    };
+    let record = store
+        .commit_transition(
+            claimed.record.id,
+            OperationState::Prepared,
+            OperationState::Dormant,
+            RecordPatchFields {
+                result: Some(ReadResult {
+                    kind: ReadKind::Observation,
+                    value: serde_json::to_string(&cp).unwrap(),
+                    raw_size: 0,
+                    artifact: None,
+                }),
+                ..Default::default()
+            },
+            vec![],
+        )
+        .await
+        .unwrap()
+        .record;
+    drop(store);
+    let conn = rusqlite::Connection::open(dir.path().join("records.db")).unwrap();
+    conn.execute("UPDATE meta SET value='7' WHERE key='schema_version'", [])
+        .unwrap();
+    drop(conn);
+    let store = open_store(dir.path()).await;
+    assert_eq!(store.get_record(record.id).await.unwrap().unwrap(), record);
+    assert_eq!(
+        store
+            .get_by_request_id("v7-observation")
+            .await
+            .unwrap()
+            .unwrap(),
+        record
+    );
+    assert!(store.nonterminal_records().await.unwrap().is_empty());
+    drop(store);
+    let conn = rusqlite::Connection::open(dir.path().join("records.db")).unwrap();
+    assert_eq!(
+        conn.query_row(
+            "SELECT value FROM meta WHERE key='schema_version'",
+            [],
+            |r| r.get::<_, String>(0)
+        )
+        .unwrap(),
+        "8"
     );
 }

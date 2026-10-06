@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Alert, Button, Descriptions, Space, Table, Tag, Typography } from "antd";
 import { cancelOperation, getTracePage, watchOperationPage } from "../../native/client.js";
 import { useI18n } from "../../lib/i18n.jsx";
@@ -6,7 +6,7 @@ import WriteOperationPanel from "./WriteOperationPanel.jsx";
 import BatchOperationPanel from "./BatchOperationPanel.jsx";
 import ReadBatchOperationPanel from "./ReadBatchOperationPanel.jsx";
 import ObservationOperationPanel from "./ObservationOperationPanel.jsx";
-import { getEvmReadBatch, getEvmWriteBatch, getEvmObservation } from "../../native/client.js";
+import { getEvmReadBatch, getEvmWriteBatch, getEvmObservation, getOperation } from "../../native/client.js";
 
 const PAGE_SIZE = 50;
 const CANCELLABLE = new Set(["prepared", "running", "cancel_requested"]);
@@ -15,6 +15,7 @@ const json = (value) => JSON.stringify(value, null, 2);
 
 function operationLabel(record) {
   const plan = record.plan_snapshot;
+  if (plan.kind === "evm_write_preparation") return "EVM Write Preparation";
   if (plan.kind === "evm_write_batch") return "EVM Batch";
   if (plan.kind === "evm_log_observation") return "EVM Observation";
   if (plan.kind === "evm_read_batch") return "EVM Read Batch";
@@ -73,6 +74,23 @@ export default function OperationCenter({ active }) {
 
 function OperationDetail({ operation, onChange, onContinuation, active, zh }) {
   const [notice, setNotice] = useState("");
+  const view=useRef(null);
+  useEffect(() => {const controller=new AbortController();view.current=controller;if (!active) controller.abort();return () => controller.abort();},[active,operation.id]);
+  let preparedReference;
+  if (operation.state === "succeeded" && operation.result?.kind === "write_preparation") {
+    try { preparedReference=JSON.parse(operation.result.value); } catch { /* An invalid reference remains inspectable in the durable result. */ }
+  }
+  const openPrepared = async () => {
+    const signal=view.current.signal;setBusy(true);setNotice("");
+    try {
+      const next=await getOperation(preparedReference.operation_id);
+      if (signal.aborted) return;
+      if (!next || next.source_operation_id !== operation.id || next.plan_digest !== preparedReference.plan_digest) throw new Error(zh ? "准备任务与写计划的关联不一致" : "Prepared write link mismatch");
+      onContinuation({operation:next});
+    } catch (cause) { if (!signal.aborted) setNotice(cause.message); }
+    finally { if (!signal.aborted) setBusy(false); }
+  };
+
   const isObservation = operation.plan_snapshot.kind === "evm_log_observation";
   const isReadBatch = operation.plan_snapshot.kind === "evm_read_batch";
   const isBatch = isReadBatch || operation.plan_snapshot.kind === "evm_write_batch";
@@ -116,6 +134,7 @@ function OperationDetail({ operation, onChange, onContinuation, active, zh }) {
       { key: "state", label: zh ? "状态" : "State", children: operation.state },
     ]} />
     {!isBatch && !isObservation && CANCELLABLE.has(operation.state) && <Button loading={busy} onClick={cancel}>{zh ? "取消任务" : "Cancel task"}</Button>}
+    {preparedReference && <Button loading={busy} onClick={openPrepared}>{zh ? "查看固定写计划" : "View frozen write plan"} #{preparedReference.operation_id}</Button>}
     {notice && <Alert title={notice} type="info" showIcon />}
     {isObservation ? (batch && <ObservationOperationPanel key={operation.id} observation={batch} active={active} onContinuation={onContinuation} />) : isBatch ? (batch && (isReadBatch ? <ReadBatchOperationPanel key={operation.id} batch={batch} active={active} /> : <BatchOperationPanel key={operation.id} batch={batch} active={active} />)) : operation.effect_class === "broadcast" && operation.plan_snapshot.transaction
       ? <WriteOperationPanel operation={operation} onChange={onChange} active={active} />

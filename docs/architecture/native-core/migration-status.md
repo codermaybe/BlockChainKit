@@ -4,7 +4,7 @@
 
 状态：IN_PROGRESS。此前“生产迁移完成”结论已由审计撤回。
 
-读取 Operation 引擎已存在；生产接线、完整写入生命周期、会话身份、Batch/Observation、Solana 和 Operation UI 尚未全部接齐。Rust signing helper 的存在不等于写入已具有持久化/恢复/幂等保证。
+EVM 读取、会话写入、固定读写 Batch、Observation 和任务中心已接 Native；M03f 报价记录与 RPC 证据已完成 CLI/离线切片。连接凭据 UI、Explorer/Solana、旧密钥工具、CI 和平台验证仍待后续阶段。
 
 当前阶段、验收和提交证据以 docs/plan/implementation-map.md 为准。下列 2026-09-19 清单是历史迁移声明，不作为本轮验收通过证据。
 
@@ -12,7 +12,7 @@ M01 已验证完成：RPC/网络/ABI 接线修复、回执 pending 语义、契�
 
 生产目录结构见 [`production-repository-structure.md`](production-repository-structure.md)。
 
-## 当前可验证范围（M02 + M03a–M03e）
+## 当前可验证范围（M02 + M03a–M03f）
 
 - Rust Session Identity、不可变 quote/digest、Native fee/nonce/ABI/amount 校验。
 - 广播前原子持久化 hash/intent/nonce ownership，重复确认至多一次广播。
@@ -24,13 +24,15 @@ M01 已验证完成：RPC/网络/ABI 接线修复、回执 pending 语义、契�
 
 M03d 读取批次已接固定地址列表、独立元数据/余额记录、Native 有界并发、取消与恢复；缺少 token decimals 时保留原始值，不默认使用 18。ABI 编解码失败不再挂起，ABI 解码后的凭据回显在持久化前拒绝。
 
-Rust 完整 130 项通过（5 ignored），前端完整 44 项通过；lint/build/fmt/clippy/Tauri check 通过。IPC v6，schema v7 保留 v1–v6 records。没有真实链或 packaged GUI 核验。
+Rust 完整 139 项通过（6 ignored），前端完整 48 项通过；lint/build/fmt/clippy/Tauri check 通过。IPC v7，schema v8 保留 v1–v7 records。没有真实链或 packaged GUI 核验。
 
 旧 send_evm_transaction/sign_transaction 与 Tauri 重复 HTTP 依赖已删除；依据 ADR-0004，移除初期范围之外的多身份 ERC20 归集入口。
 
 M03e Native Observation 已接固定过滤器/轮询预算、串行 HTTP、原子 checkpoint、暂停和 Dormant 恢复。遵循 ADR-0003，继续创建关联新任务，继承游标与剩余预算；重启不联网。区块 hash 变化停止并保留证据；不承诺事件 finality，WebSocket 尚未接入。关联继续、预算/空间/并发边界、子进程崩溃和 claim/launch 间恢复均有离线回归证据。
 
-剩余：准备失败记录及报价/核验细粒度 trace、连接凭据 UI、Explorer/Solana、旧密钥工具、CI Rust gates 和 packaged GUI 核验。M03 仍为 IN_PROGRESS。
+M03f 的报价现在有独立持久化 Read Preparation，成功后关联冻结写计划，失败/取消/中断可重建。quote/validate/batch_preflight/reconciliation RPC 的参数、响应、耗时和底层错误进入 Trace；大 payload/revert data 保留为 artifact。失败/取消/晚到结果、报价崩溃、真实 RPC 超时与完整 revert artifact 均有离线回归证据。
+
+剩余：连接凭据 UI、Explorer/Solana、旧密钥工具、CI Rust gates 和 packaged GUI 核验。M03 的 CLI/离线切片完成，M04 READY；整体迁移仍 IN_PROGRESS。
 
 ## 2026-09-19 历史迁移声明
 

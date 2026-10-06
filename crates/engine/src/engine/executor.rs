@@ -791,60 +791,7 @@ pub(super) fn failure_raw(call_error: &ChainCallError) -> Option<&str> {
 }
 
 pub(super) fn chain_error_to_structured(call_error: &ChainCallError) -> StructuredError {
-    let structured = match call_error {
-        ChainCallError::Timeout { after_ms } => error(
-            ErrorCode::RequestTimeout,
-            "the remote call exceeded its explicit timeout",
-            json!({ "after_ms": after_ms }),
-        ),
-        ChainCallError::Rpc {
-            code,
-            message,
-            data,
-            ..
-        } => error(
-            ErrorCode::RpcRejected,
-            "the node rejected the call",
-            json!({
-                "code": code,
-                "message": preview(message, PREVIEW_CHARS),
-                "data": data.as_ref().map(bounded_detail_value),
-            }),
-        ),
-        ChainCallError::Malformed { reason, .. } => error(
-            ErrorCode::MalformedResponse,
-            "the node response could not be decoded",
-            json!({ "reason": reason }),
-        ),
-        ChainCallError::TooLarge { size, limit } => error(
-            ErrorCode::ResponseTooLarge,
-            "the node response exceeded the size limit",
-            json!({ "size": size, "limit": limit }),
-        ),
-        ChainCallError::Transport { kind, status, .. } => error(
-            ErrorCode::Transport,
-            "the http transport failed",
-            json!({ "transport_kind": kind, "status": status }),
-        ),
-        ChainCallError::Internal { reason } => error(
-            ErrorCode::Unsupported,
-            "adapter internal failure",
-            json!({ "reason": reason }),
-        ),
-    };
-    let source = match call_error {
-        ChainCallError::Timeout { after_ms } => format!("timeout after {after_ms}ms"),
-        ChainCallError::Rpc { code, .. } => format!("json-rpc error code {code}"),
-        ChainCallError::Malformed { .. } => "response decoding rejected".into(),
-        ChainCallError::TooLarge { size, limit } => {
-            format!("response size {size} exceeded limit {limit}")
-        }
-        ChainCallError::Transport { kind, status, .. } => {
-            format!("transport kind={kind} status={status:?}")
-        }
-        ChainCallError::Internal { .. } => "adapter construction or invariant failure".into(),
-    };
-    structured.with_source("chain_adapter", source)
+    crate::ports::chain::structured_error(call_error)
 }
 
 #[cfg(test)]

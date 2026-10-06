@@ -141,14 +141,15 @@ async fn get_evm_read_batch(
 async fn prepare_evm_write_batch(
     state: tauri::State<'_, AppState>,
     request: PrepareBatchRequest,
-) -> Result<BatchDto, ErrorDto> {
-    let batch = state
+) -> Result<OperationDto, ErrorDto> {
+    state
         .engine
-        .prepare_write_batch(request)
+        .start_batch_preparation(request)
         .await
-        .map_err(structured_to_dto)?;
-    Ok(interface::batch_dto(&batch))
+        .map(|record| interface::operation_dto(&record))
+        .map_err(structured_to_dto)
 }
+
 #[tauri::command]
 async fn execute_evm_write_batch(
     state: tauri::State<'_, AppState>,
@@ -218,7 +219,7 @@ async fn prepare_evm_write(
 ) -> Result<OperationDto, ErrorDto> {
     state
         .engine
-        .prepare_write(request)
+        .start_write_preparation(request)
         .await
         .map(|record| interface::operation_dto(&record))
         .map_err(structured_to_dto)

@@ -198,6 +198,7 @@ pub enum ReadKind {
     Transaction,
     RpcRead,
     Observation,
+    WritePreparation,
 }
 
 impl ReadKind {
@@ -210,6 +211,7 @@ impl ReadKind {
             ReadKind::Transaction => "transaction",
             ReadKind::RpcRead => "rpc_read",
             ReadKind::Observation => "observation",
+            ReadKind::WritePreparation => "write_preparation",
         }
     }
 }

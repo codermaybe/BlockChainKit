@@ -28,6 +28,17 @@ impl RpcStub {
         Self::with_balances(u128::MAX, 1_000_000_000_000)
     }
     fn with_balances(native_balance: u128, token_balance: u64) -> Self {
+        Self::with_fault(native_balance, token_balance, false)
+    }
+    fn with_fault(native_balance: u128, token_balance: u64, revert_estimate: bool) -> Self {
+        Self::with_options(native_balance, token_balance, revert_estimate, 0)
+    }
+    fn with_options(
+        native_balance: u128,
+        token_balance: u64,
+        revert_estimate: bool,
+        estimate_delay_ms: u64,
+    ) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
@@ -111,8 +122,20 @@ impl RpcStub {
                     }
                     method => panic!("unexpected RPC method {method}"),
                 };
-                let response = json!({ "jsonrpc": "2.0", "id": 1, "result": result }).to_string();
-                write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", response.len(), response).unwrap();
+                if request["method"] == "eth_estimateGas" {
+                    std::thread::sleep(Duration::from_millis(estimate_delay_ms));
+                }
+                let response = if revert_estimate && request["method"] == "eth_estimateGas" {
+                    json!({"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"execution reverted","data":format!("0x{}","ab".repeat(4000))}}).to_string()
+                } else {
+                    json!({"jsonrpc":"2.0","id":1,"result":result}).to_string()
+                };
+                let _ = write!(
+                    socket,
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    response.len(),
+                    response
+                );
             }
         });
         Self {
@@ -274,7 +297,13 @@ async fn batch_budget_checks_the_sum_of_values_fees_and_token_amounts_before_aut
             .err()
             .unwrap();
         assert_eq!(error.code, engine::domain::error::ErrorCode::InvalidRequest);
-        assert!(engine.list_operations(None, 100).await.unwrap().is_empty());
+        let records = engine.list_operations(None, 100).await.unwrap();
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].state, OperationState::Failed);
+        assert_eq!(
+            records[0].effect_class,
+            engine::domain::operation::EffectClass::Read
+        );
         assert_eq!(stub.broadcasts.load(Ordering::SeqCst), 0);
     }
 }
@@ -500,6 +529,207 @@ async fn credential_echo_in_a_typed_fee_is_rejected_before_persistence() {
         })
         .await;
     assert!(result.is_err());
-    assert!(engine.list_operations(None, 10).await.unwrap().is_empty());
+    let records = engine.list_operations(None, 10).await.unwrap();
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].state, OperationState::Failed);
+    assert_eq!(
+        records[0].effect_class,
+        engine::domain::operation::EffectClass::Read
+    );
+    assert_eq!(stub.broadcasts.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn quote_and_validation_journal_each_real_rpc_and_link_the_frozen_write() {
+    use engine::domain::{
+        operation::{EffectClass, ReadKind},
+        trace::TraceKind,
+    };
+    let stub = RpcStub::new();
+    let dir = TempDir::new("quote-rpc-trace");
+    let e = core(&dir).await;
+    let identity = e
+        .import_session_identity(format!("0x{:064x}", 1))
+        .await
+        .unwrap();
+    let r = e
+        .prepare_write(PrepareWriteRequest {
+            request_id: "trace-quote".into(),
+            endpoint: stub.url.clone(),
+            credential_ref: None,
+            identity_ref: identity.reference,
+            expected_network: "0x1".into(),
+            intent: WriteIntent::Transfer {
+                to: format!("0x{}", "2".repeat(40)),
+                amount: "1".into(),
+            },
+        })
+        .await
+        .unwrap();
+    let prep = e
+        .get_operation(r.source_operation_id.unwrap())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(prep.effect_class, EffectClass::Read);
+    assert_eq!(prep.state, OperationState::Succeeded);
+    assert_eq!(
+        prep.result.as_ref().unwrap().kind,
+        ReadKind::WritePreparation
+    );
+    let reference: Value = serde_json::from_str(&prep.result.unwrap().value).unwrap();
+    assert_eq!(reference["operation_id"], r.id.0);
+    assert_eq!(reference["plan_digest"], r.plan_digest);
+    let trace = e.trace_page(prep.id, None, 200).await.unwrap().unwrap();
+    let sent = stub.requests.lock().unwrap().clone();
+    let requests = trace
+        .entries
+        .iter()
+        .filter(|entry| entry.kind == TraceKind::RpcRequest)
+        .collect::<Vec<_>>();
+    let responses = trace
+        .entries
+        .iter()
+        .filter(|entry| entry.kind == TraceKind::RpcResponse)
+        .collect::<Vec<_>>();
+    assert_eq!(requests.len(), sent.len());
+    assert_eq!(responses.len(), sent.len());
+    for (entry, request) in requests.iter().zip(sent) {
+        assert_eq!(entry.detail["stage"], "quote");
+        assert_eq!(entry.detail["method"], request["method"]);
+        assert_eq!(entry.detail["params"], request["params"]);
+    }
+    assert!(
+        responses
+            .iter()
+            .all(|entry| entry.detail["elapsed_ms"].is_u64() && entry.detail["body"].is_string())
+    );
+    assert_eq!(stub.broadcasts.load(Ordering::SeqCst), 0);
+    e.execute_write(ExecuteWriteRequest {
+        operation_id: r.id.0,
+        plan_digest: r.plan_digest,
+        confirmed: true,
+    })
+    .await
+    .unwrap();
+    until_state(&e, r.id, OperationState::Submitted).await;
+    e.wait_for_idle().await.unwrap();
+    let trace = e.trace_page(r.id, None, 200).await.unwrap().unwrap();
+    assert!(
+        trace
+            .entries
+            .iter()
+            .any(|entry| entry.kind == TraceKind::RpcRequest
+                && entry.detail["stage"] == "validation"
+                && entry.detail["method"] == "eth_getBalance")
+    );
+    assert_eq!(stub.broadcasts.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn reverted_estimation_preserves_sources_and_complete_artifact_without_a_write() {
+    use engine::{
+        domain::{error::ErrorCode, operation::ArtifactRef, trace::TraceKind},
+        ports::records::RecordsPort,
+    };
+    let stub = RpcStub::with_fault(u128::MAX, 1000000000000, true);
+    let dir = TempDir::new("quote-revert-artifact");
+    let e = core(&dir).await;
+    let identity = e
+        .import_session_identity(format!("0x{:064x}", 1))
+        .await
+        .unwrap();
+    let error = e
+        .prepare_write(PrepareWriteRequest {
+            request_id: "reverted-quote".into(),
+            endpoint: stub.url.clone(),
+            credential_ref: None,
+            identity_ref: identity.reference,
+            expected_network: "0x1".into(),
+            intent: WriteIntent::Transfer {
+                to: format!("0x{}", "2".repeat(40)),
+                amount: "1".into(),
+            },
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, ErrorCode::RpcRejected);
+    assert_eq!(error.detail["code"], -32000);
+    assert_eq!(error.detail["data"]["truncated"], true);
+    assert!(!error.sources.is_empty());
+    let records = e.list_operations(None, 10).await.unwrap();
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].state, OperationState::Failed);
+    let trace = e
+        .trace_page(records[0].id, None, 100)
+        .await
+        .unwrap()
+        .unwrap();
+    let failure = trace
+        .entries
+        .iter()
+        .find(|entry| entry.kind == TraceKind::RpcError)
+        .unwrap();
+    assert_eq!(failure.detail["method"], "eth_estimateGas");
+    assert_eq!(failure.detail["stage"], "quote");
+    let artifact: ArtifactRef = serde_json::from_value(failure.detail["artifact"].clone()).unwrap();
+    assert_eq!(stub.broadcasts.load(Ordering::SeqCst), 0);
+    e.wait_for_idle().await.unwrap();
+    drop(e);
+    let store = open_store(dir.path()).await;
+    let (_, bytes) = store.read_artifact(artifact.id).await.unwrap().unwrap();
+    let raw: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(raw["error"]["data"], format!("0x{}", "ab".repeat(4000)));
+}
+
+#[tokio::test]
+async fn quote_rpc_timeout_is_classified_and_journaled_before_the_overall_budget() {
+    use engine::domain::{error::ErrorCode, trace::TraceKind};
+    let stub = RpcStub::with_options(u128::MAX, 1000000000000, false, 300);
+    let dir = TempDir::new("quote-rpc-timeout");
+    let config = config_with(4096, Duration::from_millis(100));
+    let e = Engine::open_with_transactions(
+        open_store(dir.path()).await,
+        Arc::new(DefaultChainFactory),
+        Arc::new(SessionCredentialVault::bounded(8, 1024)),
+        Some(Arc::new(EvmTransactions::new(
+            config.read_timeout,
+            config.max_response_bytes,
+        ))),
+        config,
+    )
+    .await
+    .unwrap();
+    let identity = e
+        .import_session_identity(format!("0x{:064x}", 1))
+        .await
+        .unwrap();
+    let prep = e
+        .start_write_preparation(PrepareWriteRequest {
+            request_id: "rpc-timeout".into(),
+            endpoint: stub.url.clone(),
+            credential_ref: None,
+            identity_ref: identity.reference,
+            expected_network: "0x1".into(),
+            intent: WriteIntent::Transfer {
+                to: format!("0x{}", "2".repeat(40)),
+                amount: "1".into(),
+            },
+        })
+        .await
+        .unwrap();
+    let failed = until_terminal(&e, prep.id).await;
+    assert_eq!(failed.state, OperationState::Failed);
+    assert_eq!(failed.error.unwrap().code, ErrorCode::RequestTimeout);
+    e.wait_for_idle().await.unwrap();
+    let trace = e.trace_page(prep.id, None, 100).await.unwrap().unwrap();
+    assert!(
+        trace
+            .entries
+            .iter()
+            .any(|entry| entry.kind == TraceKind::Timeout
+                && entry.detail["method"] == "eth_estimateGas"
+                && entry.detail["elapsed_ms"].as_u64().unwrap() >= 100)
+    );
     assert_eq!(stub.broadcasts.load(Ordering::SeqCst), 0);
 }

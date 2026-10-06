@@ -2,17 +2,16 @@
 use super::writes::WriteRuntime;
 use super::{CancelOutcome, Engine, now_ms, storage_error};
 use crate::domain::batch::{
-    BatchKind, BatchPlan, BatchRecord, PrepareBatchRequest, advance_batch, is_write_batch,
-    validate_intents,
+    BatchPlan, BatchRecord, PrepareBatchRequest, advance_batch, is_write_batch, validate_intents,
 };
 use crate::domain::error::{ErrorCode, StructuredError, invalid_request};
 use crate::domain::operation::{
-    AdapterKind, EffectClass, OperationId, OperationRecord, OperationState, Transition,
+    EffectClass, OperationId, OperationRecord, OperationState, Transition,
 };
 use crate::domain::plan::digest_hex;
 use crate::domain::trace::TraceKind;
-use crate::domain::write::{ExecuteWriteRequest, WritePlan};
-use crate::ports::records::{ClaimRequest, CommitReceipt, NewEntry, RecordPatchFields};
+use crate::domain::write::ExecuteWriteRequest;
+use crate::ports::records::{CommitReceipt, NewEntry, RecordPatchFields};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -21,136 +20,11 @@ impl Engine {
         &self,
         request: PrepareBatchRequest,
     ) -> Result<BatchRecord, StructuredError> {
-        validate_intents(&request.intents)?;
-        if request.request_id.is_empty()
-            || request.request_id.len() > 128
-            || request.identity_ref.len() > 128
-        {
-            return Err(invalid_request(
-                "batch request id or identity reference is invalid",
-            ));
-        }
-        let expected = request
-            .expected_network
-            .strip_prefix("0x")
-            .and_then(|value| u64::from_str_radix(value, 16).ok())
-            .map(|value| format!("0x{value:x}"))
-            .ok_or_else(|| {
-                invalid_request("batch expected network must be a hexadecimal uint64")
-            })?;
-        let port = self.transactions()?;
-        let identity = port.identity(&request.identity_ref).await?;
-        let (endpoint, connection) = self
-            .write_connection(&request.endpoint, request.credential_ref.as_deref())
+        let preparation = Arc::new(self.clone())
+            .start_batch_preparation(request)
             .await?;
-        let input = json!([endpoint, identity.address, expected, request.intents]).to_string();
-        if input.len() > 1024 * 1024 {
-            return Err(invalid_request("batch input exceeds its payload limit"));
-        }
-        let intent_digest = digest_hex(&input);
-        let handoff = self.inner.write_preparation_gate.lock().await;
-        if let Some(existing) = self
-            .inner
-            .store
-            .get_by_request_id(&request.request_id)
-            .await
-            .map_err(storage_error)?
-        {
-            check_batch_intent(&existing, &intent_digest)?;
-            return self.get_write_batch(existing.id).await;
-        }
-        drop(handoff);
-        let _quote_slot = self
-            .inner
-            .execution_slots
-            .clone()
-            .try_acquire_owned()
-            .map_err(|_| invalid_request("operation capacity has been reached"))?;
-        self.inner
-            .write_runtime
-            .lock()
-            .await
-            .retain(|_, runtime| runtime.valid_until_ms > now_ms());
-        let preparation_slot = self
-            .inner
-            .prepared_write_slots
-            .clone()
-            .try_acquire_many_owned(request.intents.len() as u32 + 1)
-            .map_err(|_| invalid_request("prepared batch capacity has been reached"))?;
-        let transactions = tokio::time::timeout(
-            self.config.read_timeout * 12,
-            port.prepare_batch(&connection, &identity, &expected, &request.intents),
-        )
-        .await
-        .map_err(|_| {
-            StructuredError::new(
-                ErrorCode::RequestTimeout,
-                "batch preparation exceeded its time limit",
-            )
-        })??;
-        if transactions.len() != request.intents.len() {
-            return Err(invalid_request(
-                "batch quote returned an incorrect number of plans",
-            ));
-        }
-        let now = now_ms();
-        let expiry = now + 300_000;
-        let children: Vec<WritePlan> = request
-            .intents
-            .into_iter()
-            .zip(transactions)
-            .map(|(intent, transaction)| WritePlan {
-                batch_request_id: Some(request.request_id.clone()),
-                endpoint: endpoint.clone(),
-                intent_digest: digest_hex(
-                    &json!([endpoint, identity.address, expected, intent]).to_string(),
-                ),
-                intent,
-                transaction,
-                valid_until_ms: expiry,
-            })
-            .collect();
-        let plan = BatchPlan {
-            kind: BatchKind::EvmWriteBatch,
-            intent_digest: intent_digest.clone(),
-            children,
-            valid_until_ms: expiry,
-        };
-        let parent = batch_claim(request.request_id, &plan, now)?;
-        let children = plan
-            .children
-            .iter()
-            .enumerate()
-            .map(|(index, child)| batch_claim(format!("child-{index}"), child, now))
-            .collect::<Result<Vec<_>, _>>()?;
-        let _handoff = self.inner.write_preparation_gate.lock().await;
-        let claimed = self
-            .inner
-            .store
-            .claim_batch(parent, children)
-            .await
-            .map_err(storage_error)?;
-        check_batch_intent(&claimed.parent.record, &intent_digest)?;
-        if !claimed.parent.existed {
-            self.inner.write_runtime.lock().await.insert(
-                claimed.parent.record.id,
-                WriteRuntime {
-                    connection,
-                    identity_ref: request.identity_ref,
-                    valid_until_ms: expiry,
-                    _preparation_slot: Arc::new(preparation_slot),
-                },
-            );
-            for child in &claimed.children {
-                self.publish(child.id, child.last_event_seq, child.state);
-            }
-            self.publish(
-                claimed.parent.record.id,
-                claimed.parent.last_seq,
-                claimed.parent.record.state,
-            );
-        }
-        self.get_write_batch(claimed.parent.record.id).await
+        let frozen = self.await_prepared_write(preparation).await?;
+        self.get_write_batch(frozen.id).await
     }
 
     pub async fn get_write_batch(&self, op: OperationId) -> Result<BatchRecord, StructuredError> {
@@ -284,8 +158,11 @@ impl Engine {
             .collect::<Vec<_>>();
         let preflight = tokio::time::timeout(
             self.config.read_timeout * 8,
-            self.transactions()?
-                .validate_batch(&runtime.connection, &transactions, &intents),
+            self.transactions()?.validate_batch(
+                &self.traced_connection(&runtime.connection, op, "batch_preflight"),
+                &transactions,
+                &intents,
+            ),
         )
         .await;
         let failure = if plan.valid_until_ms <= now_ms() {
@@ -504,39 +381,6 @@ impl Engine {
     }
 }
 
-fn batch_claim(
-    request_id: String,
-    plan: &impl serde::Serialize,
-    now: i64,
-) -> Result<ClaimRequest, StructuredError> {
-    let encoded = serde_json::to_string(plan)
-        .map_err(|_| invalid_request("batch plan could not be encoded"))?;
-    let digest = digest_hex(&encoded);
-    Ok(ClaimRequest {
-        now_ms: now,
-        request_id,
-        plan_digest: digest.clone(),
-        plan_snapshot: serde_json::to_value(plan)
-            .map_err(|_| invalid_request("batch snapshot could not be encoded"))?,
-        adapter_kind: AdapterKind::JsonRpc,
-        effect_class: EffectClass::Broadcast,
-        source_operation_id: None,
-        first_entries: vec![NewEntry::new(
-            now,
-            TraceKind::PlanPrepared,
-            json!({"digest":digest}),
-        )],
-    })
-}
-fn check_batch_intent(record: &OperationRecord, digest: &str) -> Result<(), StructuredError> {
-    if !is_write_batch(record) || record.plan_snapshot["intent_digest"].as_str() != Some(digest) {
-        return Err(StructuredError::new(
-            ErrorCode::RequestIdConflict,
-            "request id already belongs to another immutable intent",
-        ));
-    }
-    Ok(())
-}
 fn decode_batch_plan(record: &OperationRecord) -> Result<BatchPlan, StructuredError> {
     let plan: BatchPlan = serde_json::from_value(record.plan_snapshot.clone())
         .map_err(|_| invalid_request("stored batch plan is invalid"))?;

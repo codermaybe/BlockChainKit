@@ -16,8 +16,8 @@
 | M00 计划与提交边界 | DONE | 持久化本计划；选择性跟踪文档；本地 .env 停止跟踪并保留磁盘文件；明确检查 staged diff |
 | M01 接线与基线 | DONE | 默认 RPC 与网络标识一致；ABI JSON/重载/多返回值完整；无回执不显示成功；补齐 IPC fixtures；离线前后端检查 |
 | M02 秘密与写入生命周期 | DONE | Rust 会话身份；Native prepare/fees/nonce/ABI；冻结计划；持久化 broadcast intent；最多一次广播；不确定结果与显式 reconcile；重复/崩溃/秘密扫描 |
-| M03 Operation/Batch/Observation | IN_PROGRESS | UI 重建、取消、Trace；不可变 Batch 和子记录；Rust 有界调度与观察游标；删除执行旁路 |
-| M04 外部数据与 Solana | BLOCKED（依赖 M03） | Explorer 与 Solana HTTP 在 Rust；凭据与设置分离；原生网络身份；独立协议语义与离线 stub 验证 |
+| M03 Operation/Batch/Observation | DONE | UI 重建、取消、Trace；不可变 Batch 和子记录；Rust 有界调度与观察游标；删除执行旁路 |
+| M04 外部数据与 Solana | READY | Explorer 与 Solana HTTP 在 Rust；凭据与设置分离；原生网络身份；独立协议语义与离线 stub 验证 |
 | M05 依赖与旧入口收尾 | BLOCKED（依赖 M04） | 去掉 JS 链/密钥 SDK 权威调用；依架构移除不属于核心的旧密钥工具；统一用户可见失败/待确认状态 |
 | M06 质量与平台验证 | BLOCKED（依赖 M05） | Rust fmt/clippy/test + 前端 lint/test/build 纳入 CI；恢复与秘密扫描；桌面打包/IPC 演练。GUI/平台未核验时维持 VERIFYING |
 
@@ -50,7 +50,7 @@
 - HTTP/signature 测试仅连接 loopback stub，核对实际已签名交易的 chain/nonce/gas/maxFee/value，并扫描 DB/trace/request 无测试密钥；没有连接真实链。
 - M02 结束时剩余：batch sender 与多身份 aggregator 仍调用旧 send_evm_transaction/sign_transaction，M03/M05 必须替代/移除；其他 RPC reads 尚未纳入 Finite record；报价的细粒度 RPC trace、Operation Center、Native observation 仍待 M03。
 - 完整连接凭据 UI、Explorer、Solana、旧密钥工具与 SDK 清理仍待 M04/M05；本次没有 packaged GUI/IPC/a11y 实机核验，M06 不能宣称 DONE。
-- 最后已验证位置：M03a–M03e；原生币/ERC20 读写批次与有界事件观察已接 Native 调度、持久化记录及恢复。
+- 最后已验证位置：M03a–M03f；原生币/ERC20 读写批次与有界事件观察已接 Native 调度、持久化记录及恢复。
 - M03a：任务中心从 Native journal 分页重建；Trace 分页；取消响应显示 too_late；固定写计划确认/回执核对沿用 Native 面板；关闭视图释放订阅，旧异步响应不会覆盖新视图。订阅先于查询，resync/5 秒查询修复事件丢失；列表按 last_event_seq 拒绝旧状态。
 - M03a 验证：前端完整 10 文件/27 测试通过，lint、Vite build 通过；包括订阅/查询竞争、晚到监听器清理、取消竞争、Trace cursor、重新打开待核对写记录。尚未做 packaged GUI 演练。
 - M03a 本地提交：a87f9ed。
@@ -82,7 +82,15 @@
 - M03e：任务中心可重建 Observation、Trace、暂停与显式继续；关闭视图仅释放订阅，新关联任务切换视图，旧响应不覆盖新状态。IPC v6 + evm-log-observation；schema v7 保留 v1–v6 records，Rust/JS 共用 observation-start fixture。ABI 解码后的凭据回显在进入 checkpoint 前拒绝，原始响应遵循现有 credential-safe evidence/artifact 策略。
 - M03e 验证：最终完整 Rust 130 passed / 0 failed / 5 ignored（4 个崩溃 fixture 由父测试实际执行，live RPC 未启用）；前端完整 17 文件/44 项；fmt/clippy(-D warnings)、lint/build、Tauri check --offline --locked 通过。包含暂停/停止竞态、剩余预算/精确游标、并发继续幂等、进程崩溃、claim/launch 间恢复、读取超时与容量、事件/记录大小超限、ABI indexed 字段顺序与大整数、外来/移除/重复/畸形日志、真实 HTTP 及凭据 DB/trace/artifact 扫描。
 - M03e 暂存范围：38 个明确源码/测试/fixture/进度文档路径；排除 .env、本地配置、target、dist、node_modules 和数据库。完整 staged diff、人审、allowlist/凭据模式/whitespace gate 后本地提交；不推送。构建仍有既有大 chunk 提示；无真实链或 packaged GUI 核验。
-- 下一精确动作：M03f，补齐 quote/validate 的细粒度 RPC Trace 与失败准备记录。M03 仍为 IN_PROGRESS，M04/M05/M06 尚未完成。
+- M03e 本地提交：e94b2e9。
+- 2026-10-06 Codex 继续 M03f：基线干净；准备过程建立独立读取记录，失败/取消/重启保留诊断，成功关联冻结写计划；报价、批次预检、执行前核验的 RPC 证据由 Native journal 接收。
+- M03f（DONE，CLI/离线切片）：单笔/批次报价先建立独立 Read Preparation Operation 并持久化 claim，IPC 快速返回。成功关联新的不可变 Write/Batch 记录；失败、超时、取消及恢复保留准备任务，重复/并发请求不重新报价。基本 ID/端点/身份及秘密边界拒绝仍属于入站错误，不保存缺少安全上下文的输入。
+- M03f：Transaction Port 的 operation-scoped evidence sink 把 quote、batch_preflight、validation、reconciliation 的身份探测与每次 RPC 方法/参数/响应/耗时/错误提交至 journal；大请求、响应、revert data 进入 Managed Artifact。共享有界 StructuredError 映射保留 code/detail/sources。读取 RPC 各有明确 timeout；每次新的读取前检查停止状态；已经发出的远程读取不可撤回，取消仍为协作式。
+- M03f：准备任务只读，执行仍须确认冻结写 digest；nonce ownership / durable broadcast intent / 至多一次广播不变。准备与取消的 CAS 竞争有重读/收尾，已经确定的晚到 quote 保留并记录 CancelRace。准备中崩溃恢复 Interrupted，不自动报价；旧冻结记录/nonce/batch membership 和 dormant Observation 保留。
+- M03f：任务中心可查看准备过程和失败原因，成功后以 source ID/digest 验证关联并打开冻结计划；前端显示失败任务 ID，关闭视图释放等待与订阅，不自动取消或授权。IPC v7（evm-write-preparation），schema v8 显式标记新增记录语法，保留 v1–v7。
+- M03f 验证：最终完整 Rust 139 passed / 0 failed / 6 ignored（5 个崩溃 fixture 由父测试实际执行，live RPC 未启用）；前端完整 17 文件/48 项；fmt、clippy(all-targets/all-features -D warnings)、lint/build、Tauri check --offline --locked 通过。覆盖并发 request claim、失败报价重开/不重试、取消/晚到结果/容量释放、报价中进程崩溃、逐次真实 quote/validate RPC 对照、RPC 超时、完整 revert artifact、凭据碰撞及既有签名/nonce/广播/恢复回归。schema v1–v7 迁移保留记录、claim、nonce、membership 和 Observation checkpoint。
+- M03f 暂存边界：37 个明确源码、测试、fixture、README 和进度文档路径；完整 staged diff 与 allowlist/秘密模式/whitespace gate 后本地保存，不推送。没有连接真实链；packaged GUI/跨平台/a11y 实机未核验，M06 尚未完成。构建仍有既有大 chunk 提示。
+- M03 的 CLI/离线垂直切片验收完成；整体仍 IN_PROGRESS。下一精确动作：M04，先接独立会话连接凭据 UI，随后迁移 Explorer HTTP 与 Solana 原生 RPC/网络身份；禁止把 EVM chain ID/nonce/receipt 语义套到 Solana。M05 旧密钥/SDK 收尾及 M06 CI/平台验证仍待后续。
 
 ---
 

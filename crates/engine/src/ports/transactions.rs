@@ -1,4 +1,7 @@
+use crate::ports::chain::{ChainCallError, RawResponse};
 use async_trait::async_trait;
+use serde_json::Value;
+use std::sync::Arc;
 
 use crate::domain::error::StructuredError;
 use crate::domain::write::{SessionIdentity, TransactionPlan, WriteIntent};
@@ -8,6 +11,7 @@ use crate::domain::write::{SessionIdentity, TransactionPlan, WriteIntent};
 pub struct WriteConnection {
     pub endpoint: String,
     pub redactions: Vec<String>,
+    pub evidence: Option<Arc<dyn TransactionEvidenceSink>>,
 }
 
 // An executable artifact held only between signing and the one permitted broadcast.
@@ -85,4 +89,29 @@ pub trait TransactionPort: Send + Sync {
         plan: &TransactionPlan,
         hash: &str,
     ) -> Result<Option<bool>, StructuredError>;
+}
+
+/// Operation-scoped, already sanitized RPC evidence. Signing secrets never enter it.
+pub enum TransactionEvidence {
+    Request {
+        method: &'static str,
+        params: Value,
+    },
+    Response {
+        method: &'static str,
+        raw: RawResponse,
+        elapsed_ms: u64,
+    },
+    Failure {
+        method: &'static str,
+        error: ChainCallError,
+        elapsed_ms: u64,
+    },
+    Identity {
+        chain_id: String,
+    },
+}
+#[async_trait]
+pub trait TransactionEvidenceSink: Send + Sync {
+    async fn record(&self, evidence: TransactionEvidence) -> Result<(), StructuredError>;
 }

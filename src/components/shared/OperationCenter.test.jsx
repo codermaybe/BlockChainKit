@@ -1,11 +1,11 @@
 import React from "react";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
-import { cancelOperation, getTracePage, getEvmObservation, watchOperationPage } from "../../native/client.js";
+import { cancelOperation, getTracePage, getEvmObservation, getOperation, watchOperationPage } from "../../native/client.js";
 import OperationCenter from "./OperationCenter.jsx";
 
 vi.mock("../../lib/i18n.jsx", () => ({ useI18n: () => ({ locale: "zh" }) }));
-vi.mock("../../native/client.js", () => ({ cancelOperation: vi.fn(), getTracePage: vi.fn(), getEvmObservation:vi.fn(), watchOperationPage: vi.fn() }));
+vi.mock("../../native/client.js", () => ({ cancelOperation: vi.fn(), getTracePage: vi.fn(), getEvmObservation:vi.fn(), getOperation:vi.fn(), watchOperationPage: vi.fn() }));
 vi.mock("./WriteOperationPanel.jsx", () => ({ default: ({ operation }) => <div>write-state: {operation.state}</div> }));
 vi.mock("./BatchOperationPanel.jsx", () => ({ default: () => <div>batch detail</div> }));
 vi.mock("./ReadBatchOperationPanel.jsx", () => ({ default: () => <div>read batch detail</div> }));
@@ -64,4 +64,10 @@ it("restores dormant observation details from Native records without resuming", 
   await screen.findByText("observation-state: dormant");
   expect(getEvmObservation).toHaveBeenCalledWith(7);
   expect(cancelOperation).not.toHaveBeenCalled();
+});
+
+it("opens a quoted write from its durable preparation without authorizing it", async () => {
+  const prep={...record,state:"succeeded",plan_snapshot:{kind:"evm_write_preparation"},result:{kind:"write_preparation",value:JSON.stringify({operation_id:8,plan_digest:"frozen"})}};
+  getOperation.mockResolvedValue({...record,id:8,state:"prepared",source_operation_id:7,plan_digest:"frozen",effect_class:"broadcast",plan_snapshot:{transaction:{}}});
+  render(<OperationCenter active />);act(() => snapshot([prep]));fireEvent.click(screen.getByRole("button",{name:"查看 #7"}));fireEvent.click(screen.getByRole("button",{name:"查看固定写计划 #8"}));await screen.findByText("write-state: prepared");expect(getOperation).toHaveBeenCalledWith(8);expect(cancelOperation).not.toHaveBeenCalled();
 });

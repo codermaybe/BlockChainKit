@@ -17,7 +17,7 @@ use crate::engine::{CancelOutcome, EngineEvent, StartRequest};
 /// Exact protocol handshake between bundled Interaction Layer and Native
 /// Core (architecture-plan B14): versions must match exactly; there is no
 /// compatibility matrix.
-pub const PROTOCOL_VERSION: u32 = 6;
+pub const PROTOCOL_VERSION: u32 = 7;
 pub const CORE_IDENTITY: &str = "blockchainkit-native-core";
 pub const CAPABILITY_ACCOUNT_INSPECTION: &str = "account-inspection";
 
@@ -39,6 +39,7 @@ pub fn handshake() -> HandshakeDto {
             "evm-write-batch".into(),
             "evm-read-batch".into(),
             "evm-log-observation".into(),
+            "evm-write-preparation".into(),
         ],
     }
 }
@@ -420,6 +421,7 @@ fn read_result_dto(result: &ReadResult) -> ReadResultDto {
             ReadKind::Transaction => "transaction",
             ReadKind::RpcRead => "rpc_read",
             ReadKind::Observation => "observation",
+            ReadKind::WritePreparation => "write_preparation",
         }
         .to_string(),
         value: result.value.clone(),

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Button, Card, Input, Select, Space, Typography, message } from "antd";
 import { CONTRACT_PRESETS } from "../../config/abis.js";
 import { LOG_CATEGORY } from "../../config/categories.js";
@@ -87,6 +87,8 @@ export default function ContractInteractPanel({ presets = CONTRACT_PRESETS }) {
   const [params, setParams] = useState([]);
   const [result, setResult] = useState("-");
   const [loading, setLoading] = useState(false);
+  const view=useRef(null);
+  useEffect(() => {const controller=new AbortController();view.current=controller;return () => controller.abort();}, []);
   const [sessionIdentity, setSessionIdentity] = useState(null);
   const [writeOperation, setWriteOperation] = useState(null);
   const [writeContext, setWriteContext] = useState("");
@@ -124,6 +126,7 @@ export default function ContractInteractPanel({ presets = CONTRACT_PRESETS }) {
   };
 
   const handleCall = async () => {
+    const signal=view.current.signal;
     if (!contractAddress.trim()) {
       message.error(text.addressRequired);
       return;
@@ -154,18 +157,21 @@ export default function ContractInteractPanel({ presets = CONTRACT_PRESETS }) {
           functionName: selectedFunction.signature,
           args: params,
         });
-        const completed = await waitForOperation(operation);
+        const completed = await waitForOperation(operation, {signal});
         value = completed.result?.value;
       } else {
         const identity = privateKey.value ? await importSessionIdentity(privateKey.getOnce()) : sessionIdentity;
         if (!identity) throw new Error(isEn ? "Import a session signing identity" : "请导入会话签名身份");
+        if (signal.aborted) return;
         setSessionIdentity(identity);
-        const prepared = await prepareEvmWrite({ endpoint: chain.rpc, expectedNetwork: chain.chainId, identityRef: identity.reference, intent: { kind: "contract_call", to: contractAddress, abi: abiInput, function: selectedFunction.signature, args: params } });
+        const prepared = await prepareEvmWrite({ endpoint: chain.rpc, expectedNetwork: chain.chainId, identityRef: identity.reference, intent: { kind: "contract_call", to: contractAddress, abi: abiInput, function: selectedFunction.signature, args: params } }, {signal});
+        if (signal.aborted) return;
         setWriteContext(draftContext);
         setWriteOperation(prepared);
         setResult(isEn ? "Prepared; review the transaction plan" : "准备完成，请核对固定交易计划");
         return;
       }
+      if (signal.aborted) return;
       const output = stringifyResult(value);
       setResult(output || text.successResult);
       addLog({
@@ -176,6 +182,7 @@ export default function ContractInteractPanel({ presets = CONTRACT_PRESETS }) {
       });
       message.success(text.successResult);
     } catch (error) {
+      if (signal.aborted) return;
       setCallError(error?.message || text.callFailed);
       addLog({
         level: "error",
@@ -185,7 +192,7 @@ export default function ContractInteractPanel({ presets = CONTRACT_PRESETS }) {
       });
       message.error(error?.message || text.callFailed);
     } finally {
-      setLoading(false);
+      if (!signal.aborted) setLoading(false);
     }
   };
 

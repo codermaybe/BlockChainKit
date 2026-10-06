@@ -1,6 +1,7 @@
 //! EVM protocol preparation and session-only identities. The engine owns submission policy.
 use std::collections::HashMap;
-use std::time::Duration;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use alloy_primitives::U256;
 use alloy_signer_local::PrivateKeySigner;
@@ -13,7 +14,10 @@ use crate::domain::error::{ErrorCode, StructuredError};
 use crate::domain::plan::Address;
 use crate::domain::write::{SessionIdentity, TransactionFees, TransactionPlan, WriteIntent};
 use crate::ports::chain::{ChainCallError, ChainPort};
-use crate::ports::transactions::{SignedTransaction, TransactionPort, WriteConnection};
+use crate::ports::transactions::{
+    SignedTransaction, TransactionEvidence, TransactionEvidenceSink, TransactionPort,
+    WriteConnection,
+};
 
 use super::evm_abi::{decode_contract_result, encode_contract_call};
 use super::rpc::JsonRpcChain;
@@ -40,13 +44,18 @@ impl EvmTransactions {
         }
     }
 
-    fn chain(&self, connection: &WriteConnection) -> Result<JsonRpcChain, StructuredError> {
+    fn chain(&self, connection: &WriteConnection) -> Result<TransactionRpc, StructuredError> {
         JsonRpcChain::build(
             connection.endpoint.clone(),
             connection.redactions.clone(),
             self.timeout,
             self.max_response_bytes,
         )
+        .map(|chain| TransactionRpc {
+            chain,
+            evidence: connection.evidence.clone(),
+            timeout: self.timeout,
+        })
         .map_err(rpc_error)
     }
 }
@@ -56,33 +65,117 @@ fn invalid(message: &str) -> StructuredError {
 }
 
 fn rpc_error(error: ChainCallError) -> StructuredError {
-    let code = match error {
-        ChainCallError::Timeout { .. } => ErrorCode::RequestTimeout,
-        ChainCallError::TooLarge { .. } => ErrorCode::ResponseTooLarge,
-        ChainCallError::Rpc { .. } => ErrorCode::RpcRejected,
-        ChainCallError::Malformed { .. } => ErrorCode::MalformedResponse,
-        _ => ErrorCode::Transport,
-    };
-    // Node-controlled text and endpoint URLs never enter signing errors or records.
-    StructuredError::new(
-        code,
-        "EVM transaction RPC could not establish the requested outcome",
-    )
+    crate::ports::chain::structured_error(&error)
 }
 
+struct TransactionRpc {
+    chain: JsonRpcChain,
+    evidence: Option<Arc<dyn TransactionEvidenceSink>>,
+    timeout: Duration,
+}
+impl TransactionRpc {
+    async fn emit(&self, evidence: TransactionEvidence) -> Result<(), StructuredError> {
+        if let Some(sink) = &self.evidence {
+            sink.record(evidence).await?;
+        }
+        Ok(())
+    }
+    async fn probe_identity(
+        &self,
+    ) -> Result<crate::ports::chain::IdentityObservation, StructuredError> {
+        self.emit(TransactionEvidence::Request {
+            method: "eth_chainId",
+            params: json!([]),
+        })
+        .await?;
+        let began = Instant::now();
+        match tokio::time::timeout(self.timeout, self.chain.probe_identity())
+            .await
+            .unwrap_or(Err(ChainCallError::Timeout {
+                after_ms: self.timeout.as_millis() as u64,
+            })) {
+            Ok(observed) => {
+                self.emit(TransactionEvidence::Response {
+                    method: "eth_chainId",
+                    raw: observed.raw.clone(),
+                    elapsed_ms: began.elapsed().as_millis() as u64,
+                })
+                .await?;
+                self.emit(TransactionEvidence::Identity {
+                    chain_id: observed.chain_id.clone(),
+                })
+                .await?;
+                Ok(observed)
+            }
+            Err(error) => {
+                self.emit(TransactionEvidence::Failure {
+                    method: "eth_chainId",
+                    error: error.clone(),
+                    elapsed_ms: began.elapsed().as_millis() as u64,
+                })
+                .await?;
+                Err(rpc_error(error))
+            }
+        }
+    }
+    fn safe_transaction_quantity(&self, value: &Value) -> Result<String, ChainCallError> {
+        self.chain.safe_transaction_quantity(value)
+    }
+}
 async fn call(
-    chain: &JsonRpcChain,
+    chain: &TransactionRpc,
     method: &'static str,
     params: Value,
 ) -> Result<Value, StructuredError> {
     chain
-        .call(method, params)
+        .chain
+        .validate_decoded_value(&params.to_string())
+        .map_err(rpc_error)?;
+    chain
+        .emit(TransactionEvidence::Request {
+            method,
+            params: params.clone(),
+        })
+        .await?;
+    let began = Instant::now();
+    match tokio::time::timeout(chain.timeout, chain.chain.call(method, params))
         .await
-        .map(|(value, _)| value)
-        .map_err(rpc_error)
+        .unwrap_or(Err(ChainCallError::Timeout {
+            after_ms: chain.timeout.as_millis() as u64,
+        })) {
+        Ok((value, raw)) => {
+            if let Err(error) = chain.chain.validate_decoded_value(&value.to_string()) {
+                chain
+                    .emit(TransactionEvidence::Failure {
+                        method,
+                        error: error.clone(),
+                        elapsed_ms: began.elapsed().as_millis() as u64,
+                    })
+                    .await?;
+                return Err(rpc_error(error));
+            }
+            chain
+                .emit(TransactionEvidence::Response {
+                    method,
+                    raw,
+                    elapsed_ms: began.elapsed().as_millis() as u64,
+                })
+                .await?;
+            Ok(value)
+        }
+        Err(error) => {
+            chain
+                .emit(TransactionEvidence::Failure {
+                    method,
+                    error: error.clone(),
+                    elapsed_ms: began.elapsed().as_millis() as u64,
+                })
+                .await?;
+            Err(rpc_error(error))
+        }
+    }
 }
-
-fn quantity(chain: &JsonRpcChain, value: &Value) -> Result<U256, StructuredError> {
+fn quantity(chain: &TransactionRpc, value: &Value) -> Result<U256, StructuredError> {
     let decimal = chain.safe_transaction_quantity(value).map_err(rpc_error)?;
     U256::from_str_radix(&decimal, 10).map_err(|_| invalid("RPC quantity exceeds uint256"))
 }
@@ -273,7 +366,7 @@ impl TransactionPort for EvmTransactions {
         intent: &WriteIntent,
     ) -> Result<TransactionPlan, StructuredError> {
         let chain = self.chain(connection)?;
-        let observed = chain.probe_identity().await.map_err(rpc_error)?;
+        let observed = chain.probe_identity().await?;
         let chain_id = u64::from_str_radix(observed.chain_id.trim_start_matches("0x"), 16)
             .map_err(|_| invalid("chain id exceeds uint64"))?;
         if observed.chain_id != expected_network {
@@ -405,7 +498,7 @@ impl TransactionPort for EvmTransactions {
         plan: &TransactionPlan,
     ) -> Result<(), StructuredError> {
         let chain = self.chain(connection)?;
-        let observed = chain.probe_identity().await.map_err(rpc_error)?;
+        let observed = chain.probe_identity().await?;
         if observed.chain_id != format!("0x{:x}", plan.chain_id) {
             return Err(StructuredError::new(
                 ErrorCode::IdentityMismatch,
@@ -505,7 +598,7 @@ impl TransactionPort for EvmTransactions {
         hash: &str,
     ) -> Result<Option<bool>, StructuredError> {
         let chain = self.chain(connection)?;
-        let observed = chain.probe_identity().await.map_err(rpc_error)?;
+        let observed = chain.probe_identity().await?;
         if observed.chain_id != format!("0x{:x}", plan.chain_id) {
             return Err(StructuredError::new(
                 ErrorCode::IdentityMismatch,

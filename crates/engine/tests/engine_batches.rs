@@ -441,7 +441,7 @@ async fn child_claim_conflict_rolls_back_the_entire_parent_and_child_transaction
     store
         .claim_and_create(ClaimRequest {
             now_ms: 1,
-            request_id: "bk-batch:2:0".into(),
+            request_id: "bk-batch:3:0".into(),
             plan_digest: "existing".into(),
             plan_snapshot: serde_json::json!({}),
             adapter_kind: AdapterKind::Fake,
@@ -456,8 +456,13 @@ async fn child_claim_conflict_rolls_back_the_entire_parent_and_child_transaction
     let engine = core(dir.path(), port.clone()).await;
     assert!(engine.prepare_write_batch(request("atomic")).await.is_err());
     let records = engine.list_operations(None, 100).await.unwrap();
-    assert_eq!(records.len(), 1);
-    assert_eq!(records[0].request_id, "bk-batch:2:0");
+    assert_eq!(records.len(), 2);
+    assert_eq!(
+        records[0].effect_class,
+        engine::domain::operation::EffectClass::Read
+    );
+    assert_eq!(records[0].state, OperationState::Failed);
+    assert_eq!(records[1].request_id, "bk-batch:3:0");
     assert!(port.sent.lock().unwrap().is_empty());
 }
 

@@ -10,7 +10,7 @@ let protocolReady;
 export async function assertNativeProtocol() {
   if (!protocolReady) {
     protocolReady = invoke("handshake").then((reply) => {
-      if (reply.protocol !== 6 || reply.core !== "blockchainkit-native-core") {
+      if (reply.protocol !== 7 || reply.core !== "blockchainkit-native-core") {
         throw new Error("Native Core protocol mismatch. Restart with matching application files.");
       }
       return reply;
@@ -42,9 +42,10 @@ export function revokeSessionIdentity(reference) {
   return nativeInvoke("revoke_session_identity", { reference });
 }
 
-export function prepareEvmWrite({ endpoint, identityRef, expectedNetwork, intent, credentialRef = null, requestId = globalThis.crypto.randomUUID() }) {
+export async function prepareEvmWrite({ endpoint, identityRef, expectedNetwork, intent, credentialRef = null, requestId = globalThis.crypto.randomUUID() }, { signal } = {}) {
   const wireIntent = intent.kind === "contract_call" ? { ...intent, abi: typeof intent.abi === "string" ? intent.abi : JSON.stringify(intent.abi) } : intent;
-  return nativeInvoke("prepare_evm_write", { request: { request_id: requestId, endpoint, identity_ref: identityRef, credential_ref: credentialRef, expected_network: `0x${BigInt(expectedNetwork).toString(16)}`, intent: wireIntent } });
+  const preparation = await nativeInvoke("prepare_evm_write", { request: { request_id: requestId, endpoint, identity_ref: identityRef, credential_ref: credentialRef, expected_network: `0x${BigInt(expectedNetwork).toString(16)}`, intent: wireIntent } });
+  return resolvePreparedWrite(preparation, false, signal);
 }
 
 export function executeEvmWrite(operation) {
@@ -99,8 +100,9 @@ export function cancelOperation(operationId) {
   return nativeInvoke("cancel_operation", { operationId });
 }
 
-export function prepareEvmWriteBatch({ endpoint, identityRef, expectedNetwork, intents, credentialRef = null, requestId = globalThis.crypto.randomUUID() }) {
-  return nativeInvoke("prepare_evm_write_batch", { request: { request_id: requestId, endpoint, identity_ref: identityRef, credential_ref: credentialRef, expected_network: `0x${BigInt(expectedNetwork).toString(16)}`, intents } });
+export async function prepareEvmWriteBatch({ endpoint, identityRef, expectedNetwork, intents, credentialRef = null, requestId = globalThis.crypto.randomUUID() }, { signal } = {}) {
+  const preparation = await nativeInvoke("prepare_evm_write_batch", { request: { request_id: requestId, endpoint, identity_ref: identityRef, credential_ref: credentialRef, expected_network: `0x${BigInt(expectedNetwork).toString(16)}`, intents } });
+  return resolvePreparedWrite(preparation, true, signal);
 }
 export function executeEvmWriteBatch(operation) {
   return nativeInvoke("execute_evm_write_batch", { request: { operation_id: operation.id, plan_digest: operation.plan_digest, confirmed: true } });
@@ -270,6 +272,8 @@ export async function waitForOperation(operation, { signal } = {}) {
     error.code = current.error.code;
     error.detail = current.error.detail;
     error.sources = current.error.sources;
+    error.operationId = current.id;
+    error.message = `${error.message} (Operation #${current.id})`;
     throw error;
   }
   if (["failed", "cancelled", "interrupted"].includes(current.state)) {
@@ -300,4 +304,20 @@ export function resumeEvmObservation(operation, credentialRef = null) {
 }
 export function watchEvmObservation({ operationId, ...options }) {
   return watchSnapshot({ ...options, query: () => getEvmObservation(operationId) });
+}
+
+async function resolvePreparedWrite(preparation, batch, signal) {
+  if (signal?.aborted) throw new DOMException("Preparation view closed", "AbortError");
+  // Previously prepared durable records can still be inspected after upgrade.
+  if (preparation?.plan_snapshot?.kind !== "evm_write_preparation") {
+    if (preparation?.effect_class !== "broadcast") throw new Error("Native Core returned no write preparation record");
+    return batch ? getEvmWriteBatch(preparation.id) : preparation;
+  }
+  const completed = await waitForOperation(preparation, { signal });
+  if (completed.result?.kind !== "write_preparation") throw new Error("Native Core returned no prepared write reference");
+  const reference = JSON.parse(completed.result.value);
+  const snapshot = batch ? await getEvmWriteBatch(reference.operation_id) : await getOperation(reference.operation_id);
+  const write = batch ? snapshot?.operation : snapshot;
+  if (!write || write.source_operation_id !== completed.id || write.plan_digest !== reference.plan_digest) throw new Error("Native prepared write link mismatch");
+  return snapshot;
 }

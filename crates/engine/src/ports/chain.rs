@@ -128,3 +128,84 @@ pub trait ChainFactory: Send + Sync {
         max_response_bytes: u64,
     ) -> Result<Box<dyn ChainPort>, ChainCallError>;
 }
+
+use crate::domain::error::{ErrorCode, StructuredError, error};
+use serde_json::json;
+const PREVIEW_CHARS: usize = 512;
+fn preview(body: &str, cap: usize) -> String {
+    let mut taken: String = body.chars().take(cap).collect();
+    if taken.chars().count() < body.chars().count() {
+        taken.push_str(&format!("…[preview of first {cap} characters]"));
+    }
+    taken
+}
+
+fn bounded_detail_value(value: &serde_json::Value) -> serde_json::Value {
+    let serialized = value.to_string();
+    if serialized.len() > PREVIEW_CHARS {
+        json!({
+            "preview": preview(&serialized, PREVIEW_CHARS),
+            "truncated": true,
+            "size": serialized.len(),
+        })
+    } else {
+        value.clone()
+    }
+}
+
+pub fn structured_error(call_error: &ChainCallError) -> StructuredError {
+    let structured = match call_error {
+        ChainCallError::Timeout { after_ms } => error(
+            ErrorCode::RequestTimeout,
+            "the remote call exceeded its explicit timeout",
+            json!({ "after_ms": after_ms }),
+        ),
+        ChainCallError::Rpc {
+            code,
+            message,
+            data,
+            ..
+        } => error(
+            ErrorCode::RpcRejected,
+            "the node rejected the call",
+            json!({
+                "code": code,
+                "message": preview(message, PREVIEW_CHARS),
+                "data": data.as_ref().map(bounded_detail_value),
+            }),
+        ),
+        ChainCallError::Malformed { reason, .. } => error(
+            ErrorCode::MalformedResponse,
+            "the node response could not be decoded",
+            json!({ "reason": reason }),
+        ),
+        ChainCallError::TooLarge { size, limit } => error(
+            ErrorCode::ResponseTooLarge,
+            "the node response exceeded the size limit",
+            json!({ "size": size, "limit": limit }),
+        ),
+        ChainCallError::Transport { kind, status, .. } => error(
+            ErrorCode::Transport,
+            "the http transport failed",
+            json!({ "transport_kind": kind, "status": status }),
+        ),
+        ChainCallError::Internal { reason } => error(
+            ErrorCode::Unsupported,
+            "adapter internal failure",
+            json!({ "reason": reason }),
+        ),
+    };
+    let source = match call_error {
+        ChainCallError::Timeout { after_ms } => format!("timeout after {after_ms}ms"),
+        ChainCallError::Rpc { code, .. } => format!("json-rpc error code {code}"),
+        ChainCallError::Malformed { .. } => "response decoding rejected".into(),
+        ChainCallError::TooLarge { size, limit } => {
+            format!("response size {size} exceeded limit {limit}")
+        }
+        ChainCallError::Transport { kind, status, .. } => {
+            format!("transport kind={kind} status={status:?}")
+        }
+        ChainCallError::Internal { .. } => "adapter construction or invariant failure".into(),
+    };
+    structured.with_source("chain_adapter", source)
+}
