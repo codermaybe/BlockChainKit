@@ -1,6 +1,6 @@
-import { operationStateLabel } from "../../utils/presentation.js";
+import { operationStateLabel, operationStateTone } from "../../utils/presentation.js";
 import { useEffect, useRef, useState } from "react";
-import { Alert, Button, Descriptions, Space, Table, Tag, Typography } from "antd";
+import { Alert, Button, Table } from "antd";
 import { cancelOperation, getTracePage, watchOperationPage } from "../../native/client.js";
 import { useI18n } from "../../lib/i18n.jsx";
 import SolanaReadBatchPanel from "./SolanaReadBatchPanel.jsx";
@@ -10,10 +10,10 @@ import BatchOperationPanel from "./BatchOperationPanel.jsx";
 import ReadBatchOperationPanel from "./ReadBatchOperationPanel.jsx";
 import ObservationOperationPanel from "./ObservationOperationPanel.jsx";
 import { getEvmReadBatch, getEvmWriteBatch, getEvmObservation, getOperation } from "../../native/client.js";
+import { DataList, Mono, StateTag, TechDetails } from "../kit/workspace.jsx";
 
 const PAGE_SIZE = 50;
 const CANCELLABLE = new Set(["prepared", "running", "cancel_requested"]);
-const COLORS = { succeeded: "green", failed: "red", interrupted: "orange", submitted: "gold", indeterminate: "orange" };
 const json = (value) => JSON.stringify(value, null, 2);
 
 function operationLabel(record) {
@@ -60,22 +60,24 @@ export default function OperationCenter({ active }) {
 
   const changePage = (next) => { setRecords([]); setSelectedId(null); setCursor(next); };
   const update = (record) => setRecords((previous) => previous.map((current) => current.id === record.id && current.last_event_seq <= record.last_event_seq ? record : current));
-  return <Space orientation="vertical" style={{ width: "100%" }}>
-    <Typography.Text type="secondary">{zh ? "任务来自本机持久化记录；重新打开后可继续核对结果。刷新不会重新执行或广播交易。" : "Tasks load from durable local records. Refreshing checks outcomes without executing or broadcasting again."}</Typography.Text>
+  return <div className="flex flex-col gap-4">
+    <p className="m-0 text-xs text-muted-foreground">{zh ? "任务来自本机持久化记录；重新打开后可继续核对结果。刷新不会重新执行或广播交易。" : "Tasks load from durable local records. Refreshing checks outcomes without executing or broadcasting again."}</p>
     {error && <Alert type="error" showIcon title={error} />}
-    <Table rowKey="id" size="small" loading={loading} dataSource={records} pagination={false} scroll={{ x: "max-content" }} columns={[
-      { title: "ID", dataIndex: "id" },
-      { title: zh ? "任务" : "Task", render: (_, record) => operationLabel(record) },
-      { title: zh ? "状态" : "State", dataIndex: "state", render: (state) => <Tag color={COLORS[state]}>{operationStateLabel(state, locale)}</Tag> },
-      { title: zh ? "更新时间" : "Updated", dataIndex: "updated_at_ms", render: (at) => new Date(at).toLocaleString() },
-      { title: zh ? "详情" : "Details", render: (_, record) => <Button onClick={() => setSelectedId(record.id)}>{zh ? "查看" : "View"} #{record.id}</Button> },
+    <Table rowKey="id" size="small" loading={loading} dataSource={records} pagination={false} scroll={{ x: "max-content", y: selected ? 240 : undefined }}
+      rowClassName={(record) => record.id === selectedId ? "!bg-accent/60" : ""}
+      locale={{ emptyText: zh ? "暂无任务记录" : "No task records" }} columns={[
+      { title: "ID", dataIndex: "id", width: 64 },
+      { title: zh ? "任务" : "Task", render: (_, record) => <span className="text-[13px]">{operationLabel(record)}</span> },
+      { title: zh ? "状态" : "State", dataIndex: "state", render: (state) => <StateTag tone={operationStateTone(state)}>{operationStateLabel(state, locale)}</StateTag> },
+      { title: zh ? "更新时间" : "Updated", dataIndex: "updated_at_ms", render: (at) => <span className="whitespace-nowrap text-xs text-muted-foreground">{new Date(at).toLocaleString()}</span> },
+      { title: zh ? "详情" : "Details", align: "right", render: (_, record) => <Button size="small" type={record.id === selectedId ? "primary" : "default"} onClick={() => setSelectedId(record.id)}>{zh ? "查看" : "View"} #{record.id}</Button> },
     ]} />
-    <Space>
-      <Button disabled={cursor === null} onClick={() => changePage(null)}>{zh ? "最新任务" : "Newest tasks"}</Button>
-      <Button disabled={records.length < PAGE_SIZE} onClick={() => changePage(records.at(-1).id)}>{zh ? "更早任务" : "Older tasks"}</Button>
-    </Space>
+    <div className="flex justify-end gap-2">
+      <Button size="small" disabled={cursor === null} onClick={() => changePage(null)}>{zh ? "最新任务" : "Newest tasks"}</Button>
+      <Button size="small" disabled={records.length < PAGE_SIZE} onClick={() => changePage(records.at(-1).id)}>{zh ? "更早任务" : "Older tasks"}</Button>
+    </div>
     {selected && <OperationDetail key={selected.id} operation={selected} onChange={update} onContinuation={(next) => {setRecords((previous) => [next.operation,...previous.filter((record) => record.id !== next.operation.id)].slice(0,PAGE_SIZE));setSelectedId(next.operation.id);}} active={active} zh={zh} />}
-  </Space>;
+  </div>;
 }
 
 function OperationDetail({ operation, onChange, onContinuation, active, zh }) {
@@ -136,33 +138,40 @@ function OperationDetail({ operation, onChange, onContinuation, active, zh }) {
     } catch (cause) { if(!signal.aborted)setNotice(cause.message); }
     finally { if(!signal.aborted)setBusy(false); }
   };
-  return <Space orientation="vertical" style={{ width: "100%" }}>
-    <Typography.Title level={5}>{zh ? "任务详情" : "Task details"} #{operation.id}</Typography.Title>
-    <Descriptions column={1} size="small" items={[
-      { key: "digest", label: zh ? "计划摘要" : "Plan digest", children: operation.plan_digest },
+  return <section className="flex flex-col gap-4 rounded-lg border border-border p-4">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <h3 className="m-0 flex items-center gap-2 text-sm font-semibold text-foreground">{zh ? "任务详情" : "Task details"} #{operation.id}<StateTag tone={operationStateTone(operation.state)}>{operation.state}</StateTag></h3>
+      <div className="flex flex-wrap gap-2">
+        {!isBatch && !isObservation && CANCELLABLE.has(operation.state) && <Button size="small" loading={busy} onClick={cancel}>{zh ? "取消任务" : "Cancel task"}</Button>}
+        {preparedReference && <Button size="small" loading={busy} onClick={openPrepared}>{zh ? "查看固定写计划" : "View frozen write plan"} #{preparedReference.operation_id}</Button>}
+      </div>
+    </div>
+    <DataList items={[
       { key: "network", label: zh ? "实际网络" : "Observed network", children: operation.observed_chain_id || "—" },
-      { key: "state", label: zh ? "状态" : "State", children: operation.state },
+      { key: "digest", label: zh ? "计划摘要" : "Plan digest", children: <Mono>{operation.plan_digest}</Mono> },
     ]} />
-    {!isBatch && !isObservation && CANCELLABLE.has(operation.state) && <Button loading={busy} onClick={cancel}>{zh ? "取消任务" : "Cancel task"}</Button>}
-    {preparedReference && <Button loading={busy} onClick={openPrepared}>{zh ? "查看固定写计划" : "View frozen write plan"} #{preparedReference.operation_id}</Button>}
     {notice && <Alert title={notice} type="info" showIcon />}
     {isObservation ? (batch && <ObservationOperationPanel key={operation.id} observation={batch} active={active} onContinuation={onContinuation} />) : isBatch ? (batch && (isSolana ? <SolanaReadBatchPanel key={operation.id} batch={batch} active={active} /> : isReadBatch ? <ReadBatchOperationPanel key={operation.id} batch={batch} active={active} /> : <BatchOperationPanel key={operation.id} batch={batch} active={active} />)) : operation.effect_class === "broadcast" && operation.plan_snapshot.transaction
       ? <WriteOperationPanel operation={operation} onChange={onChange} active={active} />
       : <>
-        {operation.error && <Alert type="error" title={operation.error.message} description={json(operation.error)} />}
-        {operation.result && <pre className="overflow-auto whitespace-pre-wrap text-xs">{json(operation.result)}</pre>}
+        {operation.error && <Alert type="error" showIcon title={operation.error.message} description={json(operation.error)} />}
+        {operation.result && <pre className="m-0 max-h-72 overflow-auto whitespace-pre-wrap rounded-md bg-muted p-3 text-xs">{json(operation.result)}</pre>}
       </>}
-    <details><summary>{zh ? "固定计划" : "Frozen plan"}</summary><pre className="overflow-auto whitespace-pre-wrap text-xs">{json(operation.plan_snapshot)}</pre></details>
-    <Typography.Title level={5}>{zh ? "执行证据（Trace）" : "Execution evidence (Trace)"}</Typography.Title>
-    {traceError && <Alert type="error" title={traceError} />}
-    <Table rowKey="seq" size="small" dataSource={trace?.entries || []} pagination={false} columns={[
-      { title: "Seq", dataIndex: "seq" },
-      { title: zh ? "时间" : "Time", dataIndex: "at_ms", render: (at) => new Date(at).toLocaleString() },
-      { title: zh ? "证据" : "Evidence", dataIndex: "kind" },
-    ]} expandable={{ expandedRowRender: (entry) => <pre className="overflow-auto whitespace-pre-wrap text-xs">{json(entry.detail)}</pre> }} />
-    <Space>
-      <Button disabled={traceCursor === null} onClick={() => setTraceCursor(null)}>{zh ? "起始证据" : "First evidence"}</Button>
-      <Button disabled={trace?.next_after == null} onClick={() => setTraceCursor(trace.next_after)}>{zh ? "后续证据" : "Next evidence"}</Button>
-    </Space>
-  </Space>;
+    <TechDetails summary={zh ? "固定计划" : "Frozen plan"}><pre className="m-0 max-h-80 overflow-auto whitespace-pre-wrap text-xs">{json(operation.plan_snapshot)}</pre></TechDetails>
+    <div className="flex flex-col gap-2">
+      <div className="flex items-center justify-between gap-2">
+        <h4 className="m-0 text-xs font-semibold text-muted-foreground">{zh ? "执行证据（Trace）" : "Execution evidence (Trace)"}</h4>
+        <div className="flex gap-2">
+          <Button size="small" disabled={traceCursor === null} onClick={() => setTraceCursor(null)}>{zh ? "起始证据" : "First evidence"}</Button>
+          <Button size="small" disabled={trace?.next_after == null} onClick={() => setTraceCursor(trace.next_after)}>{zh ? "后续证据" : "Next evidence"}</Button>
+        </div>
+      </div>
+      {traceError && <Alert type="error" showIcon title={traceError} />}
+      <Table rowKey="seq" size="small" dataSource={trace?.entries || []} pagination={false} columns={[
+        { title: "Seq", dataIndex: "seq", width: 64 },
+        { title: zh ? "时间" : "Time", dataIndex: "at_ms", render: (at) => <span className="whitespace-nowrap text-xs">{new Date(at).toLocaleString()}</span> },
+        { title: zh ? "证据" : "Evidence", dataIndex: "kind", render: (kind) => <Mono>{kind}</Mono> },
+      ]} expandable={{ expandedRowRender: (entry) => <pre className="m-0 overflow-auto whitespace-pre-wrap text-xs">{json(entry.detail)}</pre> }} />
+    </div>
+  </section>;
 }

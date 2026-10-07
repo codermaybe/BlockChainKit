@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { Alert, Button, Descriptions, Space, Table, Typography } from "antd";
+import { Alert, Button, Table } from "antd";
 import { cancelOperation, getSolanaReadBatch, watchSolanaReadBatch } from "../../native/client.js";
 import { useI18n } from "../../lib/i18n.jsx";
-import { downloadCsv } from "../../utils/presentation.js";
+import { downloadCsv, operationStateLabel, operationStateTone, shortHash } from "../../utils/presentation.js";
+import { DataList, Hint, Mono, StateTag, StatusBanner, TechDetails } from "../kit/workspace.jsx";
 
 export default function SolanaReadBatchPanel({ batch, active = true }) {
   const { locale } = useI18n();
@@ -28,29 +29,41 @@ export default function SolanaReadBatchPanel({ batch, active = true }) {
   const { operation, rows, children, metadata, observed_genesis_hash: observed } = snapshot;
   const plan = operation.plan_snapshot;
   const labels = zh ? { prepared: "固定查询已记录", running: "正在查询", cancel_requested: "正在停止", succeeded: "全部查询成功", failed: "查询有失败项，请查看证据", cancelled: "已停止，完成结果已保留", interrupted: "已中断，不会自动重跑" } : { prepared: "Frozen reads recorded", running: "Reading", cancel_requested: "Stopping", succeeded: "All reads succeeded", failed: "Some reads failed; inspect evidence", cancelled: "Stopped; completed results preserved", interrupted: "Interrupted; no automatic rerun" };
-  return <Space orientation="vertical" style={{ width: "100%" }}>
-    <Alert title={labels[operation.state] || operation.state} type={operation.state === "succeeded" ? "success" : "warning"} showIcon />
-    <Descriptions column={1} size="small" items={[
-      { key: "id", label: zh ? "批次 ID" : "Batch ID", children: id },
-      { key: "rpc", label: "RPC", children: plan.endpoint },
-      { key: "expected", label: zh ? "预期 genesis" : "Expected genesis", children: plan.expected_genesis_hash },
-      { key: "observed", label: zh ? "已核验 genesis" : "Verified genesis", children: observed || "—" },
-      { key: "commitment", label: "Commitment", children: plan.commitment },
-      { key: "asset", label: zh ? "资产" : "Asset", children: plan.asset.kind === "sol" ? "SOL" : plan.asset.mint },
-      { key: "mint", label: zh ? "Mint 元数据" : "Mint metadata", children: metadata ? `${metadata.program}; decimals=${metadata.decimals}; slot=${metadata.slot}` : "—" },
+  const unit = plan.asset.kind === "sol" ? "SOL" : "SPL";
+  const exportCsv = () => downloadCsv(`solana-batch-${id}.csv`, [["batch_id", "operation_id", "address", "state", "amount", "display_value", "slot", "genesis_hash", "account_count", "program", "error"], ...rows.map((row) => [id, row.operation_id, row.address, row.state, row.raw_value ?? "", row.display_value ?? "", row.slot ?? "", row.genesis_hash ?? "", row.account_count ?? "", row.program ?? "", row.error?.message || ""])]);
+  return <div className="flex flex-col gap-4">
+    <StatusBanner
+      tone={operationStateTone(operation.state)}
+      title={labels[operation.state] || operation.state}
+      meta={`#${id} · ${plan.asset.kind === "sol" ? "SOL" : shortHash(plan.asset.mint)} · ${plan.commitment}`}
+      actions={<>
+        {["prepared", "running", "cancel_requested"].includes(operation.state) && <Button onClick={cancel} loading={busy}>{zh ? "停止查询" : "Stop reads"}</Button>}
+        <Button onClick={exportCsv}>{zh ? "导出当前记录 CSV" : "Export current records as CSV"}</Button>
+      </>}
+    />
+    {(error || operation.error?.message) && <Alert type="error" showIcon title={error || operation.error.message} />}
+    {plan.asset.kind === "spl" && children[0]?.error && <Alert type="error" showIcon title={`Mint #${children[0].id}: ${children[0].error.message}`} />}
+    {plan.asset.kind === "spl" && <Hint>{zh ? "SPL/Token-2022 显示公开 token amount，不能据此判断可转出数量或隐藏余额。" : "SPL/Token-2022 values reflect public token amounts, not spendable or confidential balances."}</Hint>}
+    <Table rowKey="operation_id" size="small" dataSource={rows} pagination={{ pageSize: 10, hideOnSinglePage: true, size: "small" }} scroll={{ x: "max-content" }} columns={[
+      { title: "ID", dataIndex: "operation_id" },
+      { title: zh ? "地址" : "Address", dataIndex: "address", render: (value) => <Mono title={value}>{shortHash(value, 6, 6)}</Mono> },
+      { title: zh ? "状态" : "State", dataIndex: "state", render: (state) => <StateTag tone={operationStateTone(state)}>{operationStateLabel(state, locale)}</StateTag> },
+      { title: zh ? "余额" : "Balance", align: "right", render: (_, row) => row.display_value == null ? "—" : <Mono className="font-medium">{`${row.display_value} ${unit}`}</Mono> },
+      { title: zh ? "原始数量" : "Raw amount", dataIndex: "raw_value", render: (value) => value == null ? "—" : <Mono className="text-muted-foreground">{value}</Mono> },
+      { title: "Slot", dataIndex: "slot" },
+      { title: zh ? "账户数" : "Accounts", dataIndex: "account_count" },
+      { title: zh ? "错误" : "Error", render: (_, row) => row.error?.message ? <span className="text-xs text-destructive">{row.error.message}</span> : "—" },
     ]} />
-    <Typography.Text type="secondary">{zh ? "每项保留独立 slot，结果不代表同一时刻的快照。SPL/Token-2022 显示公开 token amount，不能据此判断可转出数量或隐藏余额。" : "Each read has its own slot, rather than a single atomic snapshot. SPL/Token-2022 values reflect public token amounts, not spendable or confidential balances."}</Typography.Text>
-    {(error || operation.error?.message) && <Alert type="error" title={error || operation.error.message} />}
-    {plan.asset.kind === "spl" && children[0]?.error && <Alert type="error" title={`Mint #${children[0].id}: ${children[0].error.message}`} />}
-    <Space wrap>
-      {["prepared", "running", "cancel_requested"].includes(operation.state) && <Button onClick={cancel} loading={busy}>{zh ? "停止查询" : "Stop reads"}</Button>}
-      <Button onClick={() => downloadCsv(`solana-batch-${id}.csv`, [["batch_id", "operation_id", "address", "state", "amount", "display_value", "slot", "genesis_hash", "account_count", "program", "error"], ...rows.map((row) => [id, row.operation_id, row.address, row.state, row.raw_value ?? "", row.display_value ?? "", row.slot ?? "", row.genesis_hash ?? "", row.account_count ?? "", row.program ?? "", row.error?.message || ""])])}>{zh ? "导出当前记录 CSV" : "Export current records as CSV"}</Button>
-    </Space>
-    <Table rowKey="operation_id" size="small" dataSource={rows} pagination={{ pageSize: 10 }} scroll={{ x: "max-content" }} columns={[
-      { title: "ID", dataIndex: "operation_id" }, { title: zh ? "地址" : "Address", dataIndex: "address" }, { title: zh ? "状态" : "State", dataIndex: "state" },
-      { title: zh ? "余额" : "Balance", render: (_, row) => row.display_value == null ? "—" : `${row.display_value} ${plan.asset.kind === "sol" ? "SOL" : "SPL"}` },
-      { title: zh ? "原始数量" : "Raw amount", dataIndex: "raw_value", render: (value) => value ?? "—" }, { title: "Slot", dataIndex: "slot" },
-      { title: zh ? "账户数" : "Accounts", dataIndex: "account_count" }, { title: zh ? "错误" : "Error", render: (_, row) => row.error?.message || "—" },
-    ]} />
-  </Space>;
+    <TechDetails summary={zh ? "网络核验" : "Network verification"}>
+      <DataList items={[
+        { key: "id", label: zh ? "批次 ID" : "Batch ID", children: id },
+        { key: "commitment", label: "Commitment", children: plan.commitment },
+        { key: "expected", label: zh ? "预期 genesis" : "Expected genesis", wide: true, children: <Mono>{plan.expected_genesis_hash}</Mono> },
+        { key: "observed", label: zh ? "已核验 genesis" : "Verified genesis", wide: true, children: <Mono>{observed || "—"}</Mono> },
+        { key: "asset", label: zh ? "资产" : "Asset", wide: true, children: plan.asset.kind === "sol" ? "SOL" : <Mono>{plan.asset.mint}</Mono> },
+        { key: "mint", label: zh ? "Mint 元数据" : "Mint metadata", wide: true, children: metadata ? `${metadata.program}; decimals=${metadata.decimals}; slot=${metadata.slot}` : "—" },
+        { key: "rpc", label: "RPC", wide: true, children: <Mono>{plan.endpoint}</Mono> },
+      ]} />
+    </TechDetails>
+  </div>;
 }

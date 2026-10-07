@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { Alert, Button, Card, Space } from "antd";
+import { Alert, Button } from "antd";
 import { startEvmDiagnostics } from "../../../../native/client.js";
 import { useChainRpc } from "../../../../hooks/useChainRpc.js";
 import { useI18n } from "../../../../lib/i18n.jsx";
 import ChainRpcSelector from "../../../shared/ChainRpcSelector.jsx";
 import ReadBatchOperationPanel from "../../../shared/ReadBatchOperationPanel.jsx";
+import { FormPanel, FormSection, Hint, ResultPanel, ToolLayout } from "../../../kit/workspace.jsx";
 
 export default function EthereumBasicData() {
   const { locale }=useI18n(); const zh=locale==="zh";
@@ -18,11 +19,18 @@ export default function EthereumBasicData() {
     catch(cause){if(!signal.aborted)setError(cause.message);}
     finally{if(!signal.aborted)setBusy(false);}
   };
-  return <Card title={zh?"链数据与 Gas 查询":"Chain data and gas queries"}><Space orientation="vertical" style={{width:"100%"}}>
-    <Alert type="info" showIcon title={zh?"固定读取所选网络":"Frozen reads on the selected network"} description={zh?"每项先核验网络，读取最新区块、Gas 价格和优先费建议。各读取独立，不保证同一区块快照；费用建议不等于交易报价。失败保留原因和完成结果，刷新需显式创建新查询。":"Each read verifies the network and queries the latest block, gas price, or suggested priority fee. Reads are independent, not an atomic block snapshot. Fee suggestions are not transaction quotes. Failures and completed results remain inspectable; refresh explicitly starts a new query."} />
-    <ChainRpcSelector {...chain} disabled={busy} />
-    {error&&<Alert type="error" title={error} />}
-    <Button type="primary" loading={busy} onClick={start}>{zh?"创建网络查询":"Start network queries"}</Button>
-    {batch&&<ReadBatchOperationPanel key={batch.operation.id} batch={batch} />}
-  </Space></Card>;
+  return <ToolLayout
+    form={<FormPanel footer={<>
+      {error&&<Alert type="error" showIcon title={error} />}
+      <Button type="primary" block loading={busy} onClick={start}>{zh?"创建网络查询":"Start network queries"}</Button>
+    </>}>
+      <FormSection title={zh?"网络":"Network"}>
+        <ChainRpcSelector {...chain} disabled={busy} />
+        <Hint>{zh?"各项读取独立执行，不保证来自同一区块；费用建议不等于交易报价。":"Reads run independently and may come from different blocks. Fee suggestions are not quotes."}</Hint>
+      </FormSection>
+    </FormPanel>}
+    result={<ResultPanel title={zh?"网络数据":"Network data"} empty={!batch} emptyText={zh?"选择网络后创建查询，结果包含最新区块、Gas 价格与优先费建议。":"Pick a network and start a query for the latest block, gas price, and priority fee."}>
+      {batch&&<ReadBatchOperationPanel key={batch.operation.id} batch={batch} />}
+    </ResultPanel>}
+  />;
 }

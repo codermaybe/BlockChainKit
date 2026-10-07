@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { Alert, Button, Descriptions, Space, Typography } from "antd";
+import { Alert, Button, Typography } from "antd";
 import { executeEvmWrite, formatNativeUnits, getOperation, reconcileEvmWrite, waitForOperation } from "../../native/client.js";
 import { useI18n } from "../../lib/i18n.jsx";
+import { operationStateTone } from "../../utils/presentation.js";
+import { DataList, Hint, Mono, StatusBanner, TechDetails } from "../kit/workspace.jsx";
 
 export default function WriteOperationPanel({ operation, onChange, active = true }) {
   const { locale } = useI18n();
@@ -46,26 +48,42 @@ export default function WriteOperationPanel({ operation, onChange, active = true
     } catch (cause) { if (!signal.aborted) setError(cause?.message || "Native Core request failed"); }
     finally { if (!signal.aborted) setBusy(false); }
   };
+  const gasPrice = tx.fees.max_fee_per_gas || tx.fees.gas_price;
+  const canAuthorize = operation.state === "prepared" && !plan.batch_request_id;
+  const canReconcile = ["submitted", "indeterminate"].includes(operation.state);
   const items = [
-    { key: "rpc", label: "RPC", children: plan.endpoint?.replace("__bk_session_credential__", "{credential}") },
-    { key: "chain", label: zh ? "网络 ID" : "Network ID", children: String(tx.chain_id) },
-    { key: "from", label: zh ? "发送地址" : "Sender", children: tx.from },
-    { key: "to", label: zh ? "目标地址" : "Target", children: tx.to },
+    { key: "from", label: zh ? "发送地址" : "Sender", children: <Mono>{tx.from}</Mono> },
+    { key: "to", label: zh ? "目标地址" : "Target", children: <Mono>{tx.to}</Mono> },
     { key: "value", label: zh ? "原生币数量" : "Native value", children: formatNativeUnits(tx.value) },
-    { key: "nonce", label: "Nonce", children: String(tx.nonce) },
-    { key: "gas", label: "Gas limit", children: String(tx.gas_limit) },
-    { key: "fee", label: zh ? "最高单价" : "Maximum gas price", children: `${formatNativeUnits(tx.fees.max_fee_per_gas || tx.fees.gas_price, 9)} Gwei` },
-    { key: "maximumFee", label: zh ? "手续费上限（原生币）" : "Maximum fee (native units)", children: formatNativeUnits((BigInt(tx.gas_limit) * BigInt(tx.fees.max_fee_per_gas || tx.fees.gas_price)).toString()) },
+    { key: "maximumFee", label: zh ? "手续费上限（原生币）" : "Maximum fee (native units)", children: formatNativeUnits((BigInt(tx.gas_limit) * BigInt(gasPrice)).toString()) },
+    { key: "fee", label: zh ? "最高单价" : "Maximum gas price", children: `${formatNativeUnits(gasPrice, 9)} Gwei` },
+    { key: "gas", label: "Gas limit · Nonce", children: `${tx.gas_limit} · ${tx.nonce}` },
+    intent.kind === "contract_call" && { key: "intent", label: zh ? "执行意图" : "Intent", wide: true, children: <Mono>{`${intent.function}(${intent.args.join(", ")})`}</Mono> },
     { key: "expiry", label: zh ? "计划有效期" : "Quote valid until", children: plan.valid_until_ms ? new Date(plan.valid_until_ms).toLocaleString(zh ? "zh-CN" : "en-US") : "—" },
-    { key: "intent", label: zh ? "执行意图" : "Intent", children: intent.kind === "contract_call" ? `${intent.function}(${intent.args.join(", ")})` : `${intent.to} · ${intent.amount}` },
   ];
-  return <Space orientation="vertical" style={{ width: "100%" }}>
-    <Alert showIcon type={operation.state === "succeeded" ? "success" : operation.state === "failed" ? "error" : "warning"} title={labels[operation.state] || operation.state} />
-    <Descriptions size="small" column={1} items={items} />
-    {operation.result?.value && <Typography.Text copyable>{operation.result.value}</Typography.Text>}
-    {(error || operation.error?.message) && <Alert type="error" title={error || operation.error.message} />}
-    {operation.state === "prepared" && plan.batch_request_id && <Alert type="info" title={zh ? "此子任务由固定批次统一授权，请查看父批次。" : "This child requires authorization through its frozen parent batch."} />}
-    {operation.state === "prepared" && !plan.batch_request_id && <Button danger type="primary" loading={busy} onClick={() => run(() => executeEvmWrite(operation))}>{zh ? "确认此计划并广播" : "Authorize this plan and broadcast"}</Button>}
-    {["submitted", "indeterminate"].includes(operation.state) && <Button loading={busy} onClick={() => run(() => reconcileEvmWrite(operation.id))}>{zh ? "核对链上回执" : "Check on-chain receipt"}</Button>}
-  </Space>;
+  return <div className="flex flex-col gap-4">
+    <StatusBanner
+      tone={operationStateTone(operation.state)}
+      title={labels[operation.state] || operation.state}
+      meta={`#${operation.id}`}
+      actions={<>
+        {canAuthorize && <Button danger type="primary" loading={busy} onClick={() => run(() => executeEvmWrite(operation))}>{zh ? "确认此计划并广播" : "Authorize this plan and broadcast"}</Button>}
+        {canReconcile && <Button loading={busy} onClick={() => run(() => reconcileEvmWrite(operation.id))}>{zh ? "核对链上回执" : "Check on-chain receipt"}</Button>}
+      </>}
+    />
+    {canAuthorize && <Hint tone="warning">{zh ? "确认后交易会签名并广播到链上，已广播的交易无法撤回。" : "Authorizing signs and broadcasts on-chain. Broadcast transactions cannot be recalled."}</Hint>}
+    {operation.state === "prepared" && plan.batch_request_id && <Hint>{zh ? "此子任务由固定批次统一授权，请查看父批次。" : "This child requires authorization through its frozen parent batch."}</Hint>}
+    {(error || operation.error?.message) && <Alert type="error" showIcon title={error || operation.error.message} />}
+    {operation.result?.value && <div className="flex min-w-0 items-center gap-2 rounded-md bg-muted px-3 py-2 text-xs">
+      <span className="shrink-0 text-muted-foreground">{zh ? "交易哈希" : "Tx hash"}</span>
+      <Typography.Text copyable className="min-w-0 break-all !font-mono !text-xs">{operation.result.value}</Typography.Text>
+    </div>}
+    <DataList items={items} />
+    <TechDetails summary={zh ? "连接信息" : "Connection"}>
+      <DataList items={[
+        { key: "rpc", label: "RPC", wide: true, children: <Mono>{plan.endpoint?.replace("__bk_session_credential__", "{credential}")}</Mono> },
+        { key: "chain", label: zh ? "网络 ID" : "Network ID", children: String(tx.chain_id) },
+      ]} />
+    </TechDetails>
+  </div>;
 }

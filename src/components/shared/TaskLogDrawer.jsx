@@ -1,16 +1,15 @@
 import React, { useState } from "react";
-import { Button, Drawer, Space, Table, Tabs, Tag, Typography } from "antd";
+import { Button, Drawer, Table, Tabs } from "antd";
 import { useTaskLog } from "../../state/TaskLogContext";
 import { useI18n } from "../../lib/i18n.jsx";
 import OperationCenter from "./OperationCenter.jsx";
+import { StateTag } from "../kit/workspace.jsx";
 
-const { Text } = Typography;
-
-const LEVEL_COLOR = {
-  info: "blue",
-  success: "green",
-  warning: "orange",
-  error: "red",
+const LEVEL_TONE = {
+  info: "info",
+  success: "success",
+  warning: "warning",
+  error: "danger",
 };
 
 function formatTime(value) {
@@ -30,20 +29,17 @@ export default function TaskLogDrawer({ open, onClose }) {
     <Drawer
       title={t("logs.title")}
       placement="right"
-      size={800}
+      size={820}
       open={open}
       onClose={onClose}
-      destroyOnClose={false}
-      extra={tab === "logs" &&
-        <Space>
-          <Button onClick={clearLogs}>{t("logs.clear")}</Button>
-        </Space>
-      }
+      destroyOnHidden={false}
+      styles={{ body: { paddingTop: 8 } }}
+      extra={tab === "logs" && <Button size="small" onClick={clearLogs}>{t("logs.clear")}</Button>}
     >
       <Tabs activeKey={tab} onChange={setTab} items={[
         { key: "operations", label: locale === "zh" ? "持久化任务" : "Durable tasks", children: <OperationCenter active={open && tab === "operations"} /> },
-        { key: "logs", label: locale === "zh" ? "界面日志" : "UI logs", children: <Space orientation="vertical" style={{ width: "100%" }}>
-        <Text type="secondary">{format("logs.summary", { count: logs.length })}</Text>
+        { key: "logs", label: locale === "zh" ? "界面日志" : "UI logs", children: <div className="flex flex-col gap-3">
+        <p className="m-0 text-xs text-muted-foreground">{format("logs.summary", { count: logs.length })}</p>
         <Table
           rowKey="id"
           dataSource={logs}
@@ -56,14 +52,14 @@ export default function TaskLogDrawer({ open, onClose }) {
               dataIndex: "createdAt",
               key: "createdAt",
               width: 180,
-              render: (value) => formatTime(value),
+              render: (value) => <span className="whitespace-nowrap text-xs text-muted-foreground">{formatTime(value)}</span>,
             },
             {
               title: t("logs.level"),
               dataIndex: "level",
               key: "level",
               width: 90,
-              render: (value) => <Tag color={LEVEL_COLOR[value] || "default"}>{value}</Tag>,
+              render: (value) => <StateTag tone={LEVEL_TONE[value] || "muted"}>{value}</StateTag>,
             },
             {
               title: t("logs.category"),
@@ -88,7 +84,7 @@ export default function TaskLogDrawer({ open, onClose }) {
               record.meta && Object.keys(record.meta).length > 0,
           }}
         />
-      </Space> },
+      </div> },
       ]} />
     </Drawer>
   );

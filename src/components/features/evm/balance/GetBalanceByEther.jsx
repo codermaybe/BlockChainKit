@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { Alert, Button, Card, Input, Space } from "antd";
+import { Alert, Button, Input } from "antd";
 import { useChainRpc } from "../../../../hooks/useChainRpc.js";
 import { useI18n } from "../../../../lib/i18n.jsx";
 import { startEvmDiagnostics, startAccountInspection, waitForOperation } from "../../../../native/client.js";
 import ChainRpcSelector from "../../../shared/ChainRpcSelector.jsx";
 import ReadBatchOperationPanel from "../../../shared/ReadBatchOperationPanel.jsx";
+import { Field, FormPanel, FormSection, ResultPanel, ToolLayout } from "../../../kit/workspace.jsx";
 
 export default function GetBalanceByEther() {
   const { locale }=useI18n();const zh=locale==="zh"; const chain=useChainRpc();
@@ -19,14 +20,29 @@ export default function GetBalanceByEther() {
     }catch(cause){if(!signal.aborted){setError(cause.message);if(checkOnly&&cause.operation)setProbe(cause.operation);}}
     finally{if(!signal.aborted)setBusy(false);}
   };
-  return <Card title={zh?"账户余额与交易次数":"Account balance and transaction count"}><Space orientation="vertical" style={{width:"100%"}}>
-    <Alert type="info" title={zh?"固定账户查询":"Frozen account queries"} description={zh?"余额与交易次数独立读取，不代表原子快照；完成或停止后的记录可在任务中心查看。":"Balance and transaction count are independent reads, not an atomic snapshot. Completed or stopped records remain available in the task center."}/>
-    <ChainRpcSelector {...chain} disabled={busy}/>
-    <Button disabled={busy} onClick={()=>query(true)}>{zh?"检测 RPC":"Check RPC"}</Button>
-    {probe&&<Alert type={probe.state==="succeeded"?"success":"info"} title={`#${probe.id} ${probe.state} ${probe.observed_chain_id??""}`} />}
-    <label htmlFor="account-address">{zh?"目标地址":"Target address"}</label><Input id="account-address" value={address} onChange={(event)=>setAddress(event.target.value)} disabled={busy} placeholder="0x..."/>
-    {error&&<Alert type="error" title={error}/>}
-    <Button type="primary" loading={busy} onClick={()=>query(false)}>{zh?"查询余额与交易次数":"Query balance and transaction count"}</Button>
-    {batch&&<ReadBatchOperationPanel key={batch.operation.id} batch={batch}/>}
-  </Space></Card>;
+  const probeOk=probe?.state==="succeeded";
+  return <ToolLayout
+    form={<FormPanel footer={<>
+      {error&&<Alert type="error" showIcon title={error}/>}
+      <div className="flex gap-2">
+        <Button disabled={busy} onClick={()=>query(true)}>{zh?"检测 RPC":"Check RPC"}</Button>
+        <Button type="primary" className="flex-1" loading={busy} onClick={()=>query(false)}>{zh?"查询余额与交易次数":"Query balance and transaction count"}</Button>
+      </div>
+      {probe&&<p className={`m-0 text-xs ${probeOk?"text-success":"text-muted-foreground"}`}>
+        {zh?"RPC 检测":"RPC check"} #{probe.id} · {probe.state}{probe.observed_chain_id!=null?` · chainId ${probe.observed_chain_id}`:""}
+      </p>}
+    </>}>
+      <FormSection title={zh?"网络":"Network"}>
+        <ChainRpcSelector {...chain} disabled={busy}/>
+      </FormSection>
+      <FormSection title={zh?"账户":"Account"}>
+        <Field label={zh?"目标地址":"Target address"} htmlFor="account-address">
+          <Input id="account-address" value={address} onChange={(event)=>setAddress(event.target.value)} onPressEnter={()=>!busy&&query(false)} disabled={busy} placeholder="0x..." className="font-mono"/>
+        </Field>
+      </FormSection>
+    </FormPanel>}
+    result={<ResultPanel title={zh?"查询结果":"Result"} empty={!batch} emptyText={zh?"余额与交易次数分别读取，不代表同一区块的快照。完成的记录可在任务中心查看。":"Balance and transaction count are read separately, not as one block snapshot. Records stay in the task center."}>
+      {batch&&<ReadBatchOperationPanel key={batch.operation.id} batch={batch}/>}
+    </ResultPanel>}
+  />;
 }

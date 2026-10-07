@@ -1,11 +1,8 @@
 import { useEffect, useRef, useMemo, useState } from "react";
 import {
   Alert,
-  Card,
   Input,
   Select,
-  Space,
-  Spin,
   Table,
   Typography,
   message,
@@ -19,8 +16,8 @@ import { useI18n } from "../../../../lib/i18n.jsx";
 import ConnectionCredentialControl from "../../../shared/ConnectionCredentialControl.jsx";
 import { getEvmChainByKey } from "../../../../config/chainRegistry.js";
 import ChainRpcSelector from "../../../shared/ChainRpcSelector.jsx";
-
-const { Title } = Typography;
+import { shortHash } from "../../../../utils/presentation.js";
+import { Field, ResultPanel } from "../../../kit/workspace.jsx";
 
 const LIMIT_OPTIONS = {
   all: { value: Infinity },
@@ -30,9 +27,9 @@ const LIMIT_OPTIONS = {
 
 const TEXT = {
   zh: {
-    title: "Explorer 交易历史查询",
-    infoTitle: "提示",
-    infoDescription: "Explorer 凭据仅在 Rust 会话中保存，重启后需重新绑定。每次最多查询 500 条。",
+    limitLabel: "返回条数",
+    credentialLabel: "Explorer API 凭据",
+    resultTitle: "交易记录",
     limitOptions: {
       all: "最多 500 条",
       ten: "最近十条",
@@ -59,13 +56,12 @@ const TEXT = {
     addressPlaceholder: "请输入以太坊地址 (0x...)",
     searchButton: "查询",
     loading: "查询中...",
-    empty: "暂无交易记录",
+    empty: "输入地址并查询后，交易记录显示在这里",
   },
   en: {
-    title: "Explorer Transaction History",
-    infoTitle: "Tip",
-    infoDescription:
-      "Explorer credentials live in the Rust session; bind again after restart. Each query is limited to 500 rows.",
+    limitLabel: "Rows",
+    credentialLabel: "Explorer API credential",
+    resultTitle: "Transactions",
     limitOptions: {
       all: "Up to 500",
       ten: "Latest 10",
@@ -92,7 +88,7 @@ const TEXT = {
     addressPlaceholder: "Enter an Ethereum address (0x...)",
     searchButton: "Search",
     loading: "Searching...",
-    empty: "No transaction records",
+    empty: "Search an address to list its transactions here",
   },
 };
 
@@ -127,40 +123,28 @@ export default function WalletTransactionHistory() {
   }, [chain.chainKey, chain.rpc]);
 
   const columns = useMemo(
-    () => [
-      {
-        title: text.columns.hash,
-        dataIndex: "hash",
-        key: "hash",
-        render: (text) =>
-          chain.chainKey && text ? `${text.slice(0, 6)}...${text.slice(-6)}` : text,
-      },
-      {
-        title: text.columns.time,
-        dataIndex: "timestamp",
-        key: "timestamp",
-      },
-      {
-        title: text.columns.from,
-        dataIndex: "from",
-        key: "from",
-        render: (text) => `${text.slice(0, 6)}...${text.slice(-6)}`,
-      },
-      {
-        title: text.columns.to,
-        dataIndex: "to",
-        key: "to",
-        render: (textValue) =>
-          textValue ? `${textValue.slice(0, 6)}...${textValue.slice(-6)}` : text.contractCreation,
-      },
-      {
-        title: `${locale === "zh" ? "金额" : "Amount"} (${chain.symbol})`,
-        dataIndex: "value",
-        key: "value",
-        render: (text) => formatNativeUnits(text, 18),
-      },
-    ],
-    [chain.chainKey, chain.symbol, locale, text]
+    () => {
+      const mono = (value) => <span title={value} className="font-mono text-xs">{shortHash(value, 6, 6)}</span>;
+      return [
+        { title: text.columns.hash, dataIndex: "hash", key: "hash", render: mono },
+        { title: text.columns.time, dataIndex: "timestamp", key: "timestamp", render: (value) => <span className="whitespace-nowrap text-xs">{value}</span> },
+        { title: text.columns.from, dataIndex: "from", key: "from", render: mono },
+        {
+          title: text.columns.to,
+          dataIndex: "to",
+          key: "to",
+          render: (value) => value ? mono(value) : <span className="text-xs text-muted-foreground">{text.contractCreation}</span>,
+        },
+        {
+          title: `${locale === "zh" ? "金额" : "Amount"} (${chain.symbol})`,
+          dataIndex: "value",
+          key: "value",
+          align: "right",
+          render: (value) => <span className="font-mono text-xs">{formatNativeUnits(value, 18)}</span>,
+        },
+      ];
+    },
+    [chain.symbol, locale, text]
   );
 
   const resolveLimit = () => {
@@ -229,46 +213,44 @@ export default function WalletTransactionHistory() {
   };
 
   return (
-    <div className="mx-auto w-full space-y-4">
-      <Title level={4} style={{ marginBottom: 0 }}>
-        {text.title}
-      </Title>
-      <Alert
-        title={text.infoTitle}
-        description={text.infoDescription}
-        type="info"
-        showIcon
-      />
-
-      <Card>
-        <Space orientation="vertical" size="middle" style={{ width: "100%" }}>
-          <ChainRpcSelector {...chain} disabled={isLoading} />
-
-          <div className="grid grid-cols-1 gap-3 xl:grid-cols-3">
-            <Select
-              value={transactionLimit}
-              onChange={(value) => setTransactionLimit(value)}
-              options={Object.keys(LIMIT_OPTIONS).map((key) => ({
-                value: key,
-                label: text.limitOptions[key],
-              }))}
-              disabled={isLoading}
-            />
-
-            {transactionLimit === "selfdefine" && (
-              <Input
-                placeholder={text.customLimitPlaceholder}
-                value={customLimit}
-                onChange={(e) => setCustomLimit(e.target.value)}
-                type="number"
-                min={1}
+    <div className="flex flex-col gap-5">
+      <section className="rounded-lg border border-border bg-card shadow-sm">
+        <div className="grid gap-4 px-5 py-4 @3xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+          {/* Explorer reads never touch the RPC endpoint, so only the chain is selectable. */}
+          <ChainRpcSelector {...chain} disabled={isLoading} showRpc={false} />
+          <Field label={text.limitLabel}>
+            <div className="flex gap-2">
+              <Select
+                className="min-w-0 flex-1"
+                value={transactionLimit}
+                onChange={(value) => setTransactionLimit(value)}
+                options={Object.keys(LIMIT_OPTIONS).map((key) => ({
+                  value: key,
+                  label: text.limitOptions[key],
+                }))}
                 disabled={isLoading}
               />
-            )}
-
+              {transactionLimit === "selfdefine" && (
+                <Input
+                  className="!w-28"
+                  placeholder={text.customLimitPlaceholder}
+                  value={customLimit}
+                  onChange={(e) => setCustomLimit(e.target.value)}
+                  type="number"
+                  min={1}
+                  max={500}
+                  disabled={isLoading}
+                />
+              )}
+            </div>
+          </Field>
+        </div>
+        <div className="border-t border-border px-5 py-4">
+          <Field label={text.credentialLabel}>
             <ConnectionCredentialControl key="explorer" family="explorer" endpoint={getEvmChainByKey(chain.chainKey).explorerApiBase || "https://api.etherscan.io/v2/api"} />
-          </div>
-
+          </Field>
+        </div>
+        <div className="flex flex-col gap-2 border-t border-border bg-muted/40 px-5 py-4">
           <Input.Search
             placeholder={text.addressPlaceholder}
             value={address}
@@ -276,24 +258,28 @@ export default function WalletTransactionHistory() {
             enterButton={text.searchButton}
             onSearch={fetchTransactions}
             disabled={isLoading}
+            loading={isLoading}
+            className="[&_input]:font-mono"
           />
-
           {errorMessage && <Alert type="error" title={errorMessage} showIcon />}
-          {operation && <Typography.Text type="secondary">{locale === "zh" ? "任务中心可查看" : "View in task center"}: #{operation.id}</Typography.Text>}
-          {isLoading ? (
-            <Spin tip={text.loading} style={{ display: "block", textAlign: "center" }} />
-          ) : (
-            <Table
-              columns={columns}
-              dataSource={transactions}
-              rowKey="hash"
-              pagination={{ pageSize: 6 }}
-              locale={{ emptyText: text.empty }}
-              scroll={{ x: "max-content" }}
-            />
-          )}
-        </Space>
-      </Card>
+        </div>
+      </section>
+
+      <ResultPanel
+        title={transactions.length ? `${text.resultTitle} · ${transactions.length}` : text.resultTitle}
+        extra={operation && <Typography.Text type="secondary" className="!text-xs">{locale === "zh" ? "任务中心可查看" : "View in task center"}: #{operation.id}</Typography.Text>}
+      >
+        <Table
+          columns={columns}
+          dataSource={transactions}
+          rowKey="hash"
+          size="small"
+          loading={isLoading}
+          pagination={{ pageSize: 10, hideOnSinglePage: true, size: "small" }}
+          locale={{ emptyText: isLoading ? text.loading : text.empty }}
+          scroll={{ x: "max-content" }}
+        />
+      </ResultPanel>
     </div>
   );
 }

@@ -1,12 +1,13 @@
-import React from "react";
-import { Select, Typography } from "antd";
+import React, { useState } from "react";
+import { Select } from "antd";
 import { useI18n } from "../../lib/i18n.jsx";
+import { Field } from "../kit/workspace.jsx";
 
 import PublicRpcEditor from "./PublicRpcEditor.jsx";
 import ConnectionCredentialControl from "./ConnectionCredentialControl.jsx";
 
-const { Text } = Typography;
-
+// Chain select plus a read-only RPC line; the endpoint editor only opens on demand.
+// Explorer-only tools pass showRpc={false} because they never use the RPC endpoint.
 export default function ChainRpcSelector({
   chainKey,
   rpc,
@@ -15,28 +16,51 @@ export default function ChainRpcSelector({
   onChangeRpc,
   disabled = false,
   chainLabel,
-  rpcLabel,
   family = "evm_rpc",
+  showRpc = true,
 }) {
   const { t } = useI18n();
+  const [editing, setEditing] = useState(false);
 
   return (
-    <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
-      <div className="space-y-2">
-        <Text strong>{chainLabel || t("chainRpc.chain")}</Text>
+    <div className="flex flex-col gap-2">
+      <Field label={chainLabel || t("chainRpc.chain")}>
         <Select
           style={{ width: "100%" }}
           options={chainOptions}
           value={chainKey}
-          onChange={onChangeChain}
+          onChange={(value) => { setEditing(false); onChangeChain(value); }}
           disabled={disabled}
+          aria-label={chainLabel || t("chainRpc.chain")}
         />
-      </div>
-      <div className="space-y-2 lg:col-span-2">
-        <Text strong>{rpcLabel || t("chainRpc.rpc")}</Text>
-        <PublicRpcEditor key={`${chainKey}:${rpc}`} family={family} value={rpc} onSave={onChangeRpc} placeholder={t("chainRpc.placeholder")} disabled={disabled} />
-        {rpc?.includes("{credential}") && <ConnectionCredentialControl key={`credential:${rpc}`} family={family} endpoint={rpc} />}
-      </div>
+      </Field>
+      {showRpc ? (
+        <>
+          <div className="flex min-w-0 items-center gap-2 text-xs">
+            <span className="shrink-0 text-muted-foreground">RPC</span>
+            <span title={rpc} className="min-w-0 flex-1 truncate font-mono text-foreground/80">{rpc || t("chainRpc.placeholder")}</span>
+            <button
+              type="button"
+              disabled={disabled}
+              onClick={() => setEditing((open) => !open)}
+              className="shrink-0 font-medium text-primary hover:underline disabled:pointer-events-none disabled:opacity-50"
+            >
+              {editing ? t("chainRpc.cancel") : t("chainRpc.edit")}
+            </button>
+          </div>
+          {editing ? (
+            <PublicRpcEditor
+              key={`${chainKey}:${rpc}`}
+              family={family}
+              value={rpc}
+              onSave={(value) => { setEditing(false); onChangeRpc(value); }}
+              placeholder={t("chainRpc.placeholder")}
+              disabled={disabled}
+            />
+          ) : null}
+          {rpc?.includes("{credential}") && <ConnectionCredentialControl key={`credential:${rpc}`} family={family} endpoint={rpc} />}
+        </>
+      ) : null}
     </div>
   );
 }

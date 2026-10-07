@@ -7,10 +7,13 @@ import {
 
 import EthersTab from "../container/EvmContain/EthersTab.jsx";
 import EtherTokenTab from "../container/EvmContain/EtherTokenTab.jsx";
-import EvmOperationsTab from "../container/EvmContain/EvmOperationsTab.jsx";
-import WalletAdvancedTab from "../container/EvmContain/WalletAdvancedTab.jsx";
 import SolanaTab from "../container/SolanaContain/SolanaTab.jsx";
 import BatchToolTab from "../container/BatchContain/BatchToolTab.jsx";
+import WalletTransfer from "../components/features/evm/wallet/WalletTransfer.jsx";
+import EthereumBasicData from "../components/features/evm/wallet/EthereumBasicData.jsx";
+import ContractEventListener from "../components/features/evm/advanced/ContractEventListener.jsx";
+import WalletTransactionHistory from "../components/features/evm/advanced/WalletTransactionHistory.jsx";
+import UnitConverter from "../components/features/evm/tools/UnitConverter.jsx";
 
 export const DEFAULT_ACTIVE_KEY = "eth-balance";
 export const DEFAULT_OPEN_KEYS = ["ethereum", "efficiency"];
@@ -33,8 +36,10 @@ const TOOL_SECTIONS = [
         key: "group3",
         label: "交易与观察",
         tools: [
-          { key: "evm-operations", label: "转账与链数据", component: EvmOperationsTab },
-          { key: "evm-observations", label: "历史与事件", component: WalletAdvancedTab },
+          { key: "evm-transfer", label: "转账", component: WalletTransfer },
+          { key: "evm-chain-data", label: "链数据", component: EthereumBasicData },
+          { key: "evm-events", label: "事件监听", component: ContractEventListener },
+          { key: "evm-history", label: "交易历史", component: WalletTransactionHistory },
         ],
       },
     ],
@@ -49,7 +54,10 @@ const TOOL_SECTIONS = [
     key: "efficiency",
     label: "效率工具",
     icon: ThunderboltOutlined,
-    tools: [{ key: "batch-suite", label: "批量任务工作台", component: BatchToolTab }],
+    tools: [
+      { key: "batch-suite", label: "批量任务工作台", component: BatchToolTab },
+      { key: "unit-converter", label: "单位换算", component: UnitConverter },
+    ],
   },
 ];
 

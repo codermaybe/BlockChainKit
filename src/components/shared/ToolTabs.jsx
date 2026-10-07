@@ -10,9 +10,9 @@ export default function ToolTabs({
   centered = false,
 }) {
   return (
-    <div className="space-y-2">
+    <div className="flex flex-col gap-1">
       {description && (
-        <p className="m-0 px-1 text-sm text-muted-foreground">{description}</p>
+        <p className="m-0 text-sm text-muted-foreground">{description}</p>
       )}
       <Tabs
         destroyOnHidden
@@ -21,7 +21,7 @@ export default function ToolTabs({
         defaultActiveKey={defaultActiveKey}
         items={items || []}
         centered={centered}
-        className="tool-tabs-shell [&_.ant-tabs-tab]:px-3 [&_.ant-tabs-tab]:py-2"
+        className="tool-tabs-shell"
       />
     </div>
   );

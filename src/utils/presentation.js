@@ -40,3 +40,17 @@ export function operationStateLabel(state, locale) {
   };
   return labels[state]?.[locale === "zh" ? 0 : 1] || state;
 }
+
+// Visual tone for a Native state; prepared/indeterminate need the user's attention.
+export function operationStateTone(state) {
+  if (state === "succeeded") return "success";
+  if (["failed", "interrupted"].includes(state)) return "danger";
+  if (["prepared", "indeterminate", "dormant"].includes(state)) return "warning";
+  if (state === "cancelled") return "muted";
+  return "info";
+}
+
+export function shortHash(value, head = 8, tail = 6) {
+  if (!value || value.length <= head + tail + 3) return value;
+  return `${value.slice(0, head)}…${value.slice(-tail)}`;
+}

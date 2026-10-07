@@ -12,10 +12,11 @@ export function ThemeToggle() {
     <button
       type="button"
       aria-label={t("theme.toggle")}
+      title={t("theme.toggle")}
       onClick={toggleTheme}
       className={cn(
-        "flex size-9 items-center justify-center rounded-lg border border-border bg-card text-muted-foreground",
-        "transition-colors hover:border-primary/40 hover:text-primary"
+        "flex size-8 items-center justify-center rounded-md border border-border bg-card text-muted-foreground",
+        "transition-colors hover:border-primary/40 hover:text-foreground"
       )}
     >
       {isDark ? <Sun className="size-4" /> : <Moon className="size-4" />}

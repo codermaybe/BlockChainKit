@@ -1,4 +1,4 @@
-import { Input, Button, Card, Space, Typography, message, Alert } from "antd";
+import { Input, Button, Typography, message, Alert } from "antd";
 import { useEffect, useRef, useState } from "react";
 import { formatNativeUnits } from "../../../../native/client.js";
 import { LOG_CATEGORY } from "../../../../config/categories.js";
@@ -9,8 +9,7 @@ import { useTaskLog } from "../../../../state/TaskLogContext";
 import ConnectionCredentialControl from "../../../shared/ConnectionCredentialControl.jsx";
 import { getEvmChainByKey } from "../../../../config/chainRegistry.js";
 import ChainRpcSelector from "../../../shared/ChainRpcSelector.jsx";
-
-const { Text } = Typography;
+import { Field, FormPanel, FormSection, ResultPanel, StatValue, ToolLayout } from "../../../kit/workspace.jsx";
 
 const TEXT = {
   zh: {
@@ -20,11 +19,13 @@ const TEXT = {
     logFailed: "浏览器 API 余额查询异常",
     getSuccess: "获取成功",
     getFailed: "获取失败",
-    title: "浏览器 API 查询余额",
-    globalApiKey: "会话 API 凭据",
+    network: "网络",
+    globalApiKey: "Explorer API 凭据",
     walletAddress: "钱包地址",
     startQuery: "开始查询",
     result: "查询结果",
+    balance: "余额",
+    empty: "通过 Explorer API 读取余额，不使用 RPC 节点。需先在本次会话绑定 API 凭据。",
   },
   en: {
     invalidWalletAddress: "Enter a valid wallet address",
@@ -33,11 +34,13 @@ const TEXT = {
     logFailed: "Explorer API balance query failed",
     getSuccess: "Fetched successfully",
     getFailed: "Fetch failed",
-    title: "Explorer API Balance Query",
-    globalApiKey: "Session API credential",
+    network: "Network",
+    globalApiKey: "Explorer API credential",
     walletAddress: "Wallet Address",
     startQuery: "Start Query",
     result: "Query Result",
+    balance: "Balance",
+    empty: "Reads balance through the explorer API without an RPC node. Bind an API credential for this session first.",
   },
 };
 
@@ -50,11 +53,11 @@ export default function GetBalanceByEtherscanApi() {
   const [errorMessage, setErrorMessage] = useState("");
   const [operation, setOperation] = useState(null);
   const [walletAddress, setWalletAddress] = useState("");
-  const [result, setResult] = useState("");
+  const [result, setResult] = useState(null);
   const [loading, setLoading] = useState(false);
   useEffect(() => {
     const controller = new AbortController(); view.current = controller;
-    setResult(""); setErrorMessage(""); setOperation(null); setLoading(false);
+    setResult(null); setErrorMessage(""); setOperation(null); setLoading(false);
     return () => controller.abort();
   }, [chain.chainKey, chain.rpc]);
 
@@ -62,7 +65,7 @@ export default function GetBalanceByEtherscanApi() {
   const getResult = async () => {
     const signal = view.current.signal;
     setLoading(true);
-    setResult(""); setErrorMessage(""); setOperation(null);
+    setResult(null); setErrorMessage(""); setOperation(null);
     addLog({
       level: "info",
       category: LOG_CATEGORY.ETHERSCAN_BALANCE,
@@ -79,8 +82,7 @@ export default function GetBalanceByEtherscanApi() {
       });
       if (signal.aborted) return;
       const value = formatNativeUnits(data.result, 18);
-      const output = `${value} ${data.chain.symbol}`;
-      setResult(output);
+      setResult({ value, symbol: data.chain.symbol, address: walletAddress });
       addLog({
         level: "success",
         category: LOG_CATEGORY.ETHERSCAN_BALANCE,
@@ -103,35 +105,40 @@ export default function GetBalanceByEtherscanApi() {
     }
   };
 
+  const taskRef = operation && <Typography.Text type="secondary" className="!text-xs">{locale === "zh" ? "任务中心可查看" : "View in task center"}: #{operation.id}</Typography.Text>;
   return (
-    <Card title={text.title}>
-      <Space orientation="vertical" size="middle" style={{ width: "100%" }}>
-        <ChainRpcSelector {...chain} disabled={loading} />
-
-        <div className="space-y-2">
-          <Text strong>{text.globalApiKey}</Text>
-          <ConnectionCredentialControl key="explorer" family="explorer" endpoint={getEvmChainByKey(chain.chainKey).explorerApiBase || "https://api.etherscan.io/v2/api"} />
-        </div>
-
-        <div className="space-y-2">
-          <Text strong>{text.walletAddress}</Text>
-          <Input
-            disabled={loading}
-            placeholder="0x..."
-            value={walletAddress}
-            onChange={(e) => setWalletAddress(e.target.value)}
-          />
-        </div>
-
+    <ToolLayout
+      form={<FormPanel footer={<>
         {errorMessage && <Alert type="error" title={errorMessage} showIcon />}
-        {operation && <Typography.Text type="secondary">{locale === "zh" ? "任务中心可查看" : "View in task center"}: #{operation.id}</Typography.Text>}
-        <Space wrap>
-          <Button type="primary" onClick={getResult} loading={loading}>
-            {text.startQuery}
-          </Button>
-          <Text>{text.result}: {result || "-"}</Text>
-        </Space>
-      </Space>
-    </Card>
+        <Button type="primary" block onClick={getResult} loading={loading}>{text.startQuery}</Button>
+      </>}>
+        <FormSection title={text.network}>
+          {/* Explorer reads never touch the RPC endpoint, so it is hidden here. */}
+          <ChainRpcSelector {...chain} disabled={loading} showRpc={false} />
+        </FormSection>
+        <FormSection title={text.globalApiKey}>
+          <ConnectionCredentialControl key="explorer" family="explorer" endpoint={getEvmChainByKey(chain.chainKey).explorerApiBase || "https://api.etherscan.io/v2/api"} />
+        </FormSection>
+        <FormSection title={text.walletAddress}>
+          <Field>
+            <Input
+              aria-label={text.walletAddress}
+              disabled={loading}
+              placeholder="0x..."
+              value={walletAddress}
+              onChange={(e) => setWalletAddress(e.target.value)}
+              onPressEnter={() => !loading && getResult()}
+              className="font-mono"
+            />
+          </Field>
+        </FormSection>
+      </FormPanel>}
+      result={<ResultPanel title={text.result} extra={taskRef} empty={!result} emptyText={text.empty}>
+        {result && <div className="flex flex-col gap-3">
+          <StatValue label={text.balance} value={result.value} unit={result.symbol} />
+          <p className="m-0 break-all font-mono text-xs text-muted-foreground">{result.address}</p>
+        </div>}
+      </ResultPanel>}
+    />
   );
 }

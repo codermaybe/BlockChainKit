@@ -6,7 +6,7 @@ import Topbar from "./Topbar.jsx";
 import GlobalSettingsDrawer from "../shared/GlobalSettingsDrawer.jsx";
 import TaskLogDrawer from "../shared/TaskLogDrawer.jsx";
 import { getEvmChainByKey } from "../../config/chainRegistry.js";
-import { DEFAULT_SHELL_KEY, getShellContent, getShellItem } from "../../config/shellNavigation.jsx";
+import { DEFAULT_SHELL_KEY, getShellContent, getShellGroup, getShellItem } from "../../config/shellNavigation.jsx";
 import { useAppSettings } from "../../state/AppSettingsContext.jsx";
 import { useTaskLog } from "../../state/TaskLogContext.jsx";
 import { useI18n } from "../../lib/i18n.jsx";
@@ -21,41 +21,38 @@ export default function AppShell() {
   const [logsOpen, setLogsOpen] = useState(false);
 
   const current = getShellItem(active);
+  const group = getShellGroup(active);
   const networkName = getEvmChainByKey(settings.preferredEvmChainKey || settings.preferredChainKey).name;
 
   const selectPanel = (id) => {
-    if (id === "logs") {
-      setLogsOpen(true);
-      setMenuOpen(false);
-      return;
-    }
-    if (id === "settings" || id === "networks") {
-      setSettingsOpen(true);
-      setMenuOpen(false);
-      return;
-    }
-    setActive(id);
     setMenuOpen(false);
+    if (id === "logs") return setLogsOpen(true);
+    if (id === "settings") return setSettingsOpen(true);
+    setActive(id);
   };
 
   function renderPanel() {
-    if (active === "dashboard") return <DashboardPanel onSelect={selectPanel} />;
+    if (active === "dashboard") return <DashboardPanel onSelect={selectPanel} networkName={networkName} />;
 
     const content = getShellContent(active);
-    return content || <Result status="404" title={t("ph.ready")} />;
+    if (!content) return <Result status="404" title={t("ph.ready")} />;
+    return (
+      <>
+        <div className="mb-4">
+          <h1 className="m-0 text-lg font-semibold tracking-tight text-foreground">{t(current.labelKey)}</h1>
+          {current.descKey ? <p className="m-0 mt-1 text-sm text-muted-foreground">{t(current.descKey)}</p> : null}
+        </div>
+        {content}
+      </>
+    );
   }
 
   return (
     <div className="flex h-screen overflow-hidden bg-background text-foreground">
-      <Sidebar
-        active={active}
-        onSelect={selectPanel}
-        open={menuOpen}
-        onClose={() => setMenuOpen(false)}
-        networkName={networkName}
-      />
+      <Sidebar active={active} onSelect={selectPanel} open={menuOpen} onClose={() => setMenuOpen(false)} />
       <div className="flex min-w-0 flex-1 flex-col">
         <Topbar
+          group={active === "dashboard" ? null : group && t(group.labelKey)}
           title={current?.labelKey ? t(current.labelKey) : t("nav.dashboard")}
           networkName={networkName}
           errorCount={errorCount}
@@ -63,8 +60,8 @@ export default function AppShell() {
           onLogs={() => setLogsOpen(true)}
           onSettings={() => setSettingsOpen(true)}
         />
-        <main className="min-h-0 flex-1 overflow-y-auto p-4 lg:p-6">
-          <div key={active} className="animate-shell-in">
+        <main className="min-h-0 flex-1 overflow-y-auto">
+          <div key={active} className="animate-shell-in @container mx-auto w-full max-w-[1480px] px-4 py-5 lg:px-6">
             {renderPanel()}
           </div>
         </main>

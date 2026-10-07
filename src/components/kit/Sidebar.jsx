@@ -1,11 +1,10 @@
 import React from "react";
 import { Hexagon, X } from "lucide-react";
-import { Badge } from "./primitives.jsx";
 import { shellGroups } from "../../config/shellNavigation.jsx";
 import { cn } from "./primitives.jsx";
 import { useI18n } from "../../lib/i18n.jsx";
 
-export default function Sidebar({ active, onSelect, open, onClose, networkName }) {
+export default function Sidebar({ active, onSelect, open, onClose }) {
   const { t } = useI18n();
 
   return (
@@ -14,39 +13,39 @@ export default function Sidebar({ active, onSelect, open, onClose, networkName }
         <button
           aria-label={t("top.sidebarToggle")}
           onClick={onClose}
-          className="fixed inset-0 z-30 bg-background/70 backdrop-blur-sm lg:hidden"
+          className="fixed inset-0 z-30 bg-background/70 backdrop-blur-sm md:hidden"
         />
       ) : null}
 
       <aside
         className={cn(
-          "fixed inset-y-0 left-0 z-40 flex w-64 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground",
-          "transition-transform duration-200 lg:static lg:translate-x-0",
+          "fixed inset-y-0 left-0 z-40 flex w-56 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground",
+          "transition-transform duration-200 md:static md:translate-x-0",
           open ? "translate-x-0" : "-translate-x-full"
         )}
       >
-        <div className="flex h-16 items-center justify-between gap-2 border-b border-sidebar-border px-5">
-          <div className="flex items-center gap-2.5">
-            <span className="glow-ring flex size-8 items-center justify-center rounded-lg bg-primary text-primary-foreground">
-              <Hexagon className="size-4.5" />
+        <div className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-sidebar-border px-4">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-primary text-primary-foreground">
+              <Hexagon className="size-4" />
             </span>
-            <div className="leading-tight">
-              <p className="text-sm font-semibold tracking-tight">BlockchainKit</p>
-              <p className="font-mono text-[10px] text-muted-foreground">{t("brand.subtitle")}</p>
+            <div className="min-w-0 leading-tight">
+              <p className="m-0 truncate text-sm font-semibold tracking-tight">BlockchainKit</p>
+              <p className="m-0 truncate text-[11px] text-muted-foreground">{t("brand.subtitle")}</p>
             </div>
           </div>
-          <button aria-label={t("top.sidebarToggle")} onClick={onClose} className="text-muted-foreground hover:text-foreground lg:hidden">
+          <button aria-label={t("top.sidebarToggle")} onClick={onClose} className="text-muted-foreground hover:text-foreground md:hidden">
             <X className="size-4" />
           </button>
         </div>
 
-        <nav className="flex-1 overflow-y-auto px-3 py-4">
+        <nav className="flex-1 overflow-y-auto px-2.5 py-3" aria-label="Main">
           {shellGroups.map((group) => (
-            <div key={group.id} className="mb-5">
-              <p className="px-2 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground/70">
+            <div key={group.id} className="mb-4 last:mb-0">
+              <p className="m-0 px-2.5 pb-1 text-[11px] font-medium text-muted-foreground/80">
                 {t(group.labelKey)}
               </p>
-              <ul className="flex flex-col gap-0.5">
+              <ul className="m-0 flex list-none flex-col gap-px p-0">
                 {group.items.map((item) => {
                   const Icon = item.icon;
                   const isActive = active === item.id;
@@ -54,24 +53,17 @@ export default function Sidebar({ active, onSelect, open, onClose, networkName }
                     <li key={item.id}>
                       <button
                         onClick={() => onSelect(item.id)}
+                        aria-current={isActive ? "page" : undefined}
                         className={cn(
-                          "group flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm transition-colors",
+                          "relative flex h-8 w-full items-center gap-2.5 rounded-md px-2.5 text-[13px] transition-colors",
                           isActive
                             ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
-                            : "text-muted-foreground hover:bg-sidebar-accent/50 hover:text-sidebar-foreground"
+                            : "text-muted-foreground hover:bg-sidebar-accent/60 hover:text-sidebar-foreground"
                         )}
                       >
-                        <span
-                          className={cn(
-                            "flex size-4 items-center justify-center",
-                            isActive ? "text-primary" : "text-muted-foreground group-hover:text-foreground"
-                          )}
-                        >
-                          <Icon className="size-4" />
-                        </span>
+                        {isActive ? <span className="absolute inset-y-1.5 left-0 w-0.5 rounded-full bg-primary" aria-hidden /> : null}
+                        <Icon className={cn("size-4 shrink-0", isActive ? "text-primary" : "")} aria-hidden />
                         <span className="flex-1 truncate text-left">{t(item.labelKey)}</span>
-                        {item.badgeKey ? <Badge tone="primary">{t(item.badgeKey)}</Badge> : null}
-                        {isActive ? <span className="h-4 w-0.5 rounded-full bg-primary" /> : null}
                       </button>
                     </li>
                   );
@@ -80,16 +72,6 @@ export default function Sidebar({ active, onSelect, open, onClose, networkName }
             </div>
           ))}
         </nav>
-
-        <div className="border-t border-sidebar-border p-3">
-          <div className="rounded-lg border border-sidebar-border bg-card/50 px-3 py-2.5">
-            <p className="text-[11px] text-muted-foreground">{t("top.network")}</p>
-            <div className="mt-1 flex min-w-0 items-center gap-2">
-              <span className="size-2 shrink-0 rounded-full bg-success" />
-              <span className="truncate font-mono text-xs text-foreground">{networkName}</span>
-            </div>
-          </div>
-        </div>
       </aside>
     </>
   );

@@ -1,8 +1,6 @@
 import React from "react";
-import { Alert, Button, Input, Space, Typography, message } from "antd";
+import { Alert, Input, message } from "antd";
 import { useI18n } from "../../lib/i18n.jsx";
-
-const { Text } = Typography;
 
 function maskValue(value) {
   if (!value) return "";
@@ -10,6 +8,7 @@ function maskValue(value) {
   return `${value.slice(0, 6)}...${value.slice(-6)}`;
 }
 
+// Label row carries show/copy/clear as text actions so the field stays one line tall.
 export default function SensitiveField({
   label,
   value = "",
@@ -22,6 +21,7 @@ export default function SensitiveField({
   readOnly = false,
   disabled = false,
   showWarning = true,
+  hint,
 }) {
   const { t } = useI18n();
   const displayValue = revealed ? value : maskValue(value);
@@ -47,40 +47,36 @@ export default function SensitiveField({
     disabled,
     "aria-label": label || t("sensitive.label"),
     autoComplete: "off",
+    spellCheck: false,
   };
+  const actionsDisabled = disabled || !value;
+  const action = "font-medium text-muted-foreground hover:text-foreground disabled:pointer-events-none disabled:opacity-40";
 
   return (
-    <Space orientation="vertical" size={8} style={{ width: "100%" }}>
-      {showWarning && (
-        <Alert
-          type="warning"
-          showIcon
-          title={t("sensitive.warning")}
-        />
-      )}
-      <div className="space-y-2">
-        <Text strong>{label || t("sensitive.label")}</Text>
-        {multiline ? (
-          <Input.TextArea {...inputProps} rows={4} />
-        ) : readOnly ? (
-          <Input {...inputProps} />
-        ) : revealed ? (
-          <Input {...inputProps} />
-        ) : (
-          <Input.Password {...inputProps} visibilityToggle={false} />
-        )}
+    <div className="flex flex-col gap-1.5">
+      {showWarning && <Alert type="warning" showIcon title={t("sensitive.warning")} />}
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[13px] font-medium text-foreground">{label || t("sensitive.label")}</span>
+        <span className="flex items-center gap-3 text-xs">
+          <button type="button" className={action} onClick={toggleReveal} disabled={actionsDisabled}>
+            {revealed ? t("action.hide") : t("action.show")}
+          </button>
+          <button type="button" className={action} onClick={handleCopy} disabled={actionsDisabled}>
+            {t("action.copy")}
+          </button>
+          <button type="button" className={`${action} hover:!text-destructive`} onClick={clear} disabled={actionsDisabled}>
+            {t("action.clear")}
+          </button>
+        </span>
       </div>
-      <Space wrap>
-        <Button size="small" onClick={toggleReveal} disabled={disabled || !value}>
-          {revealed ? t("action.hide") : t("action.show")}
-        </Button>
-        <Button size="small" onClick={handleCopy} disabled={disabled || !value}>
-          {t("action.copy")}
-        </Button>
-        <Button size="small" danger onClick={clear} disabled={disabled || !value}>
-          {t("action.clear")}
-        </Button>
-      </Space>
-    </Space>
+      {multiline ? (
+        <Input.TextArea {...inputProps} rows={4} />
+      ) : readOnly || revealed ? (
+        <Input {...inputProps} />
+      ) : (
+        <Input.Password {...inputProps} visibilityToggle={false} />
+      )}
+      {hint ? <p className="m-0 text-xs leading-relaxed text-muted-foreground">{hint}</p> : null}
+    </div>
   );
 }

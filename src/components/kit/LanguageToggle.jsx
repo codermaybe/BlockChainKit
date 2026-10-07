@@ -10,14 +10,15 @@ export function LanguageToggle() {
     <button
       type="button"
       aria-label={t("lang.label")}
+      title={t("lang.label")}
       onClick={() => setLocale(locale === "zh" ? "en" : "zh")}
       className={cn(
-        "flex h-9 items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 text-muted-foreground",
-        "transition-colors hover:border-primary/40 hover:text-primary"
+        "flex h-8 items-center gap-1 rounded-md border border-border bg-card px-2 text-muted-foreground",
+        "transition-colors hover:border-primary/40 hover:text-foreground"
       )}
     >
-      <Languages className="size-4" />
-      <span className="font-mono text-xs font-medium">{locale === "zh" ? "中" : "EN"}</span>
+      <Languages className="size-3.5" />
+      <span className="text-xs font-medium">{locale === "zh" ? "中" : "EN"}</span>
     </button>
   );
 }

@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { Alert, Button, Descriptions, Space, Table, Typography } from "antd";
+import { Alert, Button, Table } from "antd";
 import { cancelOperation, getEvmObservation, resumeEvmObservation, watchEvmObservation } from "../../native/client.js";
 import { useI18n } from "../../lib/i18n.jsx";
+import { operationStateTone, shortHash } from "../../utils/presentation.js";
+import { DataList, Hint, Mono, StatusBanner } from "../kit/workspace.jsx";
 
 export default function ObservationOperationPanel({ observation, active = true, onContinuation }) {
   const { locale } = useI18n();
@@ -45,27 +47,30 @@ export default function ObservationOperationPanel({ observation, active = true, 
   const resumable = operation.state === "dormant" && checkpoint.polls_used < plan.max_polls && checkpoint.logs.length < plan.max_events && !["reorganization","record_limit","event_limit"].includes(checkpoint.stop_reason);
   const labels = zh ? {prepared:"观察计划已记录",running:"正在按预算观察事件",cancel_requested:"正在暂停观察",dormant:"观察已休眠，游标已保存",succeeded:"观察窗口已结束"} : {prepared:"Observation recorded",running:"Observing within budget",cancel_requested:"Pausing observation",dormant:"Dormant; checkpoint saved",succeeded:"Observation window ended"};
   const reasons = zh ? {paused:"已暂停",capacity:"执行容量暂时不足",read_error:"读取失败，可在剩余预算内继续",budget_exhausted:"观察预算已用完",reorganization:"区块发生重组，请创建新的观察范围",event_limit:"事件超出预算，请缩小新任务范围",record_limit:"记录超出大小限制，请缩小新任务范围"} : {paused:"Paused",capacity:"Execution capacity unavailable",read_error:"Read failed; may resume within remaining budget",budget_exhausted:"Observation budget exhausted",reorganization:"Block reorganization detected; create a new observation range",event_limit:"Event budget exceeded; narrow a new observation range",record_limit:"Record size exceeded; narrow a new observation range"};
-  return <Space orientation="vertical" style={{width:"100%"}}>
-    <Alert showIcon type={operation.state === "dormant" ? "warning" : "info"} title={labels[operation.state] || operation.state} />
-    <Typography.Text type="secondary">{zh ? "使用串行 HTTP 轮询。关闭页面不暂停任务；重启后保持休眠，点击继续后创建关联的新任务，继承游标和剩余预算。事件可能受链重组影响。" : "Sequential HTTP polling. Closing this view keeps the bounded task running. After restart it stays dormant. Continuing creates a linked task with its cursor and remaining budget. Events may be affected by chain reorganizations."}</Typography.Text>
-    <Descriptions column={1} size="small" items={[
-      {key:"id",label:zh ? "观察 ID" : "Observation ID",children:id},
-      {key:"address",label:zh ? "合约" : "Contract",children:plan.address},
+  // "prepared" is a normal starting state for observations, not an authorization prompt.
+  const tone = operation.state === "prepared" ? "info" : operationStateTone(operation.state);
+  return <div className="flex flex-col gap-4">
+    <StatusBanner
+      tone={tone}
+      title={labels[operation.state] || operation.state}
+      meta={zh ? `#${id} · 轮询 ${checkpoint.polls_used} / ${plan.max_polls} · 事件 ${checkpoint.logs.length} / ${plan.max_events}` : `#${id} · polls ${checkpoint.polls_used} / ${plan.max_polls} · events ${checkpoint.logs.length} / ${plan.max_events}`}
+      actions={<>
+        {["prepared","running","cancel_requested"].includes(operation.state) && <Button loading={busy} onClick={() => action(false)}>{zh ? "暂停观察" : "Pause observation"}</Button>}
+        {resumable && <Button type="primary" loading={busy} onClick={() => action(true)}>{zh ? "继续观察" : "Resume observation"}</Button>}
+      </>}
+    />
+    {(error || checkpoint.last_error) && <Alert type="error" showIcon title={error || checkpoint.last_error.message} description={checkpoint.last_error ? JSON.stringify(checkpoint.last_error) : null} />}
+    <DataList items={[
+      {key:"address",label:zh ? "合约" : "Contract",wide:true,children:<Mono>{plan.address}</Mono>},
       {key:"cursor",label:zh ? "下次读取区块" : "Next block",children:checkpoint.next_block || (zh ? "首次读取时定位最新区块" : "Anchors at first observed tip")},
-      {key:"budget",label:zh ? "轮询预算" : "Poll budget",children:`${checkpoint.polls_used} / ${plan.max_polls}`},
-      {key:"events",label:zh ? "事件预算" : "Event budget",children:`${checkpoint.logs.length} / ${plan.max_events}`},
       {key:"reason",label:zh ? "停止原因" : "Stop reason",children:reasons[checkpoint.stop_reason] || checkpoint.stop_reason || "—"},
     ]} />
-    {(error || checkpoint.last_error) && <Alert type="error" title={error || checkpoint.last_error.message} description={checkpoint.last_error ? JSON.stringify(checkpoint.last_error) : null} />}
-    <Space>
-      {["prepared","running","cancel_requested"].includes(operation.state) && <Button loading={busy} onClick={() => action(false)}>{zh ? "暂停观察" : "Pause observation"}</Button>}
-      {resumable && <Button loading={busy} onClick={() => action(true)}>{zh ? "继续观察" : "Resume observation"}</Button>}
-    </Space>
-    <Table rowKey="id" size="small" dataSource={checkpoint.logs} pagination={{pageSize:10}} scroll={{x:"max-content"}} columns={[
+    <Table rowKey="id" size="small" dataSource={checkpoint.logs} pagination={{pageSize:10,hideOnSinglePage:true,size:"small"}} scroll={{x:"max-content"}} locale={{emptyText:zh ? "暂未观察到事件" : "No events observed yet"}} columns={[
       {title:zh ? "区块" : "Block",dataIndex:"block_number"},
-      {title:zh ? "事件" : "Event",dataIndex:"signature"},
-      {title:zh ? "参数" : "Arguments",dataIndex:"args",render:(args) => JSON.stringify(args)},
-      {title:zh ? "交易哈希" : "Transaction hash",dataIndex:"transaction_hash"},
+      {title:zh ? "事件" : "Event",dataIndex:"signature",render:(value) => <Mono>{value}</Mono>},
+      {title:zh ? "参数" : "Arguments",dataIndex:"args",render:(args) => <Mono className="text-muted-foreground">{JSON.stringify(args)}</Mono>},
+      {title:zh ? "交易哈希" : "Transaction hash",dataIndex:"transaction_hash",render:(value) => <Mono title={value}>{shortHash(value)}</Mono>},
     ]} />
-  </Space>;
+    <Hint>{zh ? "串行 HTTP 轮询，关闭页面不会暂停任务；重启后保持休眠，点击继续会创建关联的新任务并继承游标和剩余预算。事件可能受链重组影响。" : "Sequential HTTP polling. Closing this view keeps the bounded task running. After restart it stays dormant; continuing creates a linked task with its cursor and remaining budget. Events may be affected by chain reorganizations."}</Hint>
+  </div>;
 }

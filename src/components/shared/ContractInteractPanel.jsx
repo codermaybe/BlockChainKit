@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Alert, Button, Card, Input, Select, Space, Typography, message } from "antd";
+import { Alert, Button, Input, Select, Typography, message } from "antd";
 import { CONTRACT_PRESETS } from "../../config/abis.js";
 import { LOG_CATEGORY } from "../../config/categories.js";
 import { useAbiDescription } from "../../hooks/useAbiDescription.js";
@@ -12,8 +12,7 @@ import SensitiveField from "./SensitiveField.jsx";
 import { importSessionIdentity, prepareEvmWrite, startAccountInspection, waitForOperation } from "../../native/client.js";
 
 import WriteOperationPanel from "./WriteOperationPanel.jsx";
-
-const { Text } = Typography;
+import { Field, FormPanel, FormSection, Hint, ResultPanel, StateTag, ToolLayout } from "../kit/workspace.jsx";
 
 const TEXT = {
   zh: {
@@ -87,7 +86,7 @@ export default function ContractInteractPanel({ presets = CONTRACT_PRESETS }) {
   const [customAbi, setCustomAbi] = useState("");
   const [selectedSignature, setSelectedSignature] = useState("");
   const [params, setParams] = useState([]);
-  const [result, setResult] = useState("-");
+  const [result, setResult] = useState(null);
   const [loading, setLoading] = useState(false);
   const view=useRef(null);
   useEffect(() => {const controller=new AbortController();view.current=controller;return () => controller.abort();}, [chain.chainKey, chain.rpc]);
@@ -96,7 +95,7 @@ export default function ContractInteractPanel({ presets = CONTRACT_PRESETS }) {
   const [writeContext, setWriteContext] = useState("");
   const [callError, setCallError] = useState("");
 
-  useEffect(() => {setLoading(false);setCallError("");setResult("-");setWriteOperation(null);clearPrivateKey();}, [chain.chainKey, chain.rpc, clearPrivateKey]);
+  useEffect(() => {setLoading(false);setCallError("");setResult(null);setWriteOperation(null);clearPrivateKey();}, [chain.chainKey, chain.rpc, clearPrivateKey]);
   const selectedPreset = presets.find((item) => item.key === presetKey) || presets[0];
   const abiInput = selectedPreset?.abi || customAbi;
   const draftContext = JSON.stringify([chain.rpc, chain.chainId, contractAddress, abiInput, selectedSignature, params]);
@@ -134,7 +133,7 @@ export default function ContractInteractPanel({ presets = CONTRACT_PRESETS }) {
 
     setLoading(true);
     setCallError("");
-    setResult("-"); setWriteOperation(null);
+    setResult(null); setWriteOperation(null);
     addLog({
       level: "info",
       category: LOG_CATEGORY.CONTRACT,
@@ -166,12 +165,11 @@ export default function ContractInteractPanel({ presets = CONTRACT_PRESETS }) {
         if (signal.aborted) return;
         setWriteContext(draftContext);
         setWriteOperation(prepared);
-        setResult(isEn ? "Prepared; review the transaction plan" : "准备完成，请核对固定交易计划");
         return;
       }
       if (signal.aborted) return;
       const output = stringifyResult(value);
-      setResult(output || text.successResult);
+      setResult({ fn: selectedFunction.signature, args: [...params], value: output || text.successResult });
       addLog({
         level: "success",
         category: LOG_CATEGORY.CONTRACT,
@@ -194,108 +192,100 @@ export default function ContractInteractPanel({ presets = CONTRACT_PRESETS }) {
     }
   };
 
+  const showWrite = writeContext === draftContext && !privateKey.value && !!writeOperation;
+  const isWrite = selectedFunction && !selectedFunction.isReadOnly;
+  const functionOption = (fn) => ({
+    value: fn.signature,
+    label: <span className="flex items-center gap-2"><StateTag tone={fn.isReadOnly ? "info" : "warning"}>{fn.isReadOnly ? text.readFunction : text.writeFunction}</StateTag><span className="truncate font-mono text-xs">{fn.signature}</span></span>,
+    searchText: fn.signature,
+  });
+  const readFns = parsed.functions.filter((fn) => fn.isReadOnly);
+  const writeFns = parsed.functions.filter((fn) => !fn.isReadOnly);
+
   return (
-    <Card title={text.title}>
-      <Space orientation="vertical" size="middle" style={{ width: "100%" }}>
-        <ChainRpcSelector {...chain} disabled={loading} />
-        {callError && <Alert type="error" title={callError} />}
-        {abiError && <Alert type="error" title={abiError} />}
-        {writeContext === draftContext && !privateKey.value && <WriteOperationPanel key={writeOperation?.id} operation={writeOperation} onChange={(record) => setWriteOperation((current) => current?.id === record.id ? record : current)} />}
-
-        <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
-          <div className="space-y-2">
-            <Text strong>{text.contractType}</Text>
+    <ToolLayout
+      form={<FormPanel footer={<>
+        {callError && <Alert type="error" showIcon title={callError} />}
+        <Button type="primary" block danger={isWrite} loading={loading} disabled={abiLoading || !!abiError || !selectedFunction} onClick={handleCall}>
+          {isWrite ? (isEn ? "Prepare write plan" : "准备写入计划") : text.callButton}
+        </Button>
+      </>}>
+        <FormSection title={isEn ? "Network" : "网络"}>
+          <ChainRpcSelector {...chain} disabled={loading} />
+        </FormSection>
+        <FormSection title={isEn ? "Contract" : "合约"}>
+          <Field label={text.contractType} hint={getPresetDescription(selectedPreset)}>
             <Select
+              aria-label={text.contractType}
               style={{ width: "100%" }}
-              options={presets.map((item) => ({
-                label: getPresetName(item),
-                value: item.key,
-              }))}
+              options={presets.map((item) => ({ label: getPresetName(item), value: item.key }))}
               value={presetKey}
-              onChange={(value) => {
-                setPresetKey(value);
-                setSelectedSignature("");
-                setParams([]);
-              }}
+              onChange={(value) => { setPresetKey(value); setSelectedSignature(""); setParams([]); }}
               disabled={loading}
             />
-            {selectedPreset && (
-              <Text type="secondary">{getPresetDescription(selectedPreset)}</Text>
-            )}
-          </div>
-          <div className="space-y-2">
-            <Text strong>{text.contractAddress}</Text>
-            <Input
-              value={contractAddress}
-              onChange={(event) => setContractAddress(event.target.value)}
-              placeholder="0x..."
-              disabled={loading}
-            />
-          </div>
-        </div>
-
-        {!selectedPreset?.abi && (
-          <div className="space-y-2">
-            <Text strong>{text.abi}</Text>
-            <Input.TextArea
-              rows={5}
-              value={customAbi}
-              onChange={(event) => {
-                setCustomAbi(event.target.value);
-                setSelectedSignature("");
-                setParams([]);
-              }}
-              placeholder={text.abiPlaceholder}
-              disabled={loading}
-            />
-          </div>
-        )}
-
-        <div className="space-y-2">
-          <Text strong>{text.functionLabel}</Text>
+          </Field>
+          <Field label={text.contractAddress}>
+            <Input aria-label={text.contractAddress} value={contractAddress} onChange={(event) => setContractAddress(event.target.value)} placeholder="0x..." disabled={loading} className="font-mono" />
+          </Field>
+          {!selectedPreset?.abi && (
+            <Field label={text.abi}>
+              <Input.TextArea
+                aria-label={text.abi}
+                rows={4}
+                value={customAbi}
+                onChange={(event) => { setCustomAbi(event.target.value); setSelectedSignature(""); setParams([]); }}
+                placeholder={text.abiPlaceholder}
+                disabled={loading}
+                className="font-mono !text-xs"
+              />
+            </Field>
+          )}
+          {abiError && <Alert type="error" showIcon title={abiError} />}
+        </FormSection>
+        <FormSection title={text.functionLabel}>
           <Select
+            aria-label={text.functionLabel}
             style={{ width: "100%" }}
-            options={parsed.functions.map((fn) => ({
-              label: `${fn.isReadOnly ? text.readFunction : text.writeFunction} · ${fn.signature}`,
-              value: fn.signature,
-            }))}
+            showSearch={{ optionFilterProp: "searchText" }}
+            options={[
+              ...(readFns.length ? [{ label: text.readFunction, options: readFns.map(functionOption) }] : []),
+              ...(writeFns.length ? [{ label: text.writeFunction, options: writeFns.map(functionOption) }] : []),
+            ]}
             value={selectedSignature || undefined}
             onChange={handleSelectFunction}
             placeholder={text.selectFunction}
             loading={abiLoading}
             disabled={loading || abiLoading || !parsed.functions.length}
           />
-        </div>
-
-        {selectedFunction?.inputs?.map((input, index) => (
-          <div className="space-y-2" key={`${input.name}-${index}`}>
-            <Text strong>{input.name || `${text.paramPrefix} ${index + 1}`} ({input.type})</Text>
-            <Input
-              value={params[index]}
-              onChange={(event) => {
-                const next = [...params];
-                next[index] = event.target.value;
-                setParams(next);
-              }}
-              disabled={loading}
-            />
-          </div>
-        ))}
-
-        {selectedFunction && !selectedFunction.isReadOnly && (
-          <>
-            <Alert type="warning" showIcon title={text.writeWarning} />
+          {selectedFunction?.inputs?.map((input, index) => (
+            <Field key={`${input.name}-${index}`} label={input.name || `${text.paramPrefix} ${index + 1}`} extra={<span className="font-mono">{input.type}</span>}>
+              <Input
+                aria-label={input.name || `${text.paramPrefix} ${index + 1}`}
+                value={params[index]}
+                onChange={(event) => { const next = [...params]; next[index] = event.target.value; setParams(next); }}
+                placeholder={input.type}
+                disabled={loading}
+                className="font-mono"
+              />
+            </Field>
+          ))}
+          {selectedFunction && !selectedFunction.inputs?.length && <p className="m-0 text-xs text-muted-foreground">{isEn ? "This function takes no parameters." : "该函数无需参数。"}</p>}
+        </FormSection>
+        {isWrite && (
+          <FormSection title={isEn ? "Signer" : "签名身份"}>
+            <Hint tone="warning">{text.writeWarning}</Hint>
             <SensitiveField disabled={loading} {...privateKey} label={text.privateKeyLabel} showWarning={false} />
-          </>
+          </FormSection>
         )}
-
-        <Space wrap>
-          <Button type="primary" loading={loading} disabled={abiLoading || !!abiError || !selectedFunction} onClick={handleCall}>
-            {selectedFunction?.isReadOnly ? text.callButton : isEn ? "Prepare write plan" : "准备写入计划"}
-          </Button>
-          <Text>{text.resultLabel}: {result}</Text>
-        </Space>
-      </Space>
-    </Card>
+      </FormPanel>}
+      result={<ResultPanel title={showWrite ? (isEn ? "Transaction plan" : "交易计划") : text.resultLabel} empty={!showWrite && !result}
+        emptyText={isEn ? "Read functions return their value here. Write functions produce a frozen plan to review before broadcasting." : "读函数的返回值显示在这里；写函数会生成固定交易计划，核对后再确认广播。"}>
+        {showWrite ? <WriteOperationPanel key={writeOperation?.id} operation={writeOperation} onChange={(record) => setWriteOperation((current) => current?.id === record.id ? record : current)} />
+          : result && <div className="flex flex-col gap-3">
+            <p className="m-0 break-all font-mono text-xs text-muted-foreground">{result.fn}{result.args.length ? ` ← ${result.args.join(", ")}` : ""}</p>
+            <Typography.Paragraph copyable={{ text: result.value }} className="!mb-0 whitespace-pre-wrap break-all rounded-md bg-muted px-3 py-2.5 font-mono !text-[13px]">{result.value}</Typography.Paragraph>
+          </div>}
+      </ResultPanel>}
+    />
   );
 }

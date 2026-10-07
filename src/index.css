@@ -113,44 +113,34 @@ body {
     color 160ms ease;
 }
 
-/* 隐藏滚动条但保留滚动能力 */
+/* Thin, theme-aware scrollbars: visible enough to signal overflow without visual weight */
 * {
-  scrollbar-width: none; /* Firefox */
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in oklch, var(--foreground) 18%, transparent) transparent;
 }
 
 *::-webkit-scrollbar {
-  display: none; /* Chrome / Edge / Safari */
+  width: 8px;
+  height: 8px;
 }
 
-.workbench-surface {
-  border-radius: 1rem;
-  border: 1px solid #e2e8f0;
-  background: rgba(255, 255, 255, 0.9);
-  box-shadow: 0 6px 24px rgba(17, 24, 39, 0.08);
-  backdrop-filter: blur(4px);
+*::-webkit-scrollbar-thumb {
+  border-radius: 8px;
+  background: color-mix(in oklch, var(--foreground) 18%, transparent);
 }
 
-.glow-ring {
-  box-shadow:
-    0 0 0 1px color-mix(in oklch, var(--primary) 35%, transparent),
-    0 0 24px -6px color-mix(in oklch, var(--primary) 45%, transparent);
-}
-
-.grid-bg {
-  background-image:
-    linear-gradient(to right, color-mix(in oklch, var(--foreground) 5%, transparent) 1px, transparent 1px),
-    linear-gradient(to bottom, color-mix(in oklch, var(--foreground) 5%, transparent) 1px, transparent 1px);
-  background-size: 32px 32px;
+*::-webkit-scrollbar-track {
+  background: transparent;
 }
 
 .animate-shell-in {
-  animation: shell-in 0.22s ease-out;
+  animation: shell-in 0.18s ease-out;
 }
 
 @keyframes shell-in {
   from {
     opacity: 0;
-    transform: translateY(10px);
+    transform: translateY(6px);
   }
   to {
     opacity: 1;
@@ -158,26 +148,34 @@ body {
   }
 }
 
-.tool-tabs-shell.ant-tabs .ant-tabs-nav {
-  margin-bottom: 8px;
+@media (prefers-reduced-motion: reduce) {
+  .animate-shell-in {
+    animation: none;
+  }
+}
+
+.tool-tabs-shell.ant-tabs > .ant-tabs-nav {
+  margin-bottom: 16px;
+}
+
+.tool-tabs-shell.ant-tabs .ant-tabs-tab {
+  padding: 8px 2px;
 }
 
 .tool-tabs-shell.ant-tabs .ant-tabs-content-holder {
   overflow: visible;
 }
 
-/* Sidebar active item highlight */
-.ant-menu-inline .ant-menu-item-selected {
-  font-weight: 600;
+/* Collapsible advanced options inside form panels */
+details.form-advanced > summary {
+  cursor: pointer;
+  list-style: none;
 }
 
-/* Header action buttons - ghost style on desktop */
-@media (min-width: 768px) {
-  .ant-layout-header .ant-btn-default {
-    border-color: transparent;
-    background: transparent;
-  }
-  .ant-layout-header .ant-btn-default:hover {
-    background: rgba(0, 0, 0, 0.04);
-  }
+details.form-advanced > summary::-webkit-details-marker {
+  display: none;
+}
+
+details.form-advanced[open] > summary .form-advanced-chevron {
+  transform: rotate(90deg);
 }

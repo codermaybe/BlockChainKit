@@ -4,13 +4,19 @@ import { ConfigProvider, theme as antdTheme } from "antd";
 const ThemeContext = createContext(null);
 const STORAGE_KEY = "chainkit-theme";
 
+const sharedTokens = {
+  borderRadius: 6,
+  fontFamily: '"PingFang SC", "Microsoft YaHei", "Noto Sans SC", "Segoe UI", sans-serif',
+  fontFamilyCode: '"JetBrains Mono", "SFMono-Regular", Consolas, monospace',
+};
+
 const lightTokens = {
   colorPrimary: "#1d8fbd",
   colorBgBase: "#f7f9fb",
   colorBgContainer: "#ffffff",
   colorTextBase: "#172033",
   colorBorder: "#dfe5ec",
-  borderRadius: 8,
+  ...sharedTokens,
 };
 
 const darkTokens = {
@@ -19,7 +25,7 @@ const darkTokens = {
   colorBgContainer: "#202635",
   colorTextBase: "#f0f4f8",
   colorBorder: "rgba(255,255,255,0.1)",
-  borderRadius: 8,
+  ...sharedTokens,
 };
 
 function getAntdTheme(theme) {
