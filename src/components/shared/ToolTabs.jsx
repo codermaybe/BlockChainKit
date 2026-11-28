@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Tabs } from "antd";
 import { ToolActivityProvider, useToolActive } from "../../state/ToolLifecycleContext.jsx";
 
@@ -6,13 +6,17 @@ export default function ToolTabs({ description, items = [], defaultActiveKey, ac
   const active = useToolActive(requestedActive);
   const [selected, setSelected] = useState(() => defaultActiveKey ?? items[0]?.key);
   const currentKey = activeKey ?? selected;
+  const activityItems = useMemo(
+    () => items.map(item => ({ ...item, children: <ToolActivityProvider active={active && item.key === currentKey}>{item.children}</ToolActivityProvider> })),
+    [items, active, currentKey]
+  );
   return <div className="tool-tabs flex min-h-0 flex-1 flex-col gap-1">
     {description && <p className="m-0 text-sm text-muted-foreground">{description}</p>}
     <Tabs
       destroyOnHidden={false}
       activeKey={currentKey}
       onChange={(key) => { setSelected(key); onChange?.(key); }}
-      items={items.map(item => ({ ...item, children: <ToolActivityProvider active={active && item.key === currentKey}>{item.children}</ToolActivityProvider> }))}
+      items={activityItems}
       centered={centered}
       className="tool-tabs-shell"
     />

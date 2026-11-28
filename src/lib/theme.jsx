@@ -84,7 +84,7 @@ export function ThemeProvider({ children }) {
 
   useEffect(() => {
     ConfigProvider.config({
-      holderRender: (node) => <ConfigProvider theme={getAntdTheme(theme)}>{node}</ConfigProvider>,
+      holderRender: (node) => <ConfigProvider theme={getAntdTheme(theme)} wave={{ disabled: true }}>{node}</ConfigProvider>,
     });
   }, [theme]);
 

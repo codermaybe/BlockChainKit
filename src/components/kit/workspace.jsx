@@ -15,13 +15,15 @@ import { useToolActive } from "../../state/ToolLifecycleContext.jsx";
 // never cancels an authorized Native operation.
 // The named shell container sets wide independent scrolling; narrow windows
 // use one natural page scroll. No sticky forms or paint containment clipping.
+// Use ToolLayout or ToolTabs as the page root. A ToolTabs pane may also contain
+// ordinary long content; that pane owns its scrolling independently.
 export function ToolLayout({ form, result, toolbar, className }) {
   return (
     <div className={cn("tool-workspace", className)}>
       {toolbar && <div className="shrink-0">{toolbar}</div>}
       <div className="tool-layout">
-        <div className="tool-layout-pane">{form}</div>
-        <div className="tool-layout-pane">{result}</div>
+        <div className="tool-layout-pane" tabIndex={0}>{form}</div>
+        <div className="tool-layout-pane" tabIndex={0}>{result}</div>
       </div>
     </div>
   );

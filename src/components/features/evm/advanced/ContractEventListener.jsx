@@ -72,7 +72,7 @@ export default function ContractEventListener({ active: requestedActive = true }
           {events.length === selectable.length ? (zh ? "取消全选" : "Clear") : (zh ? "全选" : "Select all")}
         </button>}
       >
-        {rows.length ? <ul className="m-0 flex max-h-56 list-none flex-col gap-1 overflow-y-auto p-0">
+        {rows.length ? <ul className="scroll-surface m-0 flex max-h-56 list-none flex-col gap-1 overflow-y-auto p-0" tabIndex={0}>
           {rows.map((row) => <li key={row.key}>
             <Checkbox checked={events.includes(row.key)} disabled={row.anonymous || busy} onChange={(event) => toggle(row.key, event.target.checked)}>
               <span className="text-[13px] font-medium">{row.name}</span>

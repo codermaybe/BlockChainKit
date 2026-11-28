@@ -39,7 +39,7 @@ export default function Sidebar({ active, onSelect, open, onClose }) {
           </button>
         </div>
 
-        <nav className="flex-1 overflow-y-auto px-2.5 py-3" aria-label="Main">
+        <nav className="workbench-nav flex-1 overflow-y-auto px-2.5 py-3" aria-label="Main" tabIndex={0}>
           {shellGroups.filter((group) => group.id !== "system").map((group) => (
             <div key={group.id} className="mb-4 last:mb-0">
               <p className="m-0 px-2.5 pb-1 text-[11px] font-medium text-muted-foreground/80">

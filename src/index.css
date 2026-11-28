@@ -32,7 +32,6 @@
 
 :root {
   color-scheme: light;
-  --scrollbar-thumb: #b8c1cb;
   --background: oklch(0.985 0.003 220);
   --foreground: oklch(0.21 0.02 240);
   --card: oklch(1 0 0);
@@ -63,7 +62,6 @@
 
 .dark {
   color-scheme: dark;
-  --scrollbar-thumb: #4b5969;
   --background: oklch(0.16 0.012 240);
   --foreground: oklch(0.95 0.006 220);
   --card: oklch(0.205 0.013 240);
@@ -112,18 +110,15 @@ body {
   color: var(--foreground);
 }
 
-/* Scope custom scrollbars to actual scroll surfaces. */
-:is(html, nav, pre, textarea, .tool-page, .tool-layout-pane, .ant-tabs-tabpane, .ant-table-body, .ant-table-content, .ant-drawer-body) {
-  scrollbar-width: thin;
-  scrollbar-color: var(--scrollbar-thumb) transparent;
+/* Hide the scrollbar chrome, while keeping native scrolling and focus.
+   New bounded scroll areas can opt in with scroll-surface. */
+:is(html, .workbench-nav, pre, textarea, .scroll-surface, .tool-page, .tool-layout-pane, .ant-tabs-tabpane, .ant-table-body, .ant-table-content, .ant-drawer-body) {
+  scrollbar-width: none;
 }
-:is(html, nav, pre, textarea, .tool-page, .tool-layout-pane, .ant-tabs-tabpane, .ant-table-body, .ant-table-content, .ant-drawer-body)::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
-}
-:is(html, nav, pre, textarea, .tool-page, .tool-layout-pane, .ant-tabs-tabpane, .ant-table-body, .ant-table-content, .ant-drawer-body)::-webkit-scrollbar-thumb {
-  border-radius: 8px;
-  background: var(--scrollbar-thumb);
+:is(html, .workbench-nav, pre, textarea, .scroll-surface, .tool-page, .tool-layout-pane, .ant-tabs-tabpane, .ant-table-body, .ant-table-content, .ant-drawer-body)::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
 }
 
 .workbench-main {
@@ -159,7 +154,10 @@ body {
 .tool-tabs-shell.ant-tabs .ant-tabs-tab { padding: 6px 2px; }
 
 @container workbench (min-width: 56rem) {
-  .tool-page:has(.tool-layout) { overflow: hidden; }
+  /* Only a page's layout root owns its viewport. A nested or hidden tab's
+     ToolLayout must not decide how unrelated long content can scroll. */
+  .tool-page:has(> .tool-workspace),
+  .tool-page:has(> .tool-tabs) { overflow: hidden; }
   .tool-workspace { height: 100%; }
   .tool-layout {
     flex: 1;
@@ -207,8 +205,11 @@ body {
 }
 .ant-input:focus, .ant-input-affix-wrapper-focused,
 .ant-input-number-focused, .ant-select-focused {
-  outline: 2px solid var(--border);
+  outline: 2px solid var(--ring);
   outline-offset: 1px;
+}
+:is(.workbench-nav, .tool-page, .tool-layout-pane, .ant-tabs-tabpane):focus-visible {
+  outline-offset: -2px;
 }
 
 /* Collapsible advanced options inside form panels */

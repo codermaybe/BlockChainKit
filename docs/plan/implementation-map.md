@@ -422,3 +422,12 @@ Status: `BLOCKED`
 - 最终合成 IPC 交互验收通过：宽窄布局、独立滚动、隐藏页停止观察、返回原任务、草稿保留、秘密清空与抽屉焦点恢复，0 console/page error；亮暗截图已检查。WebKit 宽栏实际滚动 299 帧，P95 17ms、最大 22ms、无 >33.4ms、0 React commit、左栏不动；本次实际 CSS viewport 1200×760，与纯版本阶段 1200×659 不同，只判定各自滚动验收通过，不作严格等尺寸性能归因。证据 `react-compatible-interactions.log`、`react-compatible-scroll-wide.log`、`react-compatible-light.png` / `react-compatible-dark.png`。
 - 最终 Tauri custom-protocol 桌面调试构建通过（离线、锁定依赖，`final-native-build.log`），2026-11-29 00:32:09（Asia/Shanghai）生成 `src-tauri/target/debug/blockchainkit`，内嵌本轮 React19 适配资源。隔离 XDG 目录的真实桌面验收通过：protocol 13、Native 本地 Base64、真实懒加载 Base64 页面输入→点击解码→显示 Hello、执行前后 Operation 数均为 0、原生应用/窗口主题同步。证据 `final-native-runtime.log`、`react-compatible-native.json`。未使用真实 RPC/秘密或广播交易，未替代 Windows/macOS packaged runtime 及用户真实鼠标/触控板验收。
 - 阶段结论：保留 Tauri 2.13.0 + React/React DOM 19.3.1，以及有回归证明的 useEffectEvent 和导航兼容改动；不启用 Activity/Compiler，不把升级包装为性能提升。后续工具继续复用 ToolLayout 与 active 生命周期协议。临时 9762/9763 服务器、指定隔离 profile 的 9232 Chrome 和最终原生验收进程/9234 inspector 均已关闭；四阶段资源与日志保留，用户 9754 服务未操作。
+
+### 滚动与样式收尾（2026-11-29）
+
+- 用户确认隐藏左侧导航与工具页的滚动条滑块，保留原生滚轮、触控板及键盘滚动。使用定向 scrollbar-width/::-webkit-scrollbar 样式，不以 overflow:hidden 隐藏滑块、不恢复通配符样式；页面、双栏与侧栏提供可聚焦滚动面，新局部滚动容器可使用 scroll-surface。
+- 宽屏仅由页面直接子级 ToolLayout/ToolTabs 接管视口高度，不再搜索隐藏 Tab 或任意深层布局。ToolTabs 的每个 pane 保留自身滚动，允许普通长内容与双栏表单共存；单页以 ToolLayout 或 ToolTabs 为根，避免额外 wrapper 破坏高度约束。
+- AntD 控件聚焦 outline 统一为主题 ring，静态 holderRender 同样禁用 wave；工具 Tab 的内容包装与实际调用者 items 按依赖缓存，语言和 active 变化仍正常传播。
+- 暂不添加 LRU：当前保活集合受注册工具数量约束，卸载淘汰会丢失非秘密草稿与结果；以后依据内存测量和明确的草稿保留策略再决定。暂不为消除 chunk 警告单独拆 AntD；保留已测量的分包方式与警告。
+- 后续设计待核对（用户要求后置）：优先考虑关联本地 Foundry/Hardhat 项目目录并发现构建产物中的 ABI，减少手工复制；先核对当前能力、产物格式与目录访问边界，再决定书签、跨工具联动和新面板范围。本轮仅完成样式收尾及 Git 保存，不实现这些扩展。
+- 验收：相关现有 6 个测试文件 / 15 项通过，ESLint、diff --check、Vite 生产构建及 Tauri custom-protocol 离线构建通过。Chromium 与本机 WebKit 五个场景均通过真实滚轮/PageDown输入：宽屏左右独立滚动、窄屏自然页滚动、侧栏滚动、保留隐藏双栏的混合 Tab、普通长页面内隐藏嵌套布局；滚动条计算样式为 none/0px，亮暗焦点清晰、Tab 中英文更新正常，Chromium 0 console error。WebKit 首次测试因系统缩放未达宽屏断点，保留该原始记录，按实际 CSS 视口校正后通过；不作为产品缺陷或性能测量。浏览器证据 `/tmp/blockchainkit-scrollbar-validation`，构建和单测日志 `/tmp/blockchainkit-scroll-affordance-*.log`。

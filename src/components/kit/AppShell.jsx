@@ -25,7 +25,7 @@ function initialTool() {
 // later navigation as an unfinished hidden page.
 const ToolPage = memo(function ToolPage({ id, active, onSelect, onVisit }) {
   useEffect(() => onVisit(id), [id, onVisit]);
-  return <div className="tool-page" hidden={!active} data-tool-page={id}>
+  return <div className="tool-page" hidden={!active} data-tool-page={id} tabIndex={0}>
     <ToolActivityProvider active={active}>
       {id === "dashboard" ? <DashboardPanel onSelect={onSelect} /> : getShellContent(id, { active })}
     </ToolActivityProvider>
