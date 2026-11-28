@@ -17,6 +17,24 @@ function mount(operation = base, open = vi.fn()) { return render(<I18nProvider><
 function withReceipt(receipt) { return { ...base, result: { transaction_inspection: { ...base.result.transaction_inspection, receipt } } }; }
 beforeEach(() => { localStorage.setItem("chainkit-locale", "zh"); });
 
+it.each([
+  ["zh", "金额 (原生币)", "执行 Gas 费 (原生币)"],
+  ["en", "Value (native)", "Execution gas fee (native)"],
+])("uses a neutral currency label for stored operations without a known symbol (%s)", (locale, valueLabel, feeLabel) => {
+  localStorage.setItem("chainkit-locale", locale);
+  mount(withReceipt({ gas_used: "21000", effective_gas_price: "1000000000" }));
+  expect(screen.getByText(valueLabel, { exact: true })).toBeInTheDocument();
+  expect(screen.getByText(feeLabel, { exact: true })).toBeInTheDocument();
+  expect(screen.queryByText(/\(ETH\)/)).toBeNull();
+});
+
+it.each(["ETH", "BNB"])("keeps the explicit network currency on value and gas fees (%s)", (symbol) => {
+  render(<I18nProvider><TransactionInspectionPanel operation={withReceipt({ gas_used: "21000", effective_gas_price: "1000000000" })} symbol={symbol} /></I18nProvider>);
+  expect(screen.getByText(`金额 (${symbol})`, { exact: true })).toBeInTheDocument();
+  expect(screen.getByText(`执行 Gas 费 (${symbol})`, { exact: true })).toBeInTheDocument();
+  expect(screen.getByText("0.000021", { exact: true })).toBeInTheDocument();
+});
+
 it("keeps mined status distinct from an unavailable receipt", () => {
   mount();
   expect(screen.getByText("已入块", { exact: true })).toBeInTheDocument();

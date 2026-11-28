@@ -11,10 +11,11 @@ const TEXT = {
   en: { hash: "Transaction hash", not_found: "Not found", pending: "Pending", mined: "Mined", from: "From", to: "To", creation: "Contract creation", value: "Value (Wei)", block: "Block", execution: "Execution", success: "Succeeded", failed: "Failed", noReceipt: "No receipt yet", unknown: "Receipt has no execution status", absent: "The current node did not return this transaction", gas: "Gas limit", gasUsed: "Gas used", gasPrice: "Effective gas price (Wei)", details: "Transaction details", contract: "Created contract", unavailable: "Transaction result unavailable" },
 };
 
-export default function TransactionInspectionPanel({ operation, symbol = "ETH" }) {
+export default function TransactionInspectionPanel({ operation, symbol }) {
   const { locale } = useI18n();
   const { navigate } = useToolNavigation();
   const text = TEXT[locale] || TEXT.en;
+  const nativeSymbol = symbol || (locale === "zh" ? "原生币" : "native");
   const result = operation.result?.transaction_inspection;
   if (!operation.error && !result && ["prepared", "running", "cancel_requested"].includes(operation.state)) {
     return <StatusBanner tone="info" title={locale === "zh" ? "正在查询交易与回执" : "Reading the transaction and receipt"} actions={<OperationLink id={operation.id} />} />;
@@ -37,7 +38,7 @@ export default function TransactionInspectionPanel({ operation, symbol = "ETH" }
         { key: "from", label: text.from, children: <Mono copyable>{tx.from}</Mono> },
         { key: "to", label: text.to, children: tx.to ? <Mono copyable>{tx.to}</Mono> : text.creation },
         { key: "value", label: text.value, children: <Mono>{tx.value}</Mono> },
-        { key: "nativeValue", label: `${locale === "zh" ? "金额" : "Value"} (${symbol})`, children: quantity(tx.value, 18) },
+        { key: "nativeValue", label: `${locale === "zh" ? "金额" : "Value"} (${nativeSymbol})`, children: quantity(tx.value, 18) },
         { key: "nonce", label: "Nonce", children: tx.nonce },
         { key: "block", label: text.block, children: tx.block_number ?? "—" },
         { key: "execution", label: text.execution, children: receipt?.execution_success == null ? (receipt ? text.unknown : text.noReceipt) : <StateTag tone={receipt.execution_success ? "success" : "danger"}>{receipt.execution_success ? text.success : text.failed}</StateTag> },
@@ -47,7 +48,7 @@ export default function TransactionInspectionPanel({ operation, symbol = "ETH" }
         { key: "gasPriceGwei", label: "Effective Gas (Gwei)", children: quantity(receipt?.effective_gas_price, 9) },
         tx.max_fee_per_gas != null && { key: "maxFee", label: "Max Fee (Gwei)", children: quantity(tx.max_fee_per_gas, 9) },
         tx.max_priority_fee_per_gas != null && { key: "priorityFee", label: "Priority Fee (Gwei)", children: quantity(tx.max_priority_fee_per_gas, 9) },
-        { key: "totalFee", label: `${locale === "zh" ? "执行 Gas 费" : "Execution gas fee"} (${symbol})`, children: quantity(totalFee, 18) },
+        { key: "totalFee", label: `${locale === "zh" ? "执行 Gas 费" : "Execution gas fee"} (${nativeSymbol})`, children: quantity(totalFee, 18) },
       ] : []),
       ...(receipt?.contract_address ? [{ key: "contract", label: text.contract, children: <Mono copyable>{receipt.contract_address}</Mono> }] : []),
     ]} />
