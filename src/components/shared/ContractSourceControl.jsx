@@ -1,0 +1,162 @@
+import { useEffect, useRef, useState } from "react";
+import { Alert, Button, Input, Select } from "antd";
+import { readAbiFile, readDirectoryAbi, scanAbiDirectory } from "../../native/abiDirectory.js";
+import { useI18n } from "../../lib/i18n.jsx";
+import { useToolActive } from "../../state/ToolLifecycleContext.jsx";
+import { AdvancedOptions, Field, TechDetails } from "../kit/workspace.jsx";
+
+const TEXT = {
+  zh: {
+    directory: "ABI 目录", scan: "扫描", refresh: "刷新", directoryHint: "/path/to/out 或 /path/to/artifacts",
+    contract: "合约 ABI", chooseContract: "按合约名、来源或文件路径搜索并选择", empty: "目录中没有可用 ABI",
+    current: "当前 ABI", none: "尚未选择 ABI", details: "ABI 与来源", scanDetails: "扫描详情", files: "个 ABI",
+    alternatives: "预设、粘贴或单文件", source: "其他 ABI 来源", manual: "预设 / 粘贴", file: "单文件",
+    type: "合约类型", abi: "ABI", paste: "粘贴 ABI JSON 数组", filePath: "ABI / Artifact 文件路径", import: "导入 ABI",
+    failed: "ABI 读取失败", stale: "请重新扫描目录并选择 ABI。", scanFailed: "目录扫描失败",
+    skipped: { non_abi: "无 ABI 的文件", invalid: "ABI 或文件格式无效", oversized: "超过大小限制", symlinks: "跳过符号链接", ignored: "忽略的文件或目录" },
+  },
+  en: {
+    directory: "ABI directory", scan: "Scan", refresh: "Refresh", directoryHint: "/path/to/out or /path/to/artifacts",
+    contract: "Contract ABI", chooseContract: "Search and select by contract, source, or file path", empty: "No usable ABI found in this directory",
+    current: "Current ABI", none: "No ABI selected", details: "ABI and source", scanDetails: "Scan details", files: "ABIs",
+    alternatives: "Preset, paste, or single file", source: "Other ABI source", manual: "Preset / paste", file: "Single file",
+    type: "Contract Type", abi: "ABI", paste: "Paste ABI JSON array", filePath: "ABI / artifact file path", import: "Import ABI",
+    failed: "Could not read ABI", stale: "Scan the directory again and select an ABI.", scanFailed: "Could not scan directory",
+    skipped: { non_abi: "Files without an ABI", invalid: "Invalid ABI or file format", oversized: "Files exceeding size limits", symlinks: "Skipped symbolic links", ignored: "Ignored files or directories" },
+  },
+};
+const EMPTY_DOCUMENT = { abi: "", source: null, label: "" };
+function abiText(value) { return typeof value === "string" ? value : JSON.stringify(value || ""); }
+
+// Directory entries are candidates. Only a user selection adopts an ABI; every
+// new file attempt first invalidates the previous call and write confirmation.
+export default function ContractSourceControl({ active: requestedActive, disabled, presets, value, onApply }) {
+  const active = useToolActive(requestedActive);
+  const { locale } = useI18n();
+  const text = TEXT[locale] || TEXT.en;
+  const [root, setRoot] = useState("");
+  const [directory, setDirectory] = useState(null);
+  const [selectedPath, setSelectedPath] = useState("");
+  const [sourceMode, setSourceMode] = useState("directory");
+  const [otherSource, setOtherSource] = useState("manual");
+  const [presetKey, setPresetKey] = useState(presets[0]?.key || "general");
+  const [pasted, setPasted] = useState("");
+  const [filePath, setFilePath] = useState("");
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  const current = useRef(null);
+
+  useEffect(() => {
+    const view = { live: active, sequence: 0, pending: false };
+    current.current = view;
+    setBusy("");
+    return () => { view.live = false; view.sequence++; };
+  }, [active]);
+
+  function invalidate() {
+    if (current.current) { current.current.sequence++; current.current.pending = false; }
+    setBusy(""); setError("");
+  }
+  function clearDocument(mode) {
+    setSourceMode(mode); setSelectedPath(""); onApply(EMPTY_DOCUMENT);
+  }
+  async function run(kind, action, accept) {
+    const view = current.current;
+    if (!view?.live || view.pending || disabled) return;
+    view.pending = true;
+    const sequence = ++view.sequence;
+    setBusy(kind); setError("");
+    try {
+      const reply = await action();
+      if (view.live && view.sequence === sequence) accept(reply);
+    } catch (cause) {
+      if (view.live && view.sequence === sequence) {
+        setError(`${kind === "scan" ? text.scanFailed : text.failed}: ${cause.message}${kind === "directory" ? ` ${text.stale}` : ""}`);
+      }
+    } finally {
+      if (view.live && view.sequence === sequence) { view.pending = false; setBusy(""); }
+    }
+  }
+  function scan() {
+    if (disabled || !active || current.current?.pending || !root.trim()) return;
+    clearDocument("directory"); setDirectory(null);
+    void run("scan", () => scanAbiDirectory({ root: root.trim() }), (next) => { setDirectory(next); setRoot(next.root); });
+  }
+  function selectAbi(path) {
+    const entry = directory?.entries.find((item) => item.relative_path === path);
+    if (!entry || disabled || !active || current.current?.pending) return;
+    clearDocument("directory");
+    const directorySelection = { scanId: directory.scan_id, relativePath: entry.relative_path, expectedFileDigest: entry.file_digest };
+    void run("directory", () => readDirectoryAbi(directorySelection), (document) => {
+      setSelectedPath(path); onApply({ ...document, directorySelection });
+    });
+  }
+  function editManual(abi, label) {
+    invalidate(); setSourceMode("manual"); setSelectedPath(""); onApply({ abi, source: null, label });
+  }
+  const selectedPreset = presets.find((preset) => preset.key === presetKey) || presets[0];
+  const presetName = (preset) => locale === "en" ? preset?.nameEn || preset?.name : preset?.nameZh || preset?.name;
+  const controlsDisabled = disabled || !active;
+  const ioDisabled = controlsDisabled || !!busy;
+  const abi = abiText(value.abi);
+  const currentLabel = value.source?.contract_name || value.label || text.none;
+
+  return <div className="flex min-w-0 flex-col gap-3">
+    <Field label={text.directory} extra={directory ? `${directory.entries.length} ${text.files}` : null}>
+      <div className="flex gap-2">
+        <Input aria-label={text.directory} title={root} className="min-w-0 flex-1 font-mono !text-xs" value={root} placeholder={text.directoryHint} disabled={controlsDisabled}
+          onChange={(event) => { invalidate(); setRoot(event.target.value); setDirectory(null); clearDocument("directory"); }}
+          onPressEnter={(event) => { if (!event.nativeEvent?.isComposing) scan(); }} />
+        <Button disabled={ioDisabled || !root.trim()} loading={busy === "scan"} onClick={scan}>{directory ? text.refresh : text.scan}</Button>
+      </div>
+    </Field>
+    {directory && <>
+      <Field label={text.contract}>
+        <Select aria-label={text.contract} className="w-full" showSearch={{ optionFilterProp: "searchText" }}
+          value={sourceMode === "directory" ? selectedPath || undefined : undefined} placeholder={text.chooseContract} loading={busy === "directory"} disabled={ioDisabled || !directory.entries.length}
+          options={directory.entries.map((entry) => ({ value: entry.relative_path, label: `${entry.contract_name} · ${entry.relative_path}`, searchText: `${entry.contract_name} ${entry.source_name || ""} ${entry.relative_path}` }))}
+          onChange={selectAbi} />
+      </Field>
+      {!directory.entries.length && <p className="m-0 text-xs text-muted-foreground">{text.empty}</p>}
+      {Object.values(directory.skipped || {}).some((count) => count > 0) && <TechDetails summary={text.scanDetails}>
+        <dl className="m-0 grid grid-cols-[1fr_auto] gap-x-3 gap-y-1 text-xs">
+          {Object.entries(directory.skipped).filter(([, count]) => count > 0).map(([kind, count]) => <div className="contents" key={kind}><dt>{text.skipped[kind] || kind}</dt><dd className="m-0 font-mono">{count}</dd></div>)}
+        </dl>
+      </TechDetails>}
+    </>}
+    <AdvancedOptions title={text.alternatives}>
+      <Field label={text.source}>
+        <Select aria-label={text.source} className="w-full" value={otherSource} disabled={controlsDisabled}
+          options={[{ value: "manual", label: text.manual }, { value: "file", label: text.file }]}
+          onChange={(next) => {
+            invalidate(); setOtherSource(next); clearDocument(next);
+            if (next === "manual") editManual(selectedPreset?.abi ? abiText(selectedPreset.abi) : pasted, presetName(selectedPreset));
+          }} />
+      </Field>
+      {otherSource === "manual" ? <>
+        <Field label={text.type}>
+          <Select aria-label={text.type} className="w-full" value={presetKey} disabled={controlsDisabled}
+            options={presets.map((preset) => ({ value: preset.key, label: presetName(preset) }))}
+            onChange={(key) => { setPresetKey(key); const preset = presets.find((item) => item.key === key); editManual(preset?.abi ? abiText(preset.abi) : pasted, presetName(preset)); }} />
+        </Field>
+        {!selectedPreset?.abi && <Field label={text.abi}>
+          <Input.TextArea aria-label={text.abi} rows={4} className="font-mono !text-xs" placeholder={text.paste} value={pasted} disabled={controlsDisabled}
+            onChange={(event) => { setPasted(event.target.value); editManual(event.target.value, text.manual); }} />
+        </Field>}
+      </> : <Field label={text.filePath}>
+        <div className="flex gap-2">
+          <Input aria-label={text.filePath} className="min-w-0 flex-1 font-mono !text-xs" value={filePath} disabled={controlsDisabled} placeholder="/path/to/Contract.json"
+            onChange={(event) => { invalidate(); setFilePath(event.target.value); clearDocument("file"); }} />
+          <Button disabled={ioDisabled || !filePath.trim()} loading={busy === "file"} onClick={() => {
+            clearDocument("file"); void run("file", () => readAbiFile(filePath.trim()), onApply);
+          }}>{text.import}</Button>
+        </div>
+      </Field>}
+    </AdvancedOptions>
+    {abi && <TechDetails summary={`${text.current}: ${currentLabel}`}>
+      {value.source && <p className="mb-2 mt-0 break-all font-mono text-xs text-muted-foreground">{value.source.root}/{value.source.relative_path}</p>}
+      <pre className="m-0 max-h-40 overflow-auto whitespace-pre-wrap break-all text-xs">{abi}</pre>
+    </TechDetails>}
+    {error && <Alert type="error" showIcon title={error} />}
+  </div>;
+}

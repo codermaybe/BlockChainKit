@@ -22,6 +22,7 @@ use super::{EngineEvent, Inner, now_ms, storage_error};
 
 mod delegation;
 mod read_steps;
+mod transaction_debug;
 mod transaction_inspection;
 
 /// Upper bound for inline evidence previews; the effective cap is the
@@ -536,6 +537,7 @@ impl ExecContext {
         let params = match &self.method {
             InspectionMethod::Delegation(_) => json!(["latest", false]),
             InspectionMethod::TransactionInspection { hash } => json!([hash]),
+            InspectionMethod::TransactionDebug { hash, .. } => json!([hash]),
             InspectionMethod::DiagnosticRead { query } => query.params(),
             InspectionMethod::RpcRead { params, .. } => params.clone(),
             InspectionMethod::ChainId => json!([]),
@@ -628,6 +630,12 @@ async fn run_work(
             expected: expected.to_string(),
         };
     }
+    if matches!(method, InspectionMethod::TransactionDebug { .. }) {
+        if let Err(error) = ctx.record_read_start(&observed).await {
+            return WorkOutcome::EngineFailed(error);
+        }
+        return transaction_debug::run(chain, method, observed, timeout, ctx).await;
+    }
     if let InspectionMethod::TransactionInspection { hash } = method {
         if let Err(error) = ctx.record_read_start(&observed).await {
             return WorkOutcome::EngineFailed(error);
@@ -655,7 +663,9 @@ async fn run_work(
         }
         InspectionMethod::Balance(address) => ReadCall::Balance(address.clone()),
         InspectionMethod::TransactionCount(address) => ReadCall::TransactionCount(address.clone()),
-        InspectionMethod::Delegation(_) | InspectionMethod::TransactionInspection { .. } => {
+        InspectionMethod::Delegation(_)
+        | InspectionMethod::TransactionInspection { .. }
+        | InspectionMethod::TransactionDebug { .. } => {
             return WorkOutcome::EngineFailed(error(
                 ErrorCode::Unsupported,
                 "delegation read must use its block-anchored sequence",
@@ -753,6 +763,7 @@ fn read_kind_of(method: &InspectionMethod) -> ReadKind {
         InspectionMethod::TransactionCount(_) => ReadKind::TransactionCount,
         InspectionMethod::Delegation(_) => ReadKind::Delegation,
         InspectionMethod::TransactionInspection { .. } => ReadKind::TransactionInspection,
+        InspectionMethod::TransactionDebug { .. } => ReadKind::TransactionDebug,
         InspectionMethod::ContractCall { .. } => ReadKind::ContractCall,
     }
 }

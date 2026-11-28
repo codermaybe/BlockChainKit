@@ -57,6 +57,8 @@ pub fn handshake() -> HandshakeDto {
             "evm-transaction-inspection".into(),
             "evm-pending-transactions".into(),
             "local-base64-decode".into(),
+            "local-abi-directory".into(),
+            "evm-transaction-debug".into(),
         ],
     }
 }
@@ -271,6 +273,8 @@ pub struct ArtifactDto {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ReadResultDto {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transaction_debug: Option<crate::domain::transaction_debug::TransactionDebug>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transaction_inspection:
         Option<crate::domain::transaction_inspection::TransactionInspection>,
@@ -562,6 +566,11 @@ pub fn operation_dto(record: &OperationRecord) -> OperationDto {
 
 fn read_result_dto(result: &ReadResult) -> ReadResultDto {
     ReadResultDto {
+        transaction_debug: if result.kind == ReadKind::TransactionDebug {
+            serde_json::from_str(&result.value).ok()
+        } else {
+            None
+        },
         transaction_inspection: if result.kind == ReadKind::TransactionInspection {
             serde_json::from_str(&result.value).ok()
         } else {
@@ -569,6 +578,7 @@ fn read_result_dto(result: &ReadResult) -> ReadResultDto {
         },
         kind: match result.kind {
             ReadKind::TransactionInspection => "transaction_inspection",
+            ReadKind::TransactionDebug => "transaction_debug",
             ReadKind::PendingObservation => "pending_observation",
             ReadKind::Diagnostic => "diagnostic",
             ReadKind::ChainId => "chain_id",

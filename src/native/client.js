@@ -1,6 +1,6 @@
-// The only module in the Interaction Layer that talks to Tauri. Feature code
-// receives typed, operation-oriented functions from here instead of calling
-// SDKs or transport commands directly.
+// The src/native boundary is the only Interaction Layer code that talks to
+// Tauri. Features use explicit use-case functions instead of SDKs or transport
+// commands directly.
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 

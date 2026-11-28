@@ -45,6 +45,13 @@ pub enum InspectionMethod {
     TransactionInspection {
         hash: String,
     },
+    TransactionDebug {
+        hash: String,
+        focus_address: Address,
+        abi: super::abi_directory::AbiDocument,
+        abi_selection: super::abi_directory::ReadDirectoryAbiRequest,
+        trace: bool,
+    },
     ContractCall {
         to: Address,
         abi: String,
@@ -66,6 +73,7 @@ impl InspectionMethod {
             InspectionMethod::TransactionCount(_) => "eth_getTransactionCount",
             InspectionMethod::Delegation(_) => "eth_getCode",
             InspectionMethod::TransactionInspection { .. } => "eth_getTransactionByHash",
+            InspectionMethod::TransactionDebug { .. } => "eth_getTransactionByHash",
             InspectionMethod::ContractCall { .. } => "eth_call",
             InspectionMethod::RpcRead { method, .. } => method.as_str(),
         }

@@ -11,6 +11,7 @@ import ReadBatchOperationPanel from "./ReadBatchOperationPanel.jsx";
 import ObservationOperationPanel from "./ObservationOperationPanel.jsx";
 import PendingTransactionsPanel from "./PendingTransactionsPanel.jsx";
 import TransactionInspectionPanel from "./TransactionInspectionPanel.jsx";
+import ContractDebugResult from "./ContractDebugResult.jsx";
 import { getEvmReadBatch, getEvmWriteBatch, getEvmObservation, getOperation, getPendingTransactions } from "../../native/client.js";
 import { DataList, Mono, StateTag, TechDetails } from "../kit/workspace.jsx";
 import ArtifactViewer from "./ArtifactViewer.jsx";
@@ -182,6 +183,7 @@ function OperationDetail({ operation, onChange, onContinuation, active, zh }) {
     {notice && <Alert title={notice} type="info" showIcon />}
     {isPending ? (batch && <PendingTransactionsPanel key={operation.id} observation={batch} active={active} onChange={(next) => onChange(next.operation)} onContinuation={onContinuation} />) : isObservation ? (batch && <ObservationOperationPanel key={operation.id} observation={batch} active={active} onContinuation={onContinuation} />) : isBatch ? (batch && (isSolana ? <SolanaReadBatchPanel key={operation.id} batch={batch} active={active} /> : isReadBatch ? <ReadBatchOperationPanel key={operation.id} batch={batch} active={active} /> : <BatchOperationPanel key={operation.id} batch={batch} active={active} />)) : operation.effect_class === "broadcast" && operation.plan_snapshot.transaction
       ? <WriteOperationPanel operation={operation} onChange={onChange} active={active} />
+      : operation.result?.transaction_debug ? <ContractDebugResult operation={operation} active={active} />
       : operation.result?.transaction_inspection ? <TransactionInspectionPanel operation={operation} />
       : <>
         {operation.error && <Alert type="error" showIcon title={operation.error.message} description={json(operation.error)} />}

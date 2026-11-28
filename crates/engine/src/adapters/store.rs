@@ -32,7 +32,7 @@ use crate::ports::records::{
 };
 
 /// Current schema version. Bump only with a migration step in [`migrate`].
-const SCHEMA_VERSION: i64 = 13;
+const SCHEMA_VERSION: i64 = 15;
 const MAX_MANAGED_ARTIFACT_BYTES: u64 = 16 * 1024 * 1024;
 
 const SCHEMA_V1: &str = "
@@ -227,6 +227,21 @@ fn migrate(conn: &mut Connection) -> Result<(), StorageError> {
     if found < 5 {
         tx.execute_batch("CREATE TABLE IF NOT EXISTS batch_child (parent_id INTEGER NOT NULL REFERENCES operation(id), child_index INTEGER NOT NULL, child_id INTEGER NOT NULL UNIQUE REFERENCES operation(id), PRIMARY KEY(parent_id, child_index))").map_err(sqlite_err)?;
     }
+    // Keep schema 14's former library tables for existing data compatibility.
+    // Directory discovery is now temporary and does not read or write these rows.
+    if found < 14 {
+        tx.execute_batch("CREATE TABLE IF NOT EXISTS abi_project (
+            id TEXT PRIMARY KEY NOT NULL, summary_json TEXT NOT NULL, index_json TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS contract_target (
+            id TEXT PRIMARY KEY NOT NULL, chain_id TEXT NOT NULL, endpoint_fingerprint TEXT NOT NULL,
+            summary_json TEXT NOT NULL, snapshot_json TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_contract_target_context ON contract_target(chain_id, endpoint_fingerprint);")
+            .map_err(sqlite_err)?;
+    }
+    // V15 adds frozen ABI transaction-debug plans/results; no DDL or row changes.
+    // The forward marker keeps older binaries from interpreting the new grammar.
     // V13 adds typed transaction inspection and bounded pending-hash observations.
     // V12 adds delegation observations/revocation plans and atomic dual nonce claims.
     // V11 adds typed diagnostic children and network/account read group assets.

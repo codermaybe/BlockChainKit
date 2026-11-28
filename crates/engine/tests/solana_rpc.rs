@@ -135,6 +135,7 @@ async fn open(dir: &TempDir, limit: u64) -> Arc<Engine> {
         Arc::new(DefaultChainFactory),
         Arc::new(SessionCredentialVault::bounded(128, 16384)),
         ExternalServices {
+            abi_files: None,
             transactions: None,
             explorer: None,
             solana: Some(Arc::new(HttpSolanaFactory)),

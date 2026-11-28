@@ -84,7 +84,7 @@ fn parse(signature: &str) -> Result<Function, StructuredError> {
     Ok(function)
 }
 
-fn type_nodes(ty: &DynSolType, depth: usize) -> Result<usize, StructuredError> {
+pub(crate) fn type_nodes(ty: &DynSolType, depth: usize) -> Result<usize, StructuredError> {
     if depth > 16 {
         return Err(invalid("ABI type nesting exceeds 16 levels", "signature"));
     }

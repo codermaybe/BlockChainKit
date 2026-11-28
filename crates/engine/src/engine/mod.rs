@@ -2,6 +2,7 @@
 //! cancellation, recovery, and diagnostic evidence. It reaches the outside
 //! world only through the ports (code-constraints §2, §3).
 
+mod abi_directory;
 mod artifacts;
 mod batches;
 mod connections;
@@ -12,6 +13,7 @@ mod observations;
 mod pending;
 mod preparations;
 mod read_batches;
+mod transaction_debug;
 mod transaction_trace;
 mod writes;
 
@@ -113,12 +115,16 @@ pub struct StartRequest {
 
 #[derive(Default)]
 pub struct ExternalServices {
+    pub abi_files: Option<Arc<dyn crate::ports::abi_files::AbiFilesPort>>,
     pub transactions: Option<Arc<dyn crate::ports::transactions::TransactionPort>>,
     pub explorer: Option<Arc<dyn crate::ports::explorer::ExplorerPort>>,
     pub solana: Option<Arc<dyn crate::ports::solana::SolanaFactory>>,
 }
 
 struct Inner {
+    abi_files: Option<Arc<dyn crate::ports::abi_files::AbiFilesPort>>,
+    abi_file_slots: Arc<Semaphore>,
+    abi_directory: Mutex<abi_directory::DirectoryState>,
     store: Arc<dyn RecordsPort>,
     chain_factory: Arc<dyn ChainFactory>,
     credentials: Arc<dyn CredentialVault>,
@@ -220,6 +226,7 @@ impl Engine {
             chain_factory,
             credentials,
             ExternalServices {
+                abi_files: None,
                 transactions,
                 explorer: None,
                 solana: None,
@@ -296,6 +303,9 @@ impl Engine {
         let (events, _) = broadcast::channel(config.event_capacity.max(4));
         Ok(Arc::new(Engine {
             inner: Arc::new(Inner {
+                abi_files: services.abi_files,
+                abi_file_slots: Arc::new(Semaphore::new(2)),
+                abi_directory: Mutex::new(abi_directory::DirectoryState::default()),
                 store,
                 chain_factory,
                 credentials,
@@ -385,6 +395,15 @@ impl Engine {
         &self,
         request: StartRequest,
     ) -> Result<OperationRecord, StructuredError> {
+        let method = request.method.clone().validate()?;
+        self.start_inspection(request, method).await
+    }
+
+    async fn start_inspection(
+        &self,
+        request: StartRequest,
+        method: crate::domain::plan::InspectionMethod,
+    ) -> Result<OperationRecord, StructuredError> {
         let request_id = request.request_id.trim().to_string();
         if request_id.is_empty() || request_id.len() > 128 {
             return Err(error(
@@ -393,7 +412,6 @@ impl Engine {
                 json!({ "length": request.request_id.len() }),
             ));
         }
-        let method = request.method.validate()?;
         // Expected network identity is optional; when present it is compared
         // with the observed identity before the read stage.
         let expected_network = request
@@ -463,6 +481,18 @@ impl Engine {
         let canonical = plan.canonical_json()?;
         let digest = digest_hex(&canonical);
         let snapshot = plan_value(&plan)?;
+        if let ChainAdapterConfig::JsonRpc { redactions, .. } = &runtime_adapter
+            && !redactions.is_empty()
+            && preparations::public_input_conflicts(
+                &json!({"plan":snapshot,"request_id":request_id}),
+                redactions,
+                0,
+            )
+        {
+            return Err(crate::domain::error::invalid_request(
+                "Prepared plan conflicts with connection credential material",
+            ));
+        }
         let now = now_ms();
         let mut first_entries = vec![
             NewEntry::new(
@@ -573,6 +603,16 @@ impl Engine {
             .lock()
             .await
             .insert(claimed.record.id, cancel_tx);
+        let response_limit = if matches!(
+            method,
+            crate::domain::plan::InspectionMethod::TransactionDebug { .. }
+        ) {
+            self.config
+                .max_response_bytes
+                .min(crate::adapters::transaction_debug::MAX_RESULT_BYTES as u64)
+        } else {
+            self.config.max_response_bytes
+        };
         let task = executor::ExecutorTask {
             inner: self.inner.clone(),
             op: claimed.record.id,
@@ -584,7 +624,7 @@ impl Engine {
             read_timeout: self.config.read_timeout,
             cancel_grace: self.config.cancel_grace,
             large_result_bytes: self.config.large_result_bytes,
-            max_response_bytes: self.config.max_response_bytes,
+            max_response_bytes: response_limit,
             _execution_permit: Arc::new(execution_permit),
         };
         self.register_job(tokio::spawn(task.run())).await;

@@ -431,3 +431,37 @@ Status: `BLOCKED`
 - 暂不添加 LRU：当前保活集合受注册工具数量约束，卸载淘汰会丢失非秘密草稿与结果；以后依据内存测量和明确的草稿保留策略再决定。暂不为消除 chunk 警告单独拆 AntD；保留已测量的分包方式与警告。
 - 后续设计待核对（用户要求后置）：优先考虑关联本地 Foundry/Hardhat 项目目录并发现构建产物中的 ABI，减少手工复制；先核对当前能力、产物格式与目录访问边界，再决定书签、跨工具联动和新面板范围。本轮仅完成样式收尾及 Git 保存，不实现这些扩展。
 - 验收：相关现有 6 个测试文件 / 15 项通过，ESLint、diff --check、Vite 生产构建及 Tauri custom-protocol 离线构建通过。Chromium 与本机 WebKit 五个场景均通过真实滚轮/PageDown输入：宽屏左右独立滚动、窄屏自然页滚动、侧栏滚动、保留隐藏双栏的混合 Tab、普通长页面内隐藏嵌套布局；滚动条计算样式为 none/0px，亮暗焦点清晰、Tab 中英文更新正常，Chromium 0 console error。WebKit 首次测试因系统缩放未达宽屏断点，保留该原始记录，按实际 CSS 视口校正后通过；不作为产品缺陷或性能测量。浏览器证据 `/tmp/blockchainkit-scrollbar-validation`，构建和单测日志 `/tmp/blockchainkit-scroll-affordance-*.log`。
+
+### 项目 ABI 与 Contract Target（2026-11-29）
+
+- 用户确认 Foundry、Hardhat 都是日常工作流，授权首个纵向交付：关联项目 → 发现现有 ABI → 显式采用 → 保存 Contract Target → 沿用合约读写面板。本轮不扩侧栏，不纳入 RPC Console、7702、模拟或新的链上功能。
+- Native Core 新增独立 ABI 文件端口与有界本地文件适配器，识别默认 `out` / `artifacts` 中的 ABI JSON 数组或含 `abi` 的编译产物；允许指定项目内相对产物目录（含 `.`）及导入单文件。界面目前输入绝对路径，不增加原生目录选择器依赖。不执行项目配置、编译脚本，不访问真实节点。编译产物保持用户文件身份，不混入 Managed Artifact。
+- 同名合约按相对产物路径区分；列表只持有摘要，采用时才读取并验证 ABI。目录刷新原子替换成功索引，文件变化后需刷新并重新选择；刷新失败保留旧索引，刷新成功也不自动改动当前 ABI。显式采用会清除旧参数、结果和未执行确认，旧请求不能回写新的调试上下文。
+- Contract Target 持久化名称、地址、规范化链标识、RPC 连接指纹及固定 ABI 快照，来源仅为溯源信息。相同 chain ID 的不同 RPC 分离，不存 endpoint 字符串和连接凭据，复用凭据碰撞检查。预设与粘贴 ABI 同样可保存；重启和原项目文件移走不影响读取快照；移除关联只删索引，保留用户文件和已保存目标。
+- 沿用 ToolLayout、active 生命周期与原有 Operation/写入确认路径；隐藏时不发起扫描或后台轮询。SQLite schema 13→14 增加两个库表及连接索引，保留原 Operation 数据；协议仍为 13，以增量 capability `local-contract-library` 暴露 10 个命令，JS 仅负责 IPC 映射。
+- 资源边界：32 个项目、256 个目标；每项目最多 2048 个 ABI / 2 MiB 索引，单 ABI 256 KiB、编译 JSON 8 MiB，扫描累计读取 256 MiB / 8192 项 / 8 层目录。文件操作在阻塞工作线程执行，5 秒协作式截止、最多 2 个工作槽，超时后槽位保留至实际工作结束，迟到工作不能保存索引。跳过符号链接和 build-info/cache/node_modules/.git，复核路径范围、文件摘要及项目根替换。
+- Rust 回归共 266 项通过：28 unit、10 contract_library、18 store_migration、其余 31 个集成测试程序合计 210 项；8 个预期忽略项为 7 个由父测试启动的崩溃子进程入口及 1 个外部 live RPC 测试。首轮集成测试因全局 TMPDIR 指向沙箱只读目录失败，显式 `TMPDIR=/tmp` 后重跑失败/未运行项通过，无生产代码修改。Engine fmt/Clippy 与 Tauri 全目标/全特性 Clippy 通过。
+- 前端完整运行中 52 文件 / 215 项通过，ContractInteractPanel.library 与 PublicRpcEditor 两个文件因 worker 启动超时未运行，原日志保留；仅补跑这两个文件后 2 文件 / 12 项通过，合计覆盖 54 文件 / 227 项，包含新 ABI 采用与旧写入准备回包的竞态。Vitest agent reporter 不即时打印成功文件，FUSE 项目盘上的 import/environment 初始化较慢，不将这段耗时当作应用运行性能。随后仅修正新增测试 helper 的异步 act 等待，该文件 10/10 再次通过、无 stderr/act 警告，单文件 ESLint 通过；未抑制 console、削弱断言或改动生产代码。证据 `contract-library-act-tests.log`（完整路径 `/tmp/blockchainkit-contract-library-act-tests.log`）。
+- 最终生产 Chromium 验收通过：真实 AntD 搜索筛选 Hardhat 产物、采用、保存、读取快照和合成 IPC 调用 42；常用目标选择器前置后位于 y=276，早于 ABI 来源且首屏可见。1440/650 宽度、亮暗主题共 6 张截图无横向溢出与 console/page error，使用既有独立滚动布局。ESLint 与最终 Vite 构建通过；保留既有 Browserslist 数据陈旧与入口超过 500 kB 提示，没有新增依赖。
+- 最终 Tauri custom-protocol 离线构建通过，产物 `src-tauri/target/debug/blockchainkit`。隔离 XDG 数据的实际 Linux/WebKit 桌面完成：同时发现合成 Foundry/Hardhat 产物 → 采用 → 保存目标 → 通过原 Operation 调用返回 42；删除仅本轮生成的测试项目后，退出并重启应用 → 选择常用目标 → 仍返回 42。验证 endpoint 隔离与摘要不含完整 ABI；两次均为 succeeded/read，仅 4 个 localhost RPC（2 个 eth_chainId、2 个 eth_call），无真实节点访问或广播。验收脚本早期 DOM 对象序列化和控件未启用时点击导致的失败记录保留，修正脚本后通过，未修改产品以迎合脚本。
+- 证据目录 `/tmp/blockchainkit-contract-library-validation`：最终 `chromium-results.json` 与六张截图；实际桌面 `native-validation-20261129-020011` 的两个结果、RPC 请求及隔离数据。检查日志为 `/tmp/blockchainkit-contract-library-{frontend,frontend-retry,engine-tests,engine-integration-tests,tauri-clippy-final,vite-final,native-build-final,native-runtime-verified}.log`。本轮运行验证限本机 Linux/WebKit 与本地夹具，不替代真实链和 Windows/macOS 打包运行验收。专用截图 9766/9237、桌面 inspector 9236 与模拟 RPC 9866 已停止，用户 9754 服务未操作。
+
+### 用户修订：单目录与链上调试（2026-11-29，实施中）
+
+- 本节取代上一节的后续产品方向，保留上一节作为实际实现与验收历史。用户明确不需要项目管理、常用目标或保存目标；目标是链、合约地址、本地 ABI 目录与交易哈希之间的直接调试流程。用户已授权两位执行者按以下切片实施，验收结果逐片补充。
+- 页面仍在现有合约入口，采用「合约调用 / 交易调试」两个模式，共享链/RPC、合约地址及单一目录。ABI 目录常态仅一行：路径、扫描数量、刷新；选择/编辑路径按需展开。目录直接提供已有编译 JSON，不要求登记项目、配置构建工具或维护地址簿。Foundry/Hardhat 产物解析及单文件/粘贴的次要入口可复用。
+- 函数下拉保留读写区分，新增固定宽度的 4-byte selector，与完整规范签名同时显示，例如 `读 balanceOf(address) 0x70a08231`；支持按名称、完整签名或 selector 搜索，选中后可复制 selector。selector 由 Native 从已解析 ABI 生成，React 不自行计算。重载函数各自显示签名和 selector，不因函数名相同合并。
+- 调用模式展示函数、参数和调用/准备计划动作；交易调试模式新增 txhash 与「分析交易」。结果按 Input、Error、Events、原始证据展示，保留来源与当前解析使用的文件路径。首版要求明确填写关注地址并选择目录 ABI，不根据 tx.to 自动填地址或匹配文件；不能把关注地址 ABI 套给其他目标的顶层 input。
+- 严格定位与失败语义：目录/文件不可读、文件摘要过期、候选无法唯一定位、selector 或参数布局不匹配均明确报错。歧义列出路径供显式选定，不取第一个候选；不能解码时保留 raw，不输出猜测参数。某条日志错误不抹掉其他已明确解析的条目。调用在 ABI 无效/未明确选定时不可准备写入。selector 相同只说明接口候选，不能据此断言本地编译版本与部署地址一致。
+- 交易取证复用既有 TransactionInspection 的链身份、hash/区块一致性和持久化证据，保持 ReceiptFacts 格式不变；调试结果另含有界、逐条校验的日志投影。独立严格解码器复用已安装的 Alloy 解析能力，支持 calldata、事件及 Error(string)、Panic(uint256)、custom error。每条日志保留原始内容和 emitter，并检查回执元数据；其他 emitter 不自动套用当前 ABI。多个相同 selector/topic 候选明确报歧义，解码后重编码一致性校验拒绝不匹配布局；indexed 动态值明确标记为无法还原的哈希。
+- 错误来源明确分层：失败 receipt 只证明执行失败。已有 revert bytes 才解码；缺失时展示「交易失败，未取得回滚数据」，提供显式的进一步追踪入口。显式点击才对已入块的失败交易调用固定参数的 debug_traceTransaction/callTracer（onlyTopCall），最多等待 5 秒，并沿用 RPC 响应大小上限。校验顶层 from/to/input 与原交易一致；节点不支持、超时或返回畸形数据时保留 Input/Events 并明确展示追踪失败。本轮不实现 eth_call 重放，也不将模拟结果冒充原交易错误。ABI 文件定位先到产物及其来源路径，源码行级定位/单步调试另需匹配编译信息与执行轨迹，不在首个切片中承诺。
+- 本地目录建立临时的有界文件索引；刷新开始即使旧快照和当前采用的 ABI 失效，必须重新明确选择文件，不静默替换成更新版本。移除运行中的项目/目标 CRUD 和数据库写入职责，保留既有项目/目标表及行。由于新增持久化 plan/result 变体，schema 从 14 前向推进到 15，使旧二进制拒绝误读；不降级、不删除用户库数据，操作证据继续走原 Operation/Managed Artifact。要复现历史解析时保存本次采用的 ABI 证据及摘要，不建立常用目标库。
+- 落地顺序：① 单目录界面与 Native 扫描收敛 + 函数 selector；② txhash → Input/Events 严格解码及来源/错误展示；③ 原交易 revert 数据获取与 Error 解码。每片独立验证，复用 ToolLayout、active 生命周期、隐藏清秘密和拒绝迟到回包。验收覆盖重复文件/selector 冲突、过期文件、错误参数布局、多个日志 emitter、未知/畸形日志、失败无 revert bytes、节点不支持 trace，以及历史结果不随目录刷新漂移。
+
+- 切片①已实现：运行接口收敛为 scan_abi_directory/read_directory_abi/read_abi_file，能力名 local-abi-directory；扫描直接递归所选目录。Native 分配临时 scan_id，并防止迟到扫描覆盖当前目录；目录/文件读取先使旧 ABI 和未执行确认失效。函数 selector 由 Alloy 生成。目录适配器继续限制 2048 项/2 MiB 索引、256 KiB ABI、8 MiB JSON、256 MiB/8192 项/8 层扫描，以及 5 秒协作预算/2 个工作槽。
+
+- 切片②③已实现，最终整合验收进行中：start_transaction_debug 返回原有 OperationDto，能力名 evm-transaction-debug，保存实际采用的 ABI 与目录选取证据。相同 request_id 在文件变化、目录刷新和重启后返回原记录，不重复 RPC；不同语义输入冲突。结果复用于合约页面与任务中心。每项解码最多 64 KiB 原始数据、4096 展开节点/累计 64 KiB 动态值，最多 1024 日志、1 MiB 总解析结果；匿名事件和其他 emitter 不猜测。
+- 前端保留历史分析并根据当前网络/地址/哈希/ABI 标记是否过期；隐藏、切模式或改输入时拒绝迟到响应，切离调用模式立即清私钥草稿和未执行确认。Input/Error/Events 分区展示、事件每页 10 条，原始大证据按需展开。额外回归发现并修复重复输入相同哈希使 AbortController 无法重建的问题；明确失效增加视图版本，即使输入值不变也可再次分析，旧回包不能覆盖新结果。
+- 验证进度：Engine 全量 283 项通过、8 项预期跳过（崩溃子进程入口及显式 live RPC），日志 `/tmp/blockchainkit-engine-final-tests.log`；Engine all-targets Clippy -D warnings 通过（`/tmp/blockchainkit-engine-final-clippy.log`）；最终严格 padding/大小写边界补测待收尾。全仓 ESLint 通过（`/tmp/blockchainkit-abi-debug-final-lint.log`）。前端较早合并定向 46/46 通过，最终补测曾出现 worker 启动超时、零断言执行；保留原始日志，最终全量重跑 56 文件 / 249 项全部通过（`/tmp/blockchainkit-abi-debug-final-ui.log`），包含同值哈希修复后的 18 项目录/交互测试和 9 项调试结果展示测试。保留既有 OperationCenter act 警告和 App 测试 NaN height 提示，不屏蔽控制台。
+
+- 用户要求于本轮停止：已终止仍在运行的 Vite 构建并停止执行者。保留全部源代码与测试证据，不进行 Git 提交。本轮最终 Vite/Tauri 构建及桌面/截图验收尚未完成，不能标记为完整交付；Engine 最终定向回归日志已结束且 transaction_inspection 4/4 通过，后续恢复时先核对整份日志。未启动本轮桌面模拟节点/截图服务，用户 9754 未操作。

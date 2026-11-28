@@ -12,6 +12,7 @@ vi.mock("./ReadBatchOperationPanel.jsx", () => ({ default: () => <div>read batch
 vi.mock("./ObservationOperationPanel.jsx", () => ({ default: ({observation}) => <div>observation-state: {observation.operation.state}</div> }));
 vi.mock("./PendingTransactionsPanel.jsx", () => ({ default: ({observation}) => <div>pending-state: {observation.operation.state}</div> }));
 vi.mock("./TransactionInspectionPanel.jsx", () => ({ default: ({operation}) => <div>transaction-state: {operation.result.transaction_inspection.state}</div> }));
+vi.mock("./ContractDebugResult.jsx", () => ({ default: ({ operation, onRequestTrace }) => <div>debug-abi: {operation.result.transaction_debug.abi_digest}{onRequestTrace && <button onClick={onRequestTrace}>trace</button>}</div> }));
 vi.mock("antd", () => ({
   Alert: ({ title }) => <div role="status">{title}</div>,
   Button: ({ children, onClick, disabled, loading }) => <button onClick={onClick} disabled={disabled || loading}>{children}</button>,
@@ -128,4 +129,12 @@ it("uses transaction facts for saved transaction inspections", async () => {
   act(() => snapshot([{ ...record, state: "succeeded", result: { transaction_inspection: { state: "pending" } } }]));
   fireEvent.click(screen.getByRole("button", { name: "查看 #7" }));
   await screen.findByText("transaction-state: pending");
+});
+
+it("opens saved ABI debug evidence without a live directory or requesting another trace", async () => {
+  render(<OperationCenter active />);
+  act(() => snapshot([{ ...record, state: "succeeded", result: { transaction_debug: { abi_digest: "frozen-abi-version" } } }]));
+  fireEvent.click(screen.getByRole("button", { name: "查看 #7" }));
+  await screen.findByText("debug-abi: frozen-abi-version");
+  expect(screen.queryByRole("button", { name: "trace" })).toBeNull();
 });

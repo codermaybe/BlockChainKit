@@ -9,6 +9,7 @@
       {
         "name": "inspect",
         "signature": "inspect(address)",
+        "selector": "0x065b1c3c",
         "inputs": [
           {
             "name": "owner",
@@ -31,6 +32,7 @@
       {
         "name": "inspect",
         "signature": "inspect(uint256)",
+        "selector": "0xb3e98ae8",
         "inputs": [
           {
             "name": "id",

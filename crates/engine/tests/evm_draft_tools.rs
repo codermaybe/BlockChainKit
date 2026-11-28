@@ -160,10 +160,52 @@ fn human_readable_aliases_agree_with_the_execution_selector() {
         &["1".into()],
     )
     .unwrap();
+    assert!(encoded.starts_with(&description.functions[0].selector));
     assert!(encoded.starts_with(&format!(
         "0x{}",
         hex::encode(&alloy_primitives::keccak256("alias(uint256)")[..4])
     )));
+}
+
+#[test]
+fn selectors_match_known_overloads_and_tuple_calldata() {
+    let shorthand = describe_evm_abi(DescribeAbiRequest {
+        abi: json!([
+            "function safeTransferFrom(address from,address to,uint256 tokenId)",
+            "function safeTransferFrom(address from,address to,uint256 tokenId,bytes data)",
+            "function balanceOf(address owner) view returns (uint256)"
+        ])
+        .to_string(),
+    })
+    .unwrap();
+    let golden = [
+        ("safeTransferFrom(address,address,uint256)", "0x42842e0e"),
+        (
+            "safeTransferFrom(address,address,uint256,bytes)",
+            "0xb88d4fde",
+        ),
+        ("balanceOf(address)", "0x70a08231"),
+    ];
+    for (signature, selector) in golden {
+        let function = shorthand
+            .functions
+            .iter()
+            .find(|function| function.signature == signature)
+            .unwrap();
+        assert_eq!(function.selector, selector);
+    }
+    let tuple = describe(json!([{"type":"function","name":"exactInputSingle","stateMutability":"payable",
+        "inputs":[{"name":"params","type":"tuple","components":[
+            {"name":"tokenIn","type":"address"},{"name":"tokenOut","type":"address"},
+            {"name":"fee","type":"uint24"},{"name":"recipient","type":"address"},
+            {"name":"deadline","type":"uint256"},{"name":"amountIn","type":"uint256"},
+            {"name":"amountOutMinimum","type":"uint256"},{"name":"sqrtPriceLimitX96","type":"uint160"}
+        ]}],"outputs":[{"name":"amountOut","type":"uint256"}]}])).unwrap();
+    assert_eq!(
+        tuple["functions"][0]["signature"],
+        "exactInputSingle((address,address,uint24,address,uint256,uint256,uint256,uint160))"
+    );
+    assert_eq!(tuple["functions"][0]["selector"], "0x414bf389");
 }
 
 #[test]

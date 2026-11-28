@@ -126,6 +126,12 @@ pub enum ChainCallError {
 pub trait ChainPort: Send + Sync {
     async fn probe_identity(&self) -> Result<IdentityObservation, ChainCallError>;
     async fn read(&self, call: ReadCall) -> Result<ReadEvidence, ChainCallError>;
+    /// Fixed, bounded historical top-call trace; never accepts caller-supplied code.
+    async fn transaction_trace(&self, _hash: &str) -> Result<ReadEvidence, ChainCallError> {
+        Err(ChainCallError::Internal {
+            reason: "transaction tracing is unsupported by this adapter".into(),
+        })
+    }
     async fn pending_filter(
         &self,
         _call: PendingFilterCall,
@@ -139,6 +145,10 @@ pub trait ChainPort: Send + Sync {
     fn validate_decoded_value(&self, _value: &str) -> Result<(), ChainCallError> {
         Ok(())
     }
+}
+
+pub(crate) fn transaction_trace_params(hash: &str) -> Value {
+    serde_json::json!([hash, {"tracer":"callTracer","timeout":"5s","tracerConfig":{"onlyTopCall":true}}])
 }
 
 /// Secret-bearing, operation-scoped adapter input. It is deliberately not

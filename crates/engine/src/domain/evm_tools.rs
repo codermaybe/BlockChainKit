@@ -19,6 +19,7 @@ pub struct AbiParameter {
 pub struct AbiFunction {
     pub name: String,
     pub signature: String,
+    pub selector: String,
     pub inputs: Vec<AbiParameter>,
     pub outputs: Vec<AbiParameter>,
     pub state_mutability: String,

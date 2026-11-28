@@ -20,6 +20,8 @@
     "evm-delegation-revocation",
     "evm-transaction-inspection",
     "evm-pending-transactions",
-    "local-base64-decode"
+    "local-base64-decode",
+    "local-abi-directory",
+    "evm-transaction-debug"
   ]
 }

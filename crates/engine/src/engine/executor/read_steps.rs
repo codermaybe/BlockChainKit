@@ -38,6 +38,15 @@ pub(super) async fn step(
     chain
         .validate_decoded_value(&evidence.value)
         .map_err(|error| failed(observed, stage, error))?;
+    let artifact = record_response(ctx, method.as_str(), &evidence).await?;
+    Ok((evidence, artifact))
+}
+
+pub(super) async fn record_response(
+    ctx: &ExecContext,
+    method: &str,
+    evidence: &ReadEvidence,
+) -> Result<Option<ArtifactRef>, Box<WorkOutcome>> {
     let mut entries = Vec::new();
     let artifact = if evidence.raw.size > ctx.large_result_bytes {
         let reference = ctx
@@ -57,7 +66,7 @@ pub(super) async fn step(
     } else {
         None
     };
-    entries.push(ctx.response_entry(method.as_str(), &evidence.raw));
+    entries.push(ctx.response_entry(method, &evidence.raw));
     let receipt = ctx
         .inner
         .store
@@ -65,7 +74,7 @@ pub(super) async fn step(
         .await
         .map_err(|error| Box::new(WorkOutcome::EngineFailed(storage_error(error))))?;
     ctx.publish(receipt.last_seq, receipt.record.state);
-    Ok((evidence, artifact))
+    Ok(artifact)
 }
 
 pub(super) fn decoded(

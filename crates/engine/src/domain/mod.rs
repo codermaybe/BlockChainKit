@@ -13,6 +13,7 @@ pub mod observation;
 
 pub mod preparation;
 
+pub mod abi_directory;
 pub mod connection;
 pub mod explorer;
 
@@ -25,4 +26,5 @@ pub mod diagnostics;
 pub mod local_tools;
 
 pub mod pending;
+pub mod transaction_debug;
 pub mod transaction_inspection;

@@ -11,7 +11,7 @@ Repository / 代码仓库：https://github.com/codermaybe/BlockChainKit
 - EVM balance and data queries: native balance, contract reads, Explorer API, unit conversion
 - EVM transactions: session signing identities, reviewed transfers, chain data
 - EVM advanced tools: transaction history, contract event listener
-- Generic contract interaction from ABI presets or imported ABI
+- Generic contract interaction from a single ABI directory, files, or presets; searchable function signatures and selectors; transaction input, event and revert decoding
 - Local ABI codec: Cast-style signatures, custom parameter rows, calldata/parameters/return values, bidirectional editing
 - Batch workflows: frozen balance checks, token transfer, selected-chain network/Gas queries
 - Solana tools: genesis-verified SOL/SPL/Token-2022 balance batches
@@ -20,11 +20,25 @@ Repository / 代码仓库：https://github.com/codermaybe/BlockChainKit
 - EVM 余额与基础查询：原生余额、合约查询、Explorer API、单位换算
 - EVM 交易：会话签名身份、固定计划转账、基础链数据
 - EVM 进阶工具：交易历史、合约事件监听
-- 通用合约交互：基于 ABI 预设或导入 ABI 生成读写面板
+- 通用合约交互：扫描一个 ABI 目录，兼容 Foundry/Hardhat 产物、单文件及预设；支持按函数签名和 selector 搜索，以及交易 Input、Event 与回滚数据解码
 - 本地 ABI 编解码：Cast 风格签名、自定义参数行、调用数据/纯参数/返回值、双向编辑转换
 - 批量任务：固定批量余额检查、批量转账、所选链网络/Gas 查询
 - Solana 工具：genesis 核验后的 SOL/SPL/Token-2022 余额批次
 - 全局能力：RPC 配置、Explorer API Key、持久化任务中心、敏感输入脱敏
+
+## ABI directory / ABI 目录
+
+Build contracts with your usual Foundry or Hardhat workflow, then enter the absolute output directory in **Contract Interaction → ABI directory** and scan. The workbench recursively reads existing JSON artifacts in that directory; it does not execute configuration or build scripts. Search by contract name, source, or artifact path and explicitly select the file to use. The deployed contract address stays in its own field.
+
+Functions show their read/write status, canonical signature and 4-byte selector. Search by name, signature or selector and copy the selector to compare it with a block explorer. Editing or refreshing the directory, or selecting another file, invalidates the previous call draft and unexecuted confirmation. Stale or unreadable files report errors. Presets, pasted ABI arrays and single-file imports remain in the secondary source controls. Directory scans are temporary; no project registry or saved targets are required.
+
+In **Transaction debug**, provide the network, focused contract address, an explicitly selected directory ABI and a transaction hash. Input and receipt logs are decoded against that ABI; other emitters and ambiguous or incompatible layouts remain explicit errors with raw evidence. A failed receipt alone does not reveal the revert reason. **Get revert data** explicitly requests a bounded `debug_traceTransaction` with `callTracer`; unsupported nodes leave the existing input and event evidence available. This is original transaction tracing, not an `eth_call` replay. Decoding does not prove that a local artifact matches the deployed bytecode or identify a Solidity source line. Each analysis freezes its ABI and evidence in an Operation record; changing the draft labels the prior result as historical, and records remain available after restart.
+
+先用日常 Foundry 或 Hardhat 工作流编译合约，再在 **合约交互 → ABI 目录** 填入产物绝对目录并扫描。工作台递归读取该目录内已有的 JSON 产物，不执行配置或构建脚本。按合约名、来源或产物路径搜索后，显式选择要使用的文件；部署地址独立填写。
+
+函数同时展示读写状态、完整规范签名与 4-byte selector，支持按名称、签名或 selector 搜索和复制，方便与区块浏览器比对。编辑或刷新目录、改选文件都会使旧调用草稿及未执行确认失效；文件过期或不可读时明确报错。预设、粘贴 ABI 数组及单文件导入保留在次要入口。扫描仅保留当前会话快照，无需管理项目或保存常用目标。
+
+切换到 **交易调试**，填入网络、关注合约地址、目录中明确选定的 ABI 和交易哈希，即可查看 Input 与回执事件解码。其他合约发出的日志、歧义签名及不匹配的数据布局会明确报错并保留原始证据。失败回执本身不包含回滚原因；点击 **获取回滚数据** 才会有界请求 `debug_traceTransaction` 的 `callTracer`，节点不支持时仍保留已有 Input 和 Events。此处取证来自原交易追踪，不使用 `eth_call` 重放代替。解码不能证明本地产物与部署字节码一致，也不提供 Solidity 源码行定位。每次分析将 ABI 与证据固定进 Operation 记录；输入变化后旧结果标为历史分析，重启后仍可从任务记录查看。
 
 ## Tech Stack / 技术栈
 

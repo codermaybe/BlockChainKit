@@ -1,5 +1,6 @@
 //! Adapter implementations of the engine's ports.
 
+pub mod abi_files;
 pub mod credentials;
 pub mod evm_abi;
 pub(crate) mod evm_codec;
@@ -22,3 +23,4 @@ pub mod solana;
 pub mod evm_units;
 
 mod evm_diagnostics;
+pub(crate) mod transaction_debug;

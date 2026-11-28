@@ -107,6 +107,25 @@ pub fn inspect(
     tx: &Value,
     receipt: &Value,
 ) -> Result<TransactionInspection, StructuredError> {
+    inspect_input(hash_requested, tx, receipt, false)
+}
+
+/// The debugger retains malformed string input as evidence for its item error.
+/// Every transaction/receipt identity and numeric field remains strict.
+pub(crate) fn inspect_for_debug(
+    hash_requested: &str,
+    tx: &Value,
+    receipt: &Value,
+) -> Result<TransactionInspection, StructuredError> {
+    inspect_input(hash_requested, tx, receipt, true)
+}
+
+fn inspect_input(
+    hash_requested: &str,
+    tx: &Value,
+    receipt: &Value,
+    preserve_input: bool,
+) -> Result<TransactionInspection, StructuredError> {
     let requested = transaction_hash(hash_requested)?;
     if tx.is_null() {
         if !receipt.is_null() {
@@ -127,9 +146,10 @@ pub fn inspect(
         return Err(malformed());
     }
     let input = tx["input"].as_str().ok_or_else(malformed)?;
-    if !input.starts_with("0x")
-        || !input.len().is_multiple_of(2)
-        || !input[2..].bytes().all(|b| b.is_ascii_hexdigit())
+    if !preserve_input
+        && (!input.starts_with("0x")
+            || !input.len().is_multiple_of(2)
+            || !input[2..].bytes().all(|b| b.is_ascii_hexdigit()))
     {
         return Err(malformed());
     }
@@ -143,7 +163,11 @@ pub fn inspect(
         gas_price: optional(&tx["gasPrice"], quantity)?,
         max_fee_per_gas: optional(&tx["maxFeePerGas"], quantity)?,
         max_priority_fee_per_gas: optional(&tx["maxPriorityFeePerGas"], quantity)?,
-        input: input.to_ascii_lowercase(),
+        input: if preserve_input {
+            input.into()
+        } else {
+            input.to_ascii_lowercase()
+        },
         block_number: optional(&tx["blockNumber"], quantity)?,
         block_hash: optional(&tx["blockHash"], hash)?,
         transaction_index: optional(&tx["transactionIndex"], quantity)?,

@@ -4,8 +4,12 @@
 
 #![forbid(unsafe_code)]
 
+mod abi_directory;
+mod transaction_debug;
+
 use std::sync::Arc;
 
+use engine::adapters::abi_files::LocalAbiFiles;
 use engine::adapters::credentials::SessionCredentialVault;
 use engine::adapters::explorer::EtherscanExplorer;
 use engine::adapters::factory::DefaultChainFactory;
@@ -53,6 +57,7 @@ pub fn run() -> tauri::Result<()> {
                     Arc::new(DefaultChainFactory),
                     Arc::new(SessionCredentialVault::bounded(128, 16 * 1024)),
                     ExternalServices {
+                        abi_files: Some(Arc::new(LocalAbiFiles)),
                         explorer: Some(Arc::new(EtherscanExplorer)),
                         solana: Some(Arc::new(HttpSolanaFactory)),
                         transactions: Some(Arc::new(EvmTransactions::new(
@@ -101,6 +106,10 @@ pub fn run() -> tauri::Result<()> {
             encode_evm_abi,
             decode_evm_abi,
             convert_evm_units,
+            abi_directory::scan_abi_directory,
+            abi_directory::read_directory_abi,
+            abi_directory::read_abi_file,
+            transaction_debug::start_transaction_debug,
             get_connection_status,
             bind_connection_credential,
             forget_connection_credential,

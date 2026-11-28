@@ -1,0 +1,44 @@
+{
+  "scan_request": {
+    "root": "/work/contracts"
+  },
+  "scan_response": {
+    "root": "/work/contracts",
+    "revision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "entries": [
+      {
+        "relative_path": "out/Token.sol/Token.json",
+        "contract_name": "Token",
+        "source_name": "src/Token.sol",
+        "file_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "abi_digest": "0988bace6c3efa22273dd242bfcd2804cf0515bd5261c7799c1c17233ef6895e",
+        "function_count": 1,
+        "event_count": 0
+      }
+    ],
+    "skipped": {
+      "non_abi": 0,
+      "invalid": 0,
+      "oversized": 0,
+      "symlinks": 0,
+      "ignored": 1
+    },
+    "scan_id": "1111111111111111111111111111111111111111111111111111111111111111"
+  },
+  "read_request": {
+    "relative_path": "out/Token.sol/Token.json",
+    "expected_file_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "scan_id": "1111111111111111111111111111111111111111111111111111111111111111"
+  },
+  "document_response": {
+    "abi": "[{\"inputs\":[{\"name\":\"account\",\"type\":\"address\"}],\"name\":\"balanceOf\",\"outputs\":[{\"name\":\"\",\"type\":\"uint256\"}],\"stateMutability\":\"view\",\"type\":\"function\"}]",
+    "abi_digest": "0988bace6c3efa22273dd242bfcd2804cf0515bd5261c7799c1c17233ef6895e",
+    "source": {
+      "relative_path": "out/Token.sol/Token.json",
+      "contract_name": "Token",
+      "source_name": "src/Token.sol",
+      "file_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "root": "/work/contracts"
+    }
+  }
+}

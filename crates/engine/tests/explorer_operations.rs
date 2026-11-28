@@ -116,6 +116,7 @@ async fn open(dir: &TempDir, port: Arc<dyn ExplorerPort>, config: EngineConfig) 
         Arc::new(DefaultChainFactory),
         Arc::new(SessionCredentialVault::bounded(128, 16 * 1024)),
         ExternalServices {
+            abi_files: None,
             transactions: None,
             explorer: Some(port),
             solana: None,

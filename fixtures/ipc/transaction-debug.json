@@ -1,0 +1,82 @@
+{
+  "request": {
+    "request_id": "debug-fixture",
+    "endpoint": "http://rpc.test",
+    "credential_ref": null,
+    "expected_network": "0x1",
+    "hash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+    "focus_address": "0x1111111111111111111111111111111111111111",
+    "abi": {
+      "relative_path": "out/Token.sol/Token.json",
+      "expected_file_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "scan_id": "1111111111111111111111111111111111111111111111111111111111111111"
+    },
+    "trace": false
+  },
+  "result": {
+    "inspection": {
+      "hash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+      "state": "mined",
+      "transaction": {
+        "hash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+        "from": "0x2222222222222222222222222222222222222222",
+        "to": "0x1111111111111111111111111111111111111111",
+        "nonce": "1",
+        "value": "0",
+        "gas": "100000",
+        "gas_price": "1",
+        "max_fee_per_gas": null,
+        "max_priority_fee_per_gas": null,
+        "input": "0x70a082310000000000000000000000002222222222222222222222222222222222222222",
+        "block_number": "16",
+        "block_hash": "0x4444444444444444444444444444444444444444444444444444444444444444",
+        "transaction_index": "0",
+        "transaction_type": "0"
+      },
+      "receipt": {
+        "transaction_hash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+        "block_number": "16",
+        "block_hash": "0x4444444444444444444444444444444444444444444444444444444444444444",
+        "transaction_index": "0",
+        "execution_success": false,
+        "gas_used": "21000",
+        "effective_gas_price": "1",
+        "contract_address": null
+      }
+    },
+    "focus_address": "0x1111111111111111111111111111111111111111",
+    "abi_digest": "0988bace6c3efa22273dd242bfcd2804cf0515bd5261c7799c1c17233ef6895e",
+    "abi_source": {
+      "relative_path": "out/Token.sol/Token.json",
+      "contract_name": "Token",
+      "source_name": "src/Token.sol",
+      "file_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "root": "/work/contracts"
+    },
+    "input": {
+      "status": "decoded",
+      "raw": "0x70a082310000000000000000000000002222222222222222222222222222222222222222",
+      "decoded": {
+        "signature": "balanceOf(address)",
+        "selector": "0x70a08231",
+        "parameters": [
+          {
+            "name": "account",
+            "type": "address",
+            "value": "0x2222222222222222222222222222222222222222",
+            "indexed": false,
+            "hashed": false
+          }
+        ]
+      }
+    },
+    "events": [],
+    "error": {
+      "status": "not_requested",
+      "source": "unavailable",
+      "raw": null,
+      "decode": null,
+      "error": null
+    }
+  }
+}

@@ -61,6 +61,7 @@ pub fn describe_abi(
             Ok(AbiFunction {
                 name: function.name.clone(),
                 signature: function.signature(),
+                selector: format!("0x{}", hex::encode(function.selector())),
                 inputs,
                 outputs,
                 state_mutability: function.state_mutability.as_json_str().into(),
@@ -136,7 +137,10 @@ fn describe_parameter(
     })
 }
 
-fn validate_description_shape(value: &Value, depth: usize) -> Result<(), StructuredError> {
+pub(crate) fn validate_description_shape(
+    value: &Value,
+    depth: usize,
+) -> Result<(), StructuredError> {
     if depth > 32 {
         return Err(invalid("ABI description nesting exceeds 32 levels"));
     }

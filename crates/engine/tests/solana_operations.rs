@@ -129,6 +129,7 @@ async fn open(dir: &TempDir, control: Arc<Control>, config: EngineConfig) -> Arc
         Arc::new(DefaultChainFactory),
         Arc::new(SessionCredentialVault::bounded(128, 16384)),
         ExternalServices {
+            abi_files: None,
             transactions: None,
             explorer: None,
             solana: Some(Arc::new(Factory(control))),
@@ -500,6 +501,7 @@ fn solana_crash_child() {
             Arc::new(DefaultChainFactory),
             Arc::new(SessionCredentialVault::bounded(128, 16384)),
             ExternalServices {
+                abi_files: None,
                 transactions: None,
                 explorer: None,
                 solana: Some(Arc::new(Factory(control.clone()))),

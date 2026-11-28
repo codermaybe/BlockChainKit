@@ -187,6 +187,23 @@ impl ChainPort for JsonRpcChain {
         Ok(IdentityObservation { chain_id, raw })
     }
 
+    async fn transaction_trace(&self, hash: &str) -> Result<ReadEvidence, ChainCallError> {
+        crate::domain::transaction_inspection::transaction_hash(hash).map_err(|_| {
+            ChainCallError::Internal {
+                reason: "invalid trace transaction hash".into(),
+            }
+        })?;
+        let (result, raw) = self
+            .call(
+                "debug_traceTransaction",
+                crate::ports::chain::transaction_trace_params(hash),
+            )
+            .await?;
+        let value = result.to_string();
+        self.validate_decoded_value(&value)?;
+        Ok(ReadEvidence { value, raw })
+    }
+
     async fn read(&self, call: ReadCall) -> Result<ReadEvidence, ChainCallError> {
         match call {
             ReadCall::DiagnosticRead { query } => {

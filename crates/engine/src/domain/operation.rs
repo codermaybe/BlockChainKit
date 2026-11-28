@@ -196,6 +196,7 @@ pub fn advance_write(
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ReadKind {
+    TransactionDebug,
     TransactionInspection,
     PendingObservation,
     Delegation,
@@ -217,6 +218,7 @@ impl ReadKind {
     pub fn as_str(&self) -> &'static str {
         match self {
             ReadKind::TransactionInspection => "transaction_inspection",
+            ReadKind::TransactionDebug => "transaction_debug",
             ReadKind::PendingObservation => "pending_observation",
             ReadKind::Delegation => "delegation",
             ReadKind::DelegationRevocation => "delegation_revocation",

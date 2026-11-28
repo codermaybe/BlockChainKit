@@ -15,6 +15,8 @@ vi.mock("../../native/client.js", () => ({
   importSessionIdentity: vi.fn(), prepareEvmWrite: vi.fn(), prepareEvmWriteBatch: vi.fn(),
   getOperation: vi.fn(), revokeSessionIdentity: vi.fn(), startAccountInspection: vi.fn(), waitForOperation: vi.fn(),
 }));
+vi.mock("../../native/abiDirectory.js", () => ({ readAbiFile: vi.fn(), readDirectoryAbi: vi.fn(), scanAbiDirectory: vi.fn() }));
+vi.mock("../../native/transactionDebug.js", () => ({ startTransactionDebug: vi.fn() }));
 vi.mock("./ChainRpcSelector.jsx", () => ({ default: () => null }));
 vi.mock("./SensitiveField.jsx", () => ({ default: ({ value, setValue, disabled }) => <input aria-label="Signing draft" value={value} disabled={disabled} onChange={event => setValue(event.target.value)} /> }));
 vi.mock("./WriteOperationPanel.jsx", () => ({ default: ({ operation }) => <span>Write #{operation.id}</span> }));
@@ -29,7 +31,7 @@ vi.mock("antd", () => {
     Select: ({ value, onChange, disabled, options, "aria-label": label }) => <select aria-label={label} value={value || ""} onChange={event => onChange(event.target.value)} disabled={disabled}>
       <option value="">Choose</option>{options.flatMap(item => item.options || [item]).map(item => <option key={item.value} value={item.value}>{item.value}</option>)}
     </select>,
-    Segmented: () => null,
+    Segmented: ({ options, value, onChange, "aria-label": label }) => <select aria-label={label} value={value} onChange={(event) => onChange(event.target.value)}>{options.map((item) => <option value={item.value} key={item.value}>{item.label}</option>)}</select>,
     message: { error: vi.fn(), success: vi.fn() },
   };
 });
@@ -116,4 +118,25 @@ it("restores a contract read from its existing task after hiding", async () => {
   expect(startAccountInspection).toHaveBeenCalledTimes(1);
   expect(getOperation).toHaveBeenCalledExactlyOnceWith(19);
   expect(prepareEvmWrite).not.toHaveBeenCalled();
+});
+
+it("switching to transaction debugging clears signing secrets and unexecuted write confirmations", async () => {
+  prepareEvmWrite.mockResolvedValue({ id: 18 });
+  render(<ContractInteractPanel presets={[{ key: "general", name: "General", abi: "test-abi" }]} />);
+  fireEvent.change(screen.getByLabelText("Contract Address"), { target: { value: "contract-address" } });
+  fireEvent.change(screen.getByLabelText("Function"), { target: { value: "set()" } });
+  fireEvent.change(screen.getByLabelText("Signing draft"), { target: { value: "unsent-secret" } });
+  await act(async () => fireEvent.change(screen.getByLabelText("Contract mode"), { target: { value: "debug" } }));
+  expect(screen.queryByLabelText("Signing draft")).toBeNull();
+  await act(async () => fireEvent.change(screen.getByLabelText("Contract mode"), { target: { value: "call" } }));
+  expect(screen.getByLabelText("Signing draft")).toHaveValue("");
+  fireEvent.change(screen.getByLabelText("Signing draft"), { target: { value: "synthetic-secret" } });
+  await act(async () => fireEvent.click(screen.getByText("Prepare write plan")));
+  expect(screen.getByText("Write #18")).toBeInTheDocument();
+  await act(async () => fireEvent.change(screen.getByLabelText("Contract mode"), { target: { value: "debug" } }));
+  expect(screen.queryByLabelText("Signing draft")).toBeNull();
+  await act(async () => fireEvent.change(screen.getByLabelText("Contract mode"), { target: { value: "call" } }));
+  expect(screen.queryByText("Write #18")).toBeNull();
+  expect(screen.queryByLabelText("Signing draft")).toBeNull();
+  expect(prepareEvmWrite).toHaveBeenCalledTimes(1);
 });
