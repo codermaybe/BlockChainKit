@@ -1,4 +1,5 @@
 import { useToolActive } from "../../../../state/ToolLifecycleContext.jsx";
+import { useToolNavigation } from "../../../../state/ToolNavigationContext.jsx";
 import { useEffect, useRef, useState } from "react";
 import { Alert, Button, Input, Segmented, Select } from "antd";
 import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-react";
@@ -11,6 +12,8 @@ import { CopyButton, TechDetails, DataList, Field, FormPanel, FormSection, Hint,
 export default function AbiCodec({ active: requestedActive = true }) {
   const active = useToolActive(requestedActive);
   const { t, format } = useI18n();
+  const { request } = useToolNavigation();
+  const appliedHandoff = useRef(null);
   const [view, setView] = useState("encode");
   const [encoder, setEncoder] = useState({ mode: "calldata", source: "signature", signature: "", name: "", rows: [], applied: null });
   const [decoder, setDecoder] = useState({ mode: "calldata", signature: "", data: "" });
@@ -25,6 +28,14 @@ export default function AbiCodec({ active: requestedActive = true }) {
     setPending("");
     return () => { mounted.current = false; revision.current += 1; };
   }, [active]);
+  useEffect(() => {
+    if (!active || request?.payload?.kind !== "abi-decode" || appliedHandoff.current === request.token) return;
+    appliedHandoff.current = request.token;
+    revision.current += 1;
+    setSnapshot(null); setFailure(null); setPending("");
+    setDecoder({ mode: "calldata", signature: "", data: request.payload.data });
+    setView("decode");
+  }, [active, request]);
 
   const mode = view === "encode" ? encoder.mode : decoder.mode;
   const signature = view === "decode" ? decoder.signature : encoder.source === "signature" ? encoder.signature : composeCodecSignature(encoder.name, encoder.rows, encoder.mode);

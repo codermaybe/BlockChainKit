@@ -5,6 +5,7 @@ import fixture from "../../../../../fixtures/ipc/evm-codec.json";
 import { I18nProvider } from "../../../../lib/i18n.jsx";
 import { decodeEvmAbi, describeEvmCodecSignature, encodeEvmAbi } from "../../../../native/client.js";
 import AbiCodec from "./AbiCodec.jsx";
+import { ToolNavigationContext } from "../../../../state/ToolNavigationContext.jsx";
 
 vi.mock("../../../../native/client.js", () => ({ decodeEvmAbi: vi.fn(), describeEvmCodecSignature: vi.fn(), encodeEvmAbi: vi.fn() }));
 vi.mock("antd", () => {
@@ -39,6 +40,18 @@ beforeEach(() => {
   describeEvmCodecSignature.mockResolvedValue(fixture.schema);
   encodeEvmAbi.mockResolvedValue(result);
   decodeEvmAbi.mockResolvedValue(result);
+});
+
+it("accepts a calldata handoff as an unexecuted Decode draft and applies each token once", () => {
+  const request = { id: "abi", token: 1, payload: { kind: "abi-decode", data: fixture.data } };
+  const tree = active => <I18nProvider><ToolNavigationContext.Provider value={{ request, navigate: vi.fn() }}><AbiCodec active={active} /></ToolNavigationContext.Provider></I18nProvider>;
+  const view = render(tree(true));
+  expect(screen.getByLabelText("十六进制 data")).toHaveValue(fixture.data);
+  expect(screen.getByLabelText("函数签名 / 解析格式")).toHaveValue("");
+  expect(decodeEvmAbi).not.toHaveBeenCalled();
+  change("函数签名 / 解析格式", "transfer(address,uint256)");
+  view.rerender(tree(false)); view.rerender(tree(true));
+  expect(screen.getByLabelText("函数签名 / 解析格式")).toHaveValue("transfer(address,uint256)");
 });
 
 it("generates parameter rows and completes Encode -> Decode -> editable Encode", async () => {

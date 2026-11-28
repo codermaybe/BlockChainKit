@@ -3,8 +3,9 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../lib/i18n.jsx";
 import { TaskCenterContext } from "../../state/TaskCenterContext.jsx";
 import TransactionInspectionPanel from "./TransactionInspectionPanel.jsx";
+import { ToolNavigationContext } from "../../state/ToolNavigationContext.jsx";
 
-vi.mock("antd", () => ({ Alert: ({ title }) => <div role="alert">{title}</div> }));
+vi.mock("antd", () => ({ Alert: ({ title }) => <div role="alert">{title}</div>, Button: ({ children, disabled, onClick }) => <button disabled={disabled} onClick={onClick}>{children}</button> }));
 const HASH = `0x${"abcdef01".repeat(8)}`;
 const base = {
   id: 31, state: "succeeded", result: { transaction_inspection: {
@@ -65,4 +66,16 @@ it("shows the retained running query as in progress while its result is still pe
   expect(screen.getByText("正在查询交易与回执")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "查看任务 #31" })).toBeInTheDocument();
   expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("shows exact native units, gas fees, calldata, and hands off data without executing a decode", () => {
+  const navigate = vi.fn();
+  const operation = withReceipt({ execution_success: false, gas_used: "21000", effective_gas_price: "1000000000", logs: [] });
+  operation.result.transaction_inspection.transaction = { ...base.result.transaction_inspection.transaction, input: "0xa9059cbb" + "0".repeat(128), max_fee_per_gas: "2000000000", max_priority_fee_per_gas: "1000000000" };
+  render(<I18nProvider><ToolNavigationContext.Provider value={{ navigate, request: null }}><TransactionInspectionPanel operation={operation} /></ToolNavigationContext.Provider></I18nProvider>);
+  expect(screen.getByText("0.009007199254740993", { exact: true })).toBeInTheDocument();
+  expect(screen.getByText("0.000021", { exact: true })).toBeInTheDocument();
+  expect(screen.getByText("0xa9059cbb", { exact: true })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "送入 ABI 解码" }));
+  expect(navigate).toHaveBeenCalledExactlyOnceWith("abi", { kind: "abi-decode", data: operation.result.transaction_inspection.transaction.input });
 });

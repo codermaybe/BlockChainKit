@@ -1,4 +1,5 @@
 import { useToolActive } from "../../../../state/ToolLifecycleContext.jsx";
+import { useToolNavigation } from "../../../../state/ToolNavigationContext.jsx";
 import { useOperationRefresh } from "../../../../hooks/useOperationRefresh.js";
 import { useEffect, useRef, useState } from "react";
 import { Alert, Button, Input, InputNumber, Segmented, Select } from "antd";
@@ -9,6 +10,9 @@ import ChainRpcSelector from "../../../shared/ChainRpcSelector.jsx";
 import ReadBatchOperationPanel from "../../../shared/ReadBatchOperationPanel.jsx";
 import PendingTransactionsPanel from "../../../shared/PendingTransactionsPanel.jsx";
 import TransactionInspectionPanel from "../../../shared/TransactionInspectionPanel.jsx";
+import DelegationInspectionPanel from "../../../shared/DelegationInspectionPanel.jsx";
+import AccountStoragePanel from "../../../shared/AccountStoragePanel.jsx";
+import { ToolActivityProvider } from "../../../../state/ToolLifecycleContext.jsx";
 import { AdvancedOptions, Field, FormPanel, FormSection, ResultPanel, ToolLayout } from "../../../kit/workspace.jsx";
 
 const TEXT = {
@@ -19,10 +23,18 @@ const ACTIVE = new Set(["prepared", "running", "cancel_requested"]);
 
 export default function EthereumBasicData({ active: requestedActive = true }) {
   const active = useToolActive(requestedActive);
+  const { request } = useToolNavigation();
+  const appliedHandoff = useRef(null);
   const { locale } = useI18n();
   const text = TEXT[locale] || TEXT.en;
   const chain = useChainRpc();
   const [mode, setMode] = useState("network");
+  const [visited, setVisited] = useState([]);
+  useEffect(() => {
+    if (!active || request?.payload?.kind !== "account-storage" || appliedHandoff.current === request.token) return;
+    appliedHandoff.current = request.token;
+    setMode("storage"); setVisited(current => current.includes("storage") ? current : [...current, "storage"]);
+  }, [active, request]);
   const [hash, setHash] = useState("");
   const [duration, setDuration] = useState(60000);
   const [maxHashes, setMaxHashes] = useState(200);
@@ -82,8 +94,12 @@ export default function EthereumBasicData({ active: requestedActive = true }) {
     invalidate(); setMode("transaction"); setHash(value); setTransaction(null);
     void start("transaction", value);
   };
+  const extraMode = mode === "delegation" || mode === "storage";
   const empty = mode === "network" ? !batch : mode === "transaction" ? !transaction : !observation;
-  return <ToolLayout
+  const options = ["network", "transaction", "pending", "delegation", "storage"].map(value => ({ value, label: text[value] || (value === "delegation" ? (locale === "zh" ? "账户委托 / 7702" : "Delegation / 7702") : "Code / Storage") }));
+  return <div className="tool-workspace">
+    <div className="shrink-0 overflow-x-auto"><Segmented aria-label={text.mode} value={mode} options={options} onChange={value => { invalidate(); setMode(value); setVisited(current => current.includes(value) ? current : [...current, value]); }} /></div>
+    <div hidden={extraMode} className="tool-page !h-auto min-h-0 flex-1 !p-0"><ToolActivityProvider active={active && !extraMode}><ToolLayout
     form={<FormPanel footer={<>
       {error && !(mode === "transaction" && transaction?.error) && <Alert type="error" showIcon title={error} />}
       <Button type="primary" block loading={busy} disabled={mode === "pending" && !!activeObservation} onClick={() => start()}>
@@ -93,7 +109,6 @@ export default function EthereumBasicData({ active: requestedActive = true }) {
     </>}>
       <FormSection title={text.network}><ChainRpcSelector {...chain} disabled={busy} /></FormSection>
       <FormSection title={text.mode}>
-        <Segmented block disabled={busy} value={mode} options={["network", "transaction", "pending"].map(value => ({ value, label: text[value] }))} onChange={(value) => { invalidate(); setMode(value); }} />
         {mode === "transaction" && <Field label={text.hash} htmlFor="transaction-hash">
           <Input id="transaction-hash" className="font-mono" value={hash} placeholder="0x…" maxLength={66} onChange={(event) => { invalidate(); setHash(event.target.value); setTransaction(null); }} onPressEnter={(event) => { if (!event.nativeEvent?.isComposing) void start(); }} />
         </Field>}
@@ -111,8 +126,11 @@ export default function EthereumBasicData({ active: requestedActive = true }) {
     </FormPanel>}
     result={<ResultPanel title={text[`${mode}Result`]} empty={empty} emptyText={text.empty}>
       {mode === "network" && batch && <ReadBatchOperationPanel active={active} key={batch.operation.id} batch={batch} />}
-      {mode === "transaction" && transaction && <TransactionInspectionPanel operation={transaction} />}
+      {mode === "transaction" && transaction && <TransactionInspectionPanel operation={transaction} symbol={chain.symbol} />}
       {mode === "pending" && observation && <PendingTransactionsPanel active={active} key={observation.operation.id} observation={observation} onChange={setObservation} onInspect={inspect} />}
     </ResultPanel>}
-  />;
+  /></ToolActivityProvider></div>
+    {(mode === "delegation" || visited.includes("delegation")) && <div hidden={mode !== "delegation"} className="tool-page !h-auto min-h-0 flex-1 !p-0"><ToolActivityProvider active={active && mode === "delegation"}><DelegationInspectionPanel chain={chain} /></ToolActivityProvider></div>}
+    {(mode === "storage" || visited.includes("storage")) && <div hidden={mode !== "storage"} className="tool-page !h-auto min-h-0 flex-1 !p-0"><ToolActivityProvider active={active && mode === "storage"}><AccountStoragePanel chain={chain} /></ToolActivityProvider></div>}
+  </div>;
 }

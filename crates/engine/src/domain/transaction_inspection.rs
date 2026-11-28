@@ -52,6 +52,15 @@ pub struct ReceiptFacts {
     pub gas_used: String,
     pub effective_gas_price: Option<String>,
     pub contract_address: Option<String>,
+    /// Historical records did not project logs. None preserves that distinction.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub logs: Option<Vec<Value>>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub logs_omitted: usize,
+}
+
+fn is_zero(value: &usize) -> bool {
+    *value == 0
 }
 fn malformed() -> StructuredError {
     StructuredError::new(
@@ -197,6 +206,13 @@ fn inspect_input(
             Some("1") => Some(true),
             _ => return Err(malformed()),
         };
+        // TransactionDebug already owns a separately bounded raw/decode log
+        // projection. Avoid duplicating its evidence in the summary as well.
+        let (logs, logs_omitted) = if preserve_input {
+            (None, 0)
+        } else {
+            receipt_logs(receipt.get("logs"))?
+        };
         let receipt = ReceiptFacts {
             transaction_hash: hash(&receipt["transactionHash"])?,
             block_number: quantity(&receipt["blockNumber"])?,
@@ -206,6 +222,8 @@ fn inspect_input(
             gas_used: quantity(&receipt["gasUsed"])?,
             effective_gas_price: optional(&receipt["effectiveGasPrice"], quantity)?,
             contract_address: optional(&receipt["contractAddress"], address)?,
+            logs,
+            logs_omitted,
         };
         if receipt.transaction_hash != requested
             || Some(&receipt.block_number) != facts.block_number.as_ref()
@@ -222,4 +240,42 @@ fn inspect_input(
         transaction: Some(facts),
         receipt,
     })
+}
+
+// Keep the transaction summary usable for very large receipts. Raw evidence
+// remains in the Operation artifact; the UI projection has an explicit cap.
+fn receipt_logs(value: Option<&Value>) -> Result<(Option<Vec<Value>>, usize), StructuredError> {
+    let Some(value) = value else {
+        return Ok((None, 0));
+    };
+    let logs = value.as_array().ok_or_else(malformed)?;
+    let mut bytes = 0usize;
+    let retained: Vec<_> = logs
+        .iter()
+        .take(1024)
+        .take_while(|log| {
+            bytes = bytes.saturating_add(log.to_string().len());
+            bytes <= 1024 * 1024
+        })
+        .cloned()
+        .collect();
+    let omitted = logs.len() - retained.len();
+    Ok((Some(retained), omitted))
+}
+
+#[cfg(test)]
+mod receipt_projection_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn absent_logs_are_distinct_from_empty_and_large_receipts_are_bounded() {
+        assert_eq!(receipt_logs(None).unwrap(), (None, 0));
+        assert_eq!(receipt_logs(Some(&json!([]))).unwrap(), (Some(vec![]), 0));
+        assert!(receipt_logs(Some(&json!({}))).is_err());
+        let value = json!((0..1025).map(|i| json!({"logIndex":i})).collect::<Vec<_>>());
+        let (logs, omitted) = receipt_logs(Some(&value)).unwrap();
+        assert_eq!(logs.unwrap().len(), 1024);
+        assert_eq!(omitted, 1);
+    }
 }

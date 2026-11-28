@@ -1,5 +1,8 @@
-import { Alert } from "antd";
+import { Alert, Button } from "antd";
 import { useI18n } from "../../lib/i18n.jsx";
+import { useToolNavigation } from "../../state/ToolNavigationContext.jsx";
+import { formatNativeUnits } from "../../native/client.js";
+import ReceiptLogsPanel from "./ReceiptLogsPanel.jsx";
 import { OperationLink } from "../../state/TaskCenterContext.jsx";
 import { DataList, Mono, StateTag, StatusBanner, TechDetails } from "../kit/workspace.jsx";
 
@@ -8,8 +11,9 @@ const TEXT = {
   en: { hash: "Transaction hash", not_found: "Not found", pending: "Pending", mined: "Mined", from: "From", to: "To", creation: "Contract creation", value: "Value (Wei)", block: "Block", execution: "Execution", success: "Succeeded", failed: "Failed", noReceipt: "No receipt yet", unknown: "Receipt has no execution status", absent: "The current node did not return this transaction", gas: "Gas limit", gasUsed: "Gas used", gasPrice: "Effective gas price (Wei)", details: "Transaction details", contract: "Created contract", unavailable: "Transaction result unavailable" },
 };
 
-export default function TransactionInspectionPanel({ operation }) {
+export default function TransactionInspectionPanel({ operation, symbol = "ETH" }) {
   const { locale } = useI18n();
+  const { navigate } = useToolNavigation();
   const text = TEXT[locale] || TEXT.en;
   const result = operation.result?.transaction_inspection;
   if (!operation.error && !result && ["prepared", "running", "cancel_requested"].includes(operation.state)) {
@@ -18,6 +22,9 @@ export default function TransactionInspectionPanel({ operation }) {
   if (operation.error || !result) return <Alert type="error" showIcon title={operation.error?.message || text.unavailable} />;
   const tx = result.transaction;
   const receipt = result.receipt;
+  const quantity = (raw, decimals) => raw == null ? "—" : formatNativeUnits(raw, decimals);
+  const totalFee = receipt?.gas_used != null && receipt?.effective_gas_price != null
+    ? (BigInt(receipt.gas_used) * BigInt(receipt.effective_gas_price)).toString() : null;
   return <div className="flex flex-col gap-4">
     <div className="flex items-center justify-between gap-2">
       <StateTag tone={result.state === "mined" ? "info" : "muted"}>{text[result.state] || result.state}</StateTag>
@@ -30,15 +37,29 @@ export default function TransactionInspectionPanel({ operation }) {
         { key: "from", label: text.from, children: <Mono copyable>{tx.from}</Mono> },
         { key: "to", label: text.to, children: tx.to ? <Mono copyable>{tx.to}</Mono> : text.creation },
         { key: "value", label: text.value, children: <Mono>{tx.value}</Mono> },
+        { key: "nativeValue", label: `${locale === "zh" ? "金额" : "Value"} (${symbol})`, children: quantity(tx.value, 18) },
         { key: "nonce", label: "Nonce", children: tx.nonce },
         { key: "block", label: text.block, children: tx.block_number ?? "—" },
         { key: "execution", label: text.execution, children: receipt?.execution_success == null ? (receipt ? text.unknown : text.noReceipt) : <StateTag tone={receipt.execution_success ? "success" : "danger"}>{receipt.execution_success ? text.success : text.failed}</StateTag> },
         { key: "gas", label: text.gas, children: tx.gas },
         { key: "gasUsed", label: text.gasUsed, children: receipt?.gas_used ?? "—" },
         { key: "gasPrice", label: text.gasPrice, children: receipt?.effective_gas_price ?? "—" },
+        { key: "gasPriceGwei", label: "Effective Gas (Gwei)", children: quantity(receipt?.effective_gas_price, 9) },
+        tx.max_fee_per_gas != null && { key: "maxFee", label: "Max Fee (Gwei)", children: quantity(tx.max_fee_per_gas, 9) },
+        tx.max_priority_fee_per_gas != null && { key: "priorityFee", label: "Priority Fee (Gwei)", children: quantity(tx.max_priority_fee_per_gas, 9) },
+        { key: "totalFee", label: `${locale === "zh" ? "执行 Gas 费" : "Execution gas fee"} (${symbol})`, children: quantity(totalFee, 18) },
       ] : []),
       ...(receipt?.contract_address ? [{ key: "contract", label: text.contract, children: <Mono copyable>{receipt.contract_address}</Mono> }] : []),
     ]} />
+    {totalFee != null && <p className="m-0 text-xs text-muted-foreground">{locale === "zh" ? "Gas 已用 × 实际 Gas 单价；不含 Blob 费或链特有的 L1 数据费。" : "Gas used × effective gas price; excludes blob fees and chain-specific L1 data fees."}</p>}
+    {tx?.input != null && <div className="flex flex-col gap-2">
+      <DataList items={[
+        { key: "selector", label: "4-byte Selector", children: !tx.to ? (locale === "zh" ? "创建合约字节码，无函数 selector" : "Creation bytecode; no function selector") : tx.input.length >= 10 ? <Mono copyable>{tx.input.slice(0, 10)}</Mono> : (locale === "zh" ? "不足 4 bytes" : "Fewer than 4 bytes") },
+        { key: "input", label: `Input / Calldata · ${Math.max(0, (tx.input.length - 2) / 2)} bytes`, wide: true, children: <div className="max-h-48 overflow-auto"><Mono copyable>{tx.input}</Mono></div> },
+      ]} />
+      {navigate && <Button size="small" disabled={tx.input === "0x" || !tx.to} onClick={() => navigate("abi", { kind: "abi-decode", data: tx.input })}>{locale === "zh" ? "送入 ABI 解码" : "Open in ABI decoder"}</Button>}
+    </div>}
+    {receipt && <TechDetails summary={`Receipt Logs${Array.isArray(receipt.logs) ? ` (${receipt.logs.length})` : ""}`}>{() => <ReceiptLogsPanel receipt={receipt} />}</TechDetails>}
     <TechDetails summary={text.details}>{() => <pre className="m-0 max-h-80 overflow-auto whitespace-pre-wrap break-all text-xs">{JSON.stringify(result, null, 2)}</pre>}</TechDetails>
   </div>;
 }
