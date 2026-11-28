@@ -12,6 +12,7 @@ import ObservationOperationPanel from "./ObservationOperationPanel.jsx";
 import PendingTransactionsPanel from "./PendingTransactionsPanel.jsx";
 import TransactionInspectionPanel from "./TransactionInspectionPanel.jsx";
 import ContractDebugResult from "./ContractDebugResult.jsx";
+import { SolanaInspectionResult } from "../features/solana/SolanaInspector.jsx";
 import { getEvmReadBatch, getEvmWriteBatch, getEvmObservation, getOperation, getPendingTransactions } from "../../native/client.js";
 import { DataList, Mono, StateTag, TechDetails } from "../kit/workspace.jsx";
 import ArtifactViewer from "./ArtifactViewer.jsx";
@@ -22,6 +23,8 @@ const json = (value) => JSON.stringify(value, null, 2);
 
 function operationLabel(record) {
   const plan = record.plan_snapshot;
+  if (plan.kind === "rpc_console") return `RPC ${plan.request.method}`;
+  if (plan.kind === "solana_inspection") return `Solana ${plan.query.kind}`;
   if (plan.kind === "solana_read_batch") return "Solana Read Batch";
   if (plan.kind === "solana_read") return `Solana ${plan.read.kind}`;
   if (plan.kind === "explorer_read") return `Explorer ${plan.query.kind}`;
@@ -156,7 +159,7 @@ function OperationDetail({ operation, onChange, onContinuation, active, zh }) {
       const outcome = await cancelOperation(operation.id);
       if(signal.aborted)return;
       onChange(outcome.operation);
-      setNotice(outcome.too_late ? (zh ? "交易已进入广播，无法取消；请核对回执。" : "Broadcast has begun; cancellation is too late. Check the receipt.")
+      setNotice(outcome.too_late ? (operation.plan_snapshot.kind === "rpc_console" ? (zh ? "请求已派发，无法取消；请检查节点实际结果。" : "The request was dispatched; inspect the node to establish its outcome.") : (zh ? "交易已进入广播，无法取消；请核对回执。" : "Broadcast has begun; cancellation is too late. Check the receipt."))
         : outcome.already_terminal ? (zh ? "任务已结束。" : "Task has already ended.")
           : (zh ? "取消请求已记录；正在执行的任务会在安全检查点停止。" : "Cancellation recorded; running work stops at a safe checkpoint."));
     } catch (cause) { if(!signal.aborted)setNotice(cause.message); }
@@ -183,6 +186,7 @@ function OperationDetail({ operation, onChange, onContinuation, active, zh }) {
     {notice && <Alert title={notice} type="info" showIcon />}
     {isPending ? (batch && <PendingTransactionsPanel key={operation.id} observation={batch} active={active} onChange={(next) => onChange(next.operation)} onContinuation={onContinuation} />) : isObservation ? (batch && <ObservationOperationPanel key={operation.id} observation={batch} active={active} onContinuation={onContinuation} />) : isBatch ? (batch && (isSolana ? <SolanaReadBatchPanel key={operation.id} batch={batch} active={active} /> : isReadBatch ? <ReadBatchOperationPanel key={operation.id} batch={batch} active={active} /> : <BatchOperationPanel key={operation.id} batch={batch} active={active} />)) : operation.effect_class === "broadcast" && operation.plan_snapshot.transaction
       ? <WriteOperationPanel operation={operation} onChange={onChange} active={active} />
+      : operation.plan_snapshot.kind === "solana_inspection" ? <SolanaInspectionResult operation={operation} />
       : operation.result?.transaction_debug ? <ContractDebugResult operation={operation} active={active} />
       : operation.result?.transaction_inspection ? <TransactionInspectionPanel operation={operation} />
       : <>

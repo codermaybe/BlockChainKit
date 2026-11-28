@@ -5,6 +5,11 @@
 #![forbid(unsafe_code)]
 
 mod abi_directory;
+mod chain_inspector;
+mod contract_workbench;
+mod rpc_console;
+mod scratchpad;
+mod solana_inspection;
 mod transaction_debug;
 
 use std::sync::Arc;
@@ -101,6 +106,18 @@ pub fn run() -> tauri::Result<()> {
         .invoke_handler(tauri::generate_handler![
             handshake,
             decode_base64,
+            scratchpad::run_scratchpad,
+            scratchpad::read_draft_text,
+            chain_inspector::decode_receipt_log,
+            chain_inspector::inspect_account_code,
+            chain_inspector::normalize_account_query,
+            rpc_console::describe_rpc_console,
+            rpc_console::start_rpc_console,
+            solana_inspection::start_solana_inspection,
+            contract_workbench::encode_contract_calldata,
+            contract_workbench::prepare_contract_simulation,
+            contract_workbench::decode_contract_output,
+            contract_workbench::decode_contract_revert,
             describe_evm_abi,
             describe_evm_codec_signature,
             encode_evm_abi,

@@ -18,12 +18,15 @@ pub mod connection;
 pub mod explorer;
 
 pub mod solana;
+pub mod solana_inspection;
 
 pub mod evm_tools;
 
 pub mod delegation;
 pub mod diagnostics;
 pub mod local_tools;
+pub mod rpc_console;
+pub mod scratchpad;
 
 pub mod pending;
 pub mod transaction_debug;

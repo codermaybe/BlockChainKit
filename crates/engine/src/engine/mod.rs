@@ -13,6 +13,8 @@ mod observations;
 mod pending;
 mod preparations;
 mod read_batches;
+mod rpc_console;
+mod solana_inspection;
 mod transaction_debug;
 mod transaction_trace;
 mod writes;
@@ -256,6 +258,8 @@ impl Engine {
                 || crate::domain::pending::is_pending(&record)
             {
                 crate::domain::observation::advance_observation(record.state, transition)?
+            } else if crate::domain::rpc_console::is_rpc_console(&record) {
+                crate::domain::rpc_console::advance_console(record.state, transition)?
             } else if crate::domain::batch::is_write_batch(&record) {
                 crate::domain::batch::advance_batch(record.state, transition)?
             } else if record.effect_class == EffectClass::Broadcast {

@@ -7,9 +7,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 mod artifacts;
+pub mod chain_inspector;
+pub mod contract_workbench;
 mod local_tools;
 pub use artifacts::{ArtifactEncodingDto, ArtifactPageDto, ArtifactPageRequest, artifact_page_dto};
-pub use local_tools::{Base64Content, Base64DecodeDto, Base64DecodeRequest, decode_base64};
+pub use local_tools::{
+    Base64Content, Base64DecodeDto, Base64DecodeRequest, decode_base64, read_draft_text,
+    run_scratchpad,
+};
 
 use crate::domain::error::StructuredError;
 use crate::domain::operation::{
@@ -40,6 +45,7 @@ pub fn handshake() -> HandshakeDto {
         capabilities: vec![
             CAPABILITY_ACCOUNT_INSPECTION.to_string(),
             "evm-write".into(),
+            "evm-advanced-transfers".into(),
             "rpc-inspection".into(),
             "evm-write-batch".into(),
             "evm-read-batch".into(),
@@ -48,6 +54,7 @@ pub fn handshake() -> HandshakeDto {
             "connection-credentials".into(),
             "explorer-read".into(),
             "solana-read-batch".into(),
+            "solana-inspection".into(),
             "evm-draft-tools".into(),
             "evm-diagnostics".into(),
             "evm-abi-codec".into(),
@@ -57,6 +64,11 @@ pub fn handshake() -> HandshakeDto {
             "evm-transaction-inspection".into(),
             "evm-pending-transactions".into(),
             "local-base64-decode".into(),
+            "local-scratchpad".into(),
+            "local-draft-text".into(),
+            "evm-chain-inspector".into(),
+            "evm-contract-workbench".into(),
+            "evm-rpc-console".into(),
             "local-abi-directory".into(),
             "evm-transaction-debug".into(),
         ],

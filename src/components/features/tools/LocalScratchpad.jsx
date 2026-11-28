@@ -22,15 +22,15 @@ export default function LocalScratchpad({ kind = "hash", active: requestedActive
   const [encoding, setEncoding] = useState(MODES[kind]?.[0]?.[0]);
   const [input, setInput] = useState(""); const [result, setResult] = useState(null);
   const [error, setError] = useState(""); const [busy, setBusy] = useState(false);
-  const generation = useRef(0); const pending = useRef(false);
-  useEffect(() => { pending.current = false; setBusy(false); return () => { generation.current++; }; }, [active]);
-  function invalidate() { generation.current++; pending.current = false; setBusy(false); setResult(null); setError(""); }
+  const generation = useRef({ value: 0 }); const pending = useRef(false);
+  useEffect(() => { const counter = generation.current; pending.current = false; setBusy(false); return () => { counter.value++; }; }, [active]);
+  function invalidate() { generation.current.value++; pending.current = false; setBusy(false); setResult(null); setError(""); }
   async function run() {
     if (!active || pending.current) return;
-    const ticket = ++generation.current; pending.current = true; setBusy(true); setError(""); setResult(null);
-    try { const next = await runScratchpad({ kind, input, ...(kind !== "checksum" ? { encoding } : {}) }); if (ticket === generation.current) setResult(next); }
-    catch (cause) { if (ticket === generation.current) setError(cause.message); }
-    finally { if (ticket === generation.current) { pending.current = false; setBusy(false); } }
+    const ticket = ++generation.current.value; pending.current = true; setBusy(true); setError(""); setResult(null);
+    try { const next = await runScratchpad({ kind, input, ...(kind !== "checksum" ? { encoding } : {}) }); if (ticket === generation.current.value) setResult(next); }
+    catch (cause) { if (ticket === generation.current.value) setError(cause.message); }
+    finally { if (ticket === generation.current.value) { pending.current = false; setBusy(false); } }
   }
   const placeholder = kind === "hash" ? (encoding === "event" ? "Transfer(address indexed from,address indexed to,uint256 value)" : encoding === "function" ? "transfer(address,uint256)" : "0x1234") : kind === "timestamp" ? (encoding === "utc" ? "2026-11-29T00:00:00Z" : "0") : kind === "checksum" ? "0x…" : "0x48656c6c6f";
   return <ToolLayout form={<FormPanel footer={<>

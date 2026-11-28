@@ -11,14 +11,14 @@ function Base64Encoder() {
   const active = useToolActive(); const { locale } = useI18n(); const zh = locale === "zh";
   const [input,setInput] = useState(""); const [encoding,setEncoding] = useState("utf8");
   const [result,setResult] = useState(null); const [error,setError] = useState(""); const [busy,setBusy] = useState(false);
-  const revision=useRef(0); const pending=useRef(false);
-  useEffect(()=>{pending.current=false;setBusy(false);return()=>{revision.current++;};},[active]);
-  function invalidate(){revision.current++;pending.current=false;setBusy(false);setResult(null);setError("");}
+  const revision=useRef({ value: 0 }); const pending=useRef(false);
+  useEffect(() => { const counter = revision.current; pending.current = false; setBusy(false); return () => { counter.value++; }; }, [active]);
+  function invalidate(){revision.current.value++;pending.current=false;setBusy(false);setResult(null);setError("");}
   async function encode(){
-    if(!active||pending.current)return;pending.current=true;const ticket=++revision.current;setBusy(true);setError("");setResult(null);
-    try{const value=await runScratchpad({kind:"convert",encoding,input});if(ticket===revision.current)setResult(value.fields.find(field=>field.name==="base64")?.value??"");}
-    catch(cause){if(ticket===revision.current)setError(cause.message);}
-    finally{if(ticket===revision.current){pending.current=false;setBusy(false);}}
+    if(!active||pending.current)return;pending.current=true;const ticket=++revision.current.value;setBusy(true);setError("");setResult(null);
+    try{const value=await runScratchpad({kind:"convert",encoding,input});if(ticket===revision.current.value)setResult(value.fields.find(field=>field.name==="base64")?.value??"");}
+    catch(cause){if(ticket===revision.current.value)setError(cause.message);}
+    finally{if(ticket===revision.current.value){pending.current=false;setBusy(false);}}
   }
   return <ToolLayout form={<FormPanel footer={<>{error&&<Alert type="error" showIcon title={error}/>}<Button type="primary" loading={busy} onClick={encode}>{zh?"编码":"Encode"}</Button></>}><FormSection>
     <Segmented value={encoding} options={[{value:"utf8",label:"UTF-8"},{value:"hex",label:"0x Hex"}]} onChange={value=>{invalidate();setEncoding(value);}}/>

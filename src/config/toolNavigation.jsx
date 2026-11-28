@@ -13,9 +13,8 @@ const WalletTransfer = lazy(() => import("../components/features/evm/wallet/Wall
 const EthereumBasicData = lazy(() => import("../components/features/evm/wallet/EthereumBasicData.jsx"));
 const ContractEventListener = lazy(() => import("../components/features/evm/advanced/ContractEventListener.jsx"));
 const WalletTransactionHistory = lazy(() => import("../components/features/evm/advanced/WalletTransactionHistory.jsx"));
-const UnitConverter = lazy(() => import("../components/features/evm/tools/UnitConverter.jsx"));
-const AbiCodec = lazy(() => import("../components/features/evm/tools/AbiCodec.jsx"));
-const Base64Decoder = lazy(() => import("../components/features/tools/Base64Decoder.jsx"));
+const CodecTools = lazy(() => import("../components/features/tools/CodecTools.jsx"));
+const RpcConsole = lazy(() => import("../components/features/evm/advanced/RpcConsole.jsx"));
 
 export const DEFAULT_ACTIVE_KEY = "eth-balance";
 export const DEFAULT_OPEN_KEYS = ["ethereum", "efficiency"];
@@ -40,6 +39,7 @@ const TOOL_SECTIONS = [
         tools: [
           { key: "evm-transfer", label: "转账", component: WalletTransfer },
           { key: "evm-chain-data", label: "链数据", component: EthereumBasicData },
+          { key: "rpc-console", label: "RPC 控制台", component: RpcConsole },
           { key: "evm-events", label: "事件监听", component: ContractEventListener },
           { key: "evm-history", label: "交易历史", component: WalletTransactionHistory },
         ],
@@ -58,9 +58,7 @@ const TOOL_SECTIONS = [
     icon: Zap,
     tools: [
       { key: "batch-suite", label: "批量任务工作台", component: BatchToolTab },
-      { key: "unit-converter", label: "单位换算", component: UnitConverter },
-      { key: "abi-codec", label: "ABI 编解码", component: AbiCodec },
-      { key: "base64-decode", label: "Base64 解码", component: Base64Decoder },
+      { key: "codec-tools", label: "编码与哈希工具", component: CodecTools },
     ],
   },
 ];

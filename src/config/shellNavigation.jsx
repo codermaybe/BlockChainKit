@@ -1,7 +1,6 @@
 import React from "react";
 import {
   Boxes,
-  Calculator,
   Binary,
   Coins,
   FileCode2,
@@ -32,6 +31,7 @@ export const shellGroups = [
     items: [
       { id: "transfer", labelKey: "nav.transfer", descKey: "page.transfer", icon: Send, toolKey: "evm-transfer" },
       { id: "chain-data", labelKey: "nav.chain-data", descKey: "page.chain-data", icon: Network, toolKey: "evm-chain-data" },
+      { id: "rpc-console", labelKey: "nav.rpc-console", descKey: "page.rpc-console", icon: Binary, toolKey: "rpc-console" },
       { id: "events", labelKey: "nav.events", descKey: "page.events", icon: Radio, toolKey: "evm-events" },
       { id: "history", labelKey: "nav.history", descKey: "page.history", icon: History, toolKey: "evm-history" },
     ],
@@ -50,9 +50,7 @@ export const shellGroups = [
     labelKey: "group.batch",
     items: [
       { id: "batch-ops", labelKey: "nav.batch-ops", descKey: "page.batch-ops", icon: Boxes, toolKey: "batch-suite" },
-      { id: "units", labelKey: "nav.units", descKey: "page.units", icon: Calculator, toolKey: "unit-converter" },
-      { id: "abi-codec", labelKey: "nav.abi-codec", descKey: "page.abi-codec", icon: Binary, toolKey: "abi-codec" },
-      { id: "base64-decode", labelKey: "nav.base64-decode", descKey: "page.base64-decode", icon: Binary, toolKey: "base64-decode" },
+      { id: "codecs", labelKey: "nav.codecs", descKey: "page.codecs", icon: Binary, toolKey: "codec-tools" },
     ],
   },
   {
@@ -70,6 +68,8 @@ export const toolGroups = shellGroups.filter((group) => group.items.some((item) 
 export const shellItems = shellGroups.flatMap((group) => group.items);
 
 export function getShellItem(id) {
+  const aliases = { units: "units", "abi-codec": "abi", abi: "abi", "base64-decode": "base64" };
+  if (aliases[id]) return { ...shellItems.find(item => item.id === "codecs"), props: { initialTab: aliases[id] } };
   return shellItems.find((item) => item.id === id);
 }
 

@@ -4,6 +4,7 @@
   "capabilities": [
     "account-inspection",
     "evm-write",
+    "evm-advanced-transfers",
     "rpc-inspection",
     "evm-write-batch",
     "evm-read-batch",
@@ -12,6 +13,7 @@
     "connection-credentials",
     "explorer-read",
     "solana-read-batch",
+    "solana-inspection",
     "evm-draft-tools",
     "evm-diagnostics",
     "evm-abi-codec",
@@ -21,6 +23,11 @@
     "evm-transaction-inspection",
     "evm-pending-transactions",
     "local-base64-decode",
+    "local-scratchpad",
+    "local-draft-text",
+    "evm-chain-inspector",
+    "evm-contract-workbench",
+    "evm-rpc-console",
     "local-abi-directory",
     "evm-transaction-debug"
   ]

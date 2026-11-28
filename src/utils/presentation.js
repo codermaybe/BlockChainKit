@@ -5,18 +5,24 @@ export function parseLineItems(text) {
     .filter(Boolean);
 }
 
-export function downloadCsv(filename, rows) {
-  const csv = rows
+// RPC results may contain untrusted contract strings. A spreadsheet must open
+// them as text; raw evidence remains available in the Operation and artifacts.
+export function serializeCsv(rows) {
+  return rows
     .map((row) =>
       row
         .map((field) => {
           const value = field === null || field === undefined ? "" : `${field}`;
-          return `"${value.replace(/"/g, '""')}"`;
+          const text = /^[\s\uFEFF]*[=+@-]|^[\t\r\n]/u.test(value) ? `'${value}` : value;
+          return `"${text.replace(/"/g, '""')}"`;
         })
         .join(",")
     )
     .join("\n");
+}
 
+export function downloadCsv(filename, rows) {
+  const csv = serializeCsv(rows);
   const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");

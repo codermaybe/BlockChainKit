@@ -7,6 +7,7 @@ import { DEFAULT_SHELL_KEY, getShellContent, getShellGroup, getShellItem } from 
 import { useAppSettings } from "../../state/AppSettingsContext.jsx";
 import { TaskCenterContext } from "../../state/TaskCenterContext.jsx";
 import { ToolActivityProvider } from "../../state/ToolLifecycleContext.jsx";
+import { ToolNavigationContext } from "../../state/ToolNavigationContext.jsx";
 import { useI18n } from "../../lib/i18n.jsx";
 
 const GlobalSettingsDrawer = lazy(() => import("../shared/GlobalSettingsDrawer.jsx"));
@@ -16,7 +17,7 @@ const LAST_TOOL_KEY = "chainkit-active-tool";
 function initialTool() {
   try {
     const id = window.localStorage.getItem(LAST_TOOL_KEY);
-    if (getShellItem(id)?.toolKey) return id;
+    if (getShellItem(id)?.toolKey) return getShellItem(id).id || id;
   } catch { /* A preference is optional; drafts never go into browser storage. */ }
   return DEFAULT_SHELL_KEY;
 }
@@ -53,6 +54,13 @@ export default function AppShell() {
   const [settingsVisited, setSettingsVisited] = useState(false);
   const [logsOpen, setLogsOpen] = useState(false);
   const [selectionRequest, setSelectionRequest] = useState(null);
+  const [navigationRequest, setNavigationRequest] = useState(() => {
+    try {
+      const id = window.localStorage.getItem(LAST_TOOL_KEY);
+      const tab = getShellItem(id)?.props?.initialTab;
+      return tab ? { id, token: "restore", payload: { codecTab: tab } } : null;
+    } catch { return null; }
+  });
   const [logsVisited, setLogsVisited] = useState(false);
   const visitTool = useCallback((id) => setVisited(previous => previous.includes(id) ? previous : [...previous, id]), []);
   const visitSettings = useCallback(() => setSettingsVisited(true), []);
@@ -75,17 +83,21 @@ export default function AppShell() {
   const group = getShellGroup(active);
   const networkName = active === "solana" ? getSolanaClusterByKey(settings.preferredSolanaClusterKey).name : getEvmChainByKey(settings.preferredEvmChainKey || settings.preferredChainKey).name;
 
-  const selectPanel = useCallback((id) => {
+  const selectPanel = useCallback((id, payload) => {
     setMenuOpen(false);
     if (id === "logs") return openTask();
     if (id === "settings") return openSettings();
     if (id !== "dashboard" && !getShellItem(id)?.toolKey) return;
-    startTransition(() => { setActive(id); setReady(true); });
+    const item = getShellItem(id);
+    startTransition(() => {
+      setNavigationRequest({ id, token: globalThis.crypto.randomUUID(), payload: { ...(item?.props?.initialTab ? { codecTab: item.props.initialTab } : {}), ...payload } });
+      setActive(item?.id || id); setReady(true);
+    });
   }, [openSettings, openTask, startTransition]);
   const pages = visited.includes(active) ? visited : [...visited, active];
 
   return (
-    <TaskCenterContext.Provider value={openTask}><div className="flex h-screen overflow-hidden bg-background text-foreground">
+    <ToolNavigationContext.Provider value={{ navigate: selectPanel, request: navigationRequest }}><TaskCenterContext.Provider value={openTask}><div className="flex h-screen overflow-hidden bg-background text-foreground">
       <Sidebar active={active} onSelect={selectPanel} open={menuOpen} onClose={() => setMenuOpen(false)} />
       <div className="flex min-w-0 flex-1 flex-col">
         <Topbar
@@ -108,6 +120,6 @@ export default function AppShell() {
       <Suspense fallback={null}>
         {(logsOpen || logsVisited) && <RetainedDrawer open={logsOpen} onVisit={visitLogs}><TaskLogDrawer selectionRequest={selectionRequest} open={logsOpen} onClose={() => setLogsOpen(false)} /></RetainedDrawer>}
       </Suspense>
-    </div></TaskCenterContext.Provider>
+    </div></TaskCenterContext.Provider></ToolNavigationContext.Provider>
   );
 }

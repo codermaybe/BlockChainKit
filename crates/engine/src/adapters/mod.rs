@@ -14,11 +14,14 @@ pub mod transactions;
 pub mod evm_events;
 
 mod credential_guard;
+pub(crate) mod draft_text;
 pub mod explorer;
 mod http;
 pub(crate) mod local_base64;
+pub(crate) mod scratchpad;
 
 pub mod solana;
+mod solana_inspection;
 
 pub mod evm_units;
 

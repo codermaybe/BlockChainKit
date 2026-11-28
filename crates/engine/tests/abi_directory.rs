@@ -536,7 +536,7 @@ async fn schema_thirteen_and_fourteen_reopen_without_changing_legacy_rows_or_ope
                 |row| row.get(0),
             )
             .unwrap();
-        assert_eq!(saved_version, "15");
+        assert_eq!(saved_version, "17");
         for query in [
             "SELECT index_json FROM abi_project WHERE id='legacy'",
             "SELECT snapshot_json FROM contract_target WHERE id='legacy'",
