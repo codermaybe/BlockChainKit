@@ -93,6 +93,9 @@ fn account<'a>(
 }
 fn decode(call: &SolanaCall, result: &Value) -> Result<SolanaValue, ChainCallError> {
     match call {
+        SolanaCall::InspectAccount { .. }
+        | SolanaCall::InspectTransaction { .. }
+        | SolanaCall::SignatureStatus { .. } => super::solana_inspection::decode(call, result),
         SolanaCall::Genesis => Ok(SolanaValue::Genesis(pubkey(result)?)),
         SolanaCall::Balance { .. } => Ok(SolanaValue::Balance {
             slot: uint(&result["context"]["slot"])?.to_string(),
@@ -220,6 +223,7 @@ impl SolanaPort for HttpSolana {
         })?;
         // Protocol normalization and display metadata are checked while the key is confined here.
         let normalized = match &value {
+            SolanaValue::Inspection(value) => value.clone(),
             SolanaValue::Genesis(hash) => json!({"genesis_hash":hash}),
             SolanaValue::Mint(metadata) => json!(metadata),
             SolanaValue::Balance {

@@ -557,7 +557,7 @@ impl Engine {
             }
         }
     }
-    async fn solana_rpc(
+    pub(super) async fn solana_rpc(
         &self,
         op: OperationId,
         port: &dyn SolanaPort,

@@ -11,6 +11,15 @@ pub struct SolanaConnection {
 }
 #[derive(Debug, Clone)]
 pub enum SolanaCall {
+    InspectAccount {
+        pubkey: String,
+    },
+    InspectTransaction {
+        signature: String,
+    },
+    SignatureStatus {
+        signature: String,
+    },
     Genesis,
     Balance {
         owner: String,
@@ -26,6 +35,9 @@ pub enum SolanaCall {
 impl SolanaCall {
     pub fn method(&self) -> &'static str {
         match self {
+            Self::InspectAccount { .. } => "getAccountInfo",
+            Self::InspectTransaction { .. } => "getTransaction",
+            Self::SignatureStatus { .. } => "getSignatureStatuses",
             Self::Genesis => "getGenesisHash",
             Self::Balance { .. } => "getBalance",
             Self::Mint { .. } => "getAccountInfo",
@@ -34,6 +46,15 @@ impl SolanaCall {
     }
     pub fn params(&self) -> Value {
         match self {
+            Self::InspectAccount { pubkey } => {
+                json!([pubkey, {"encoding":"base64","commitment":"confirmed"}])
+            }
+            Self::InspectTransaction { signature } => {
+                json!([signature, {"encoding":"json","commitment":"confirmed","maxSupportedTransactionVersion":0}])
+            }
+            Self::SignatureStatus { signature } => {
+                json!([[signature], {"searchTransactionHistory":true}])
+            }
             Self::Genesis => json!([]),
             Self::Balance { owner } => json!([owner,{"commitment":"confirmed"}]),
             Self::Mint { mint } => json!([mint,{"encoding":"jsonParsed","commitment":"confirmed"}]),
@@ -45,6 +66,7 @@ impl SolanaCall {
 }
 #[derive(Debug, Clone)]
 pub enum SolanaValue {
+    Inspection(Value),
     Genesis(String),
     Mint(MintMetadata),
     Balance {

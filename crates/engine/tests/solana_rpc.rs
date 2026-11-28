@@ -565,3 +565,136 @@ async fn encoded_credential_in_a_public_address_is_rejected_before_claim_or_http
     drop(engine);
     scan(dir.path(), SECRET);
 }
+
+fn inspection(
+    id: &str,
+    url: &str,
+    query: engine::domain::solana_inspection::SolanaInspectionQuery,
+) -> engine::domain::solana_inspection::StartSolanaInspectionRequest {
+    engine::domain::solana_inspection::StartSolanaInspectionRequest {
+        request_id: id.into(),
+        endpoint: url.into(),
+        expected_genesis_hash: GENESIS.into(),
+        query,
+    }
+}
+
+#[tokio::test]
+async fn account_inspection_preserves_large_lamports_and_has_no_replay_rpc() {
+    use engine::domain::solana_inspection::SolanaInspectionQuery;
+    let stub = Stub::new(|request| {
+        success(if request["method"] == "getGenesisHash" {
+            json!(GENESIS)
+        } else {
+            assert_eq!(request["method"], "getAccountInfo");
+            assert_eq!(request["params"][1]["encoding"], "base64");
+            json!({"context":{"slot":18446744073709551615_u64},"value":{"lamports":18446744073709551615_u64,"owner":key(3),"executable":true,"data":["AQID","base64"],"space":3}})
+        })
+    });
+    let dir = TempDir::new("account-inspector");
+    let engine = open(&dir, 1048576).await;
+    let query = SolanaInspectionQuery::Account { pubkey: key(1) };
+    let record = engine
+        .start_solana_inspection(inspection("inspect", &stub.url, query.clone()))
+        .await
+        .unwrap();
+    let done = until_terminal(&engine, record.id).await;
+    assert_eq!(done.state, OperationState::Succeeded, "{:?}", done.error);
+    let value: Value = serde_json::from_str(&done.result.unwrap().value).unwrap();
+    assert_eq!(value["lamports"], "18446744073709551615");
+    assert_eq!(value["data_length"], "3");
+    assert_eq!(value["executable"], true);
+    assert_eq!(
+        engine
+            .start_solana_inspection(inspection("inspect", &stub.url, query))
+            .await
+            .unwrap()
+            .id,
+        record.id
+    );
+    assert_eq!(stub.requests.lock().unwrap().len(), 2);
+    engine.wait_for_idle().await.unwrap();
+}
+
+#[tokio::test]
+async fn transaction_inspection_separates_confirmation_execution_and_missing_history() {
+    use engine::domain::solana_inspection::SolanaInspectionQuery;
+    for missing in [false, true] {
+        let sig = bs58::encode([9u8; 64]).into_string();
+        let expected = sig.clone();
+        let stub = Stub::new(move |request| {
+            success(match request["method"].as_str().unwrap() {
+                "getGenesisHash" => json!(GENESIS),
+                "getSignatureStatuses" => {
+                    json!({"context":{"slot":100},"value":[{"slot":99,"confirmationStatus":"finalized","err":{"InstructionError":[0,"InvalidArgument"]}}]})
+                }
+                "getTransaction" => {
+                    assert_eq!(request["params"][1]["maxSupportedTransactionVersion"], 0);
+                    if missing {
+                        Value::Null
+                    } else {
+                        json!({"slot":99,"transaction":{"signatures":[expected]},"meta":{"fee":5000,"err":{"InstructionError":[0,"InvalidArgument"]},"logMessages":["Program log: failure"],"computeUnitsConsumed":123}})
+                    }
+                }
+                _ => panic!("unexpected RPC"),
+            })
+        });
+        let dir = TempDir::new("transaction-inspector");
+        let engine = open(&dir, 1048576).await;
+        let op = engine
+            .start_solana_inspection(inspection(
+                "transaction",
+                &stub.url,
+                SolanaInspectionQuery::Transaction { signature: sig },
+            ))
+            .await
+            .unwrap();
+        let done = until_terminal(&engine, op.id).await;
+        assert_eq!(done.state, OperationState::Succeeded, "{:?}", done.error);
+        let value: Value = serde_json::from_str(&done.result.unwrap().value).unwrap();
+        assert_eq!(value["status"]["confirmation_status"], "finalized");
+        assert_eq!(value["available"], !missing);
+        if !missing {
+            assert_eq!(value["execution_success"], false);
+            assert_eq!(value["fee_lamports"], "5000");
+            assert_eq!(value["logs"][0], "Program log: failure");
+        }
+        engine.wait_for_idle().await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn inspection_rejects_wrong_network_and_invalid_signature_before_querying() {
+    use engine::domain::solana_inspection::SolanaInspectionQuery;
+    let stub = Stub::new(|request| {
+        assert_eq!(request["method"], "getGenesisHash");
+        success(json!(key(4)))
+    });
+    let dir = TempDir::new("inspection-network");
+    let engine = open(&dir, 1048576).await;
+    assert!(
+        engine
+            .start_solana_inspection(inspection(
+                "invalid",
+                &stub.url,
+                SolanaInspectionQuery::Transaction {
+                    signature: "not-a-signature".into()
+                }
+            ))
+            .await
+            .is_err()
+    );
+    assert!(stub.requests.lock().unwrap().is_empty());
+    let op = engine
+        .start_solana_inspection(inspection(
+            "network",
+            &stub.url,
+            SolanaInspectionQuery::Account { pubkey: key(1) },
+        ))
+        .await
+        .unwrap();
+    let done = until_terminal(&engine, op.id).await;
+    assert_eq!(done.error.unwrap().code, ErrorCode::IdentityMismatch);
+    assert_eq!(stub.requests.lock().unwrap().len(), 1);
+    engine.wait_for_idle().await.unwrap();
+}

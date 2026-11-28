@@ -1,0 +1,30 @@
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { beforeEach, expect, it, vi } from "vitest";
+import SolanaInspector, { SolanaInspectionResult } from "./SolanaInspector.jsx";
+import { startSolanaInspection } from "../../../native/solanaInspection.js";
+import { waitForOperation } from "../../../native/client.js";
+vi.mock("../../../lib/i18n.jsx", () => ({ useI18n: () => ({ locale: "zh" }) }));
+vi.mock("../../../hooks/useSolanaCluster.js", () => ({ useSolanaCluster: () => ({ clusterKey: "devnet", rpc: "https://solana.example", genesisHash: "fixture-genesis", clusterOptions: [] }) }));
+vi.mock("../../../hooks/useOperationRefresh.js", () => ({ useOperationRefresh: vi.fn() }));
+vi.mock("../../shared/ChainRpcSelector.jsx", () => ({ default: () => null }));
+vi.mock("../../../native/solanaInspection.js", () => ({ startSolanaInspection: vi.fn() }));
+vi.mock("../../../native/client.js", async original => ({ ...await original(), waitForOperation: vi.fn() }));
+beforeEach(() => vi.resetAllMocks());
+const record = value => ({ id: 41, state: "succeeded", plan_snapshot: { kind: "solana_inspection" }, result: { kind: "solana", value: JSON.stringify(value) } });
+it("shows exact lamports and separates unavailable history from observed status", () => {
+  const view=render(<SolanaInspectionResult operation={record({kind:"account",pubkey:"account",exists:true,lamports:"18446744073709551615",slot:"18446744073709551615",owner:"program",data_length:"12",executable:false})}/>);
+  expect(screen.getByText("18446744073.709551615")).toBeVisible();
+  view.rerender(<SolanaInspectionResult operation={record({kind:"transaction",signature:"signature",available:false,status:{found:true,confirmation_status:"finalized",slot:"123"}})}/>);
+  expect(screen.getByText("finalized")).toBeVisible();expect(screen.getByText(/此节点没有返回交易详情/)).toBeVisible();
+  expect(screen.queryByText("执行结果")).toBeNull();
+});
+it("starts only explicitly and drops a late result after input changes", async () => {
+  let finish;startSolanaInspection.mockImplementation(()=>new Promise(resolve=>{finish=resolve;}));
+  render(<SolanaInspector/>);expect(startSolanaInspection).not.toHaveBeenCalled();
+  fireEvent.change(screen.getByLabelText("Signature"),{target:{value:"first-signature"}});
+  fireEvent.click(screen.getByRole("button",{name:/查\s*询/}));
+  expect(startSolanaInspection).toHaveBeenCalledWith({endpoint:"https://solana.example",expectedGenesisHash:"fixture-genesis",query:{kind:"transaction",signature:"first-signature"}});
+  fireEvent.change(screen.getByLabelText("Signature"),{target:{value:"new-signature"}});
+  await act(async()=>finish(record({kind:"transaction",signature:"stale"})));
+  expect(waitForOperation).not.toHaveBeenCalled();expect(screen.queryByText("stale")).toBeNull();
+});

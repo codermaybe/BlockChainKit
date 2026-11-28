@@ -84,6 +84,11 @@ impl SolanaPort for Port {
         self.0.calls.lock().unwrap().push(call.method());
         let token = matches!(&call, SolanaCall::TokenAccounts { .. });
         let value = match call {
+            SolanaCall::InspectAccount { .. }
+            | SolanaCall::InspectTransaction { .. }
+            | SolanaCall::SignatureStatus { .. } => {
+                panic!("unexpected inspection in a balance batch")
+            }
             SolanaCall::Genesis => SolanaValue::Genesis(self.0.genesis.clone()),
             SolanaCall::Mint { mint } => {
                 if self.0.mint_error {
