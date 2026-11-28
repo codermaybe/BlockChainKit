@@ -1,0 +1,21 @@
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, expect, it, vi } from "vitest";
+import TextFileImport from "./TextFileImport.jsx";
+import { readDraftText } from "../../native/scratchpad.js";
+vi.mock("../../native/scratchpad.js", () => ({ readDraftText: vi.fn() }));
+vi.mock("../../lib/i18n.jsx", () => ({ useI18n: () => ({ locale: "zh" }) }));
+beforeEach(() => vi.resetAllMocks());
+it("only imports after a click and rejects late file data when the draft changed", async () => {
+  let finish; readDraftText.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+  const onImport = vi.fn(); const view = render(<TextFileImport onImport={onImport} draftKey="a" />);
+  fireEvent.click(screen.getByRole("button", { name: "导入 CSV / TXT" }));
+  fireEvent.change(screen.getByLabelText("本地文件路径"), { target: { value: "/tmp/input.csv" } });
+  expect(readDraftText).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "读取到草稿" }));
+  view.rerender(<TextFileImport onImport={onImport} draftKey="b" />);
+  await act(async () => finish("stale")); expect(onImport).not.toHaveBeenCalled();
+  readDraftText.mockResolvedValue("0xabc,0.1\n");
+  await waitFor(() => expect(screen.getByRole("button", { name: /读取到草稿/ })).not.toHaveClass("ant-btn-loading"));
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: /读取到草稿/ })));
+  expect(onImport).toHaveBeenCalledWith("0xabc,0.1\n");
+});

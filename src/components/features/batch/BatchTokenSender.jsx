@@ -9,6 +9,7 @@ import { useI18n } from "../../../lib/i18n.jsx";
 import ChainRpcSelector from "../../shared/ChainRpcSelector.jsx";
 import SessionIdentityControl from "../../shared/SessionIdentityControl.jsx";
 import BatchOperationPanel from "../../shared/BatchOperationPanel.jsx";
+import TextFileImport from "../../shared/TextFileImport.jsx";
 import { Field, FormPanel, FormSection, ResultPanel, ToolLayout } from "../../kit/workspace.jsx";
 
 export default function BatchTokenSender({ active: requestedActive = true }) {
@@ -86,6 +87,7 @@ export default function BatchTokenSender({ active: requestedActive = true }) {
         <Field label={zh ? "接收地址与数量" : "Recipients and amounts"} extra={`${rows} / 50`} hint={zh ? "每行一笔：地址,数量（逗号或空格分隔）。" : "One transfer per row: address,amount (comma or space)."}>
           <Input.TextArea aria-label={zh ? "接收地址与数量" : "Recipients and amounts"} rows={8} value={recipients} onChange={(event) => setRecipients(event.target.value)} disabled={busy} placeholder={"0xRecipient,0.1\n0xRecipient,0.25"} className="font-mono !text-xs" />
         </Field>
+        <TextFileImport disabled={busy || forgetting} onImport={setRecipients} draftKey={context} />
       </FormSection>
     </FormPanel>}
     result={<ResultPanel title={zh ? "批次计划" : "Batch plan"} empty={!showBatch} emptyText={zh ? "准备后在此核对批次" : "Prepare a batch to review it here."}>

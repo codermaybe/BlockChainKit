@@ -10,3 +10,13 @@ pub fn decode_base64(
 ) -> Result<Base64DecodeDto, crate::domain::error::StructuredError> {
     crate::adapters::local_base64::decode(request)
 }
+
+pub fn run_scratchpad(
+    request: crate::domain::scratchpad::ScratchpadRequest,
+) -> Result<crate::domain::scratchpad::ScratchpadResult, crate::domain::error::StructuredError> {
+    crate::adapters::scratchpad::run(request)
+}
+
+pub fn read_draft_text(path: &str) -> Result<String, crate::domain::error::StructuredError> {
+    crate::adapters::draft_text::read(path)
+}

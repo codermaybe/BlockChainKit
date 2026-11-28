@@ -7,6 +7,7 @@ import { useI18n } from "../../../lib/i18n.jsx";
 import { parseLineItems } from "../../../utils/presentation.js";
 import ChainRpcSelector from "../../shared/ChainRpcSelector.jsx";
 import ReadBatchOperationPanel from "../../shared/ReadBatchOperationPanel.jsx";
+import TextFileImport from "../../shared/TextFileImport.jsx";
 import { AdvancedOptions, Field, FormPanel, FormSection, ResultPanel, ToolLayout } from "../../kit/workspace.jsx";
 
 export default function BatchBalanceChecker({ active: requestedActive = true }) {
@@ -54,6 +55,7 @@ export default function BatchBalanceChecker({ active: requestedActive = true }) 
         {mode === "erc20" && <Field label={zh ? "代币合约" : "Token contract"}><Input aria-label={zh ? "代币合约" : "Token contract"} value={token} onChange={(event) => setToken(event.target.value)} disabled={busy} placeholder="0x..." className="font-mono" /></Field>}
       </FormSection>
       <FormSection title={zh ? "地址列表" : "Addresses"}>
+        <TextFileImport disabled={busy} onImport={setAddresses} draftKey={`${chain.rpc}|${mode}|${token}|${addresses}`} />
         <Field extra={`${count} / 50`} hint={zh ? "每行一个地址。" : "One address per line."}>
           <Input.TextArea aria-label={zh ? "地址列表" : "Address list"} rows={8} value={addresses} onChange={(event) => setAddresses(event.target.value)} disabled={busy} placeholder={"0x...\n0x..."} className="font-mono !text-xs" />
         </Field>
