@@ -465,3 +465,39 @@ Status: `BLOCKED`
 - 验证进度：Engine 全量 283 项通过、8 项预期跳过（崩溃子进程入口及显式 live RPC），日志 `/tmp/blockchainkit-engine-final-tests.log`；Engine all-targets Clippy -D warnings 通过（`/tmp/blockchainkit-engine-final-clippy.log`）；最终严格 padding/大小写边界补测待收尾。全仓 ESLint 通过（`/tmp/blockchainkit-abi-debug-final-lint.log`）。前端较早合并定向 46/46 通过，最终补测曾出现 worker 启动超时、零断言执行；保留原始日志，最终全量重跑 56 文件 / 249 项全部通过（`/tmp/blockchainkit-abi-debug-final-ui.log`），包含同值哈希修复后的 18 项目录/交互测试和 9 项调试结果展示测试。保留既有 OperationCenter act 警告和 App 测试 NaN height 提示，不屏蔽控制台。
 
 - 用户要求于本轮停止：已终止仍在运行的 Vite 构建并停止执行者。保留全部源代码与测试证据，不进行 Git 提交。本轮最终 Vite/Tauri 构建及桌面/截图验收尚未完成，不能标记为完整交付；Engine 最终定向回归日志已结束且 transaction_inspection 4/4 通过，后续恢复时先核对整份日志。未启动本轮桌面模拟节点/截图服务，用户 9754 未操作。
+
+### 夜间能力接入与统筹验收（2026-11-29）
+
+- 本轮按用户授权由两名执行者实施、主执行者负责接口编排与交叉验收，按子任务保存 Git 版本；不推送远端。先保存此前单目录 ABI / 交易调试工作区为 `d3ae433`，随后在原框架上增量接入。用户明确保留「单目录 ABI + 链/合约地址 + 方法/selector」方向，不恢复项目管理、常用目标或书签设计。
+- 复用 ToolLayout、ToolTabs、ToolActivityProvider、SessionIdentityControl 与 WriteOperationPanel；RPC、文件、ABI/哈希计算及执行权威仍在 Native Core。协议保持 13，以 capability 增量识别能力；SQLite schema 前向至 17，保留旧记录与原计划 digest 的可读性。未新增第三方依赖。
+
+| 能力 | 接入位置与完成范围 | 子任务版本 |
+| --- | --- | --- |
+| 7702 查询/撤销 | 链数据「账户委托 / 7702」；空代码、委托、其他合约分类，匹配签名账户，准备后确认，回执区块复核 | `bddb46b` |
+| 链数据排障 | calldata/selector、送入 ABI 解码、精确可读金额/手续费；Code/Storage 与 EIP-1967 三槽；Receipt Logs 原始信息及单条事件严格解码 | `bddb46b` |
+| RPC 控制台 | 独立入口，模板/JSON 参数、响应/耗时/curl；节点管理和未知效果显式确认，幂等/崩溃后不重执行；禁止绕过交易路径的广播方法 | `f442eeb` |
+| 合约交互 | 保留单目录布局；自定义 from / 历史 block 的读调用及写函数 eth_call 模拟、revert 展示、Calldata 导出、Ownable/AccessControl/ERC-4626/Proxy 预设 | `e228a27` |
+| 本地编码与哈希 | 合并原 ABI、单位、Base64 入口；Keccak/Selector/Topic0、UTF-8/Hex/Bytes32/uint256/Base64、EIP-55、UTC 时间戳，全部本地计算 | `fb40912` |
+| 批量 | CSV/TXT 文本导入；新增同合约/同只读函数多行参数，复用持久化 ReadBatch，独立结果/停止/导出；导出文本防表格公式执行 | `fb40912`、`fbb2e8d` |
+| Solana 检查 | 同页交易/账户 Tab；Signature 状态、slot、fee、日志；Pubkey owner、lamports、数据长度、可执行性，区分链上失败和查询失败 | `d06c95b` |
+| 高级转账与替换 | Nonce/Gas/1559或Legacy费率/Data；已提交或结果不确定的独立交易可准备同Nonce加速/0原生币自转取消，完整二次确认 | `5efb782` |
+
+- 批量合约参数使用每行一个 JSON **字符串数组**，数值也加引号，如 `["9007199254740993"]`、`["0xOwner", "0xSpender"]`，最多 50 行、并发 8。ABI 与编码边界在 Native 校验，只允许 view/pure；各行可能来自不同区块。文件导入使用本地绝对路径，仅把 UTF-8 CSV/TXT 文本填入草稿，不自动查询或广播；不会推断任意 CSV 的列语义。
+- 高级参数与确认数据保持十进制字符串，不经过 JS Number。替换默认两项 1559 费率同时提高 20%；Native 至少要求 12.5%，UI 百分比输入为 13–1000 整数。替换保留原交易核对路径，Nonce 所有权仅在新广播意图原子提交时转移；已成交、批次子交易和 7702 撤销不能使用该快捷入口。取消要求发送账户当前代码为空，避免 7702 委托账户自调用触发代码。
+- 交叉审阅发现并纳入修复：旧回执记录增加 logs 字段需保留缺省序列化；合约批量 ABI 归一化移至 Adapter；RPC 广播别名封锁；CSV 公式文本保护；转账草稿改动再改回不得恢复旧确认；未知网络原生币不能误标为 ETH。
+- 首轮生产浏览器检查已覆盖 8 个视图、1440/650 宽度与亮/暗主题 32 张截图，无页面或面板横向溢出、无 console error；包含 calldata→ABI、RPC 管理请求先确认、单目录合约选函数/参数/导出及展开高级读取设置。最终资源、批量/高级转账补充检查及全量测试结果在本节末记录。
+- 可选 EIP-191/EIP-712 签名/验签及额外独立面板本轮未实施；先完成上述核心任务的可运行版本与验收，不把未实现功能列入交付。
+
+- 人工验收入口：① 链数据 → 账户委托 / 7702，观察状态后准备撤销；② 链数据 → 交易，查看 input/费用/日志并送入 ABI 解码；③ Code / Storage 读取三个 EIP-1967 槽；④ RPC 控制台读取并检查节点管理请求的二次确认；⑤ 合约单目录选 ABI/方法/selector，生成 Calldata 或指定 from/历史区块模拟；⑥ 批量工作台 → 合约只读，导入参数文本并核对逐行结果；⑦ 转账展开高级选项，再从已提交记录准备同 Nonce 替换；⑧ 编码与哈希工具、Solana 交易/账户 Tab。涉及真实交易的人工验收仍需操作者自行选择网络与签名身份。
+- 公共能力注册、导航/ABI 跳转、任务中心、CSV 导出及生命周期收口版本为 `11dfb5d`；币种展示修复为 `c1a5f04`。`fbb2e8d` 同时包含两项已审阅 RPC 广播别名/参数匹配补丁（并行暂存发生交叉，已核对无改动丢失，保留历史未重写）。
+
+- 完整 Engine 回归：321 passed / 0 failed / 8 ignored，串行、离线、`TMPDIR=/tmp`，包含旧版本迁移、秘密扫描、幂等、崩溃恢复、Solana、批量与替换的真实 HTTP loopback 测试；8 个忽略项为由父测试启动的崩溃子进程 fixture 与显式 live RPC。`cargo clippy --workspace --all-targets --all-features -- -D warnings`、Engine/Tauri fmt 与全仓 ESLint 通过。
+- 前端合并验收覆盖 71 文件 / 316 项通过：完整轮次运行了 70 文件 / 311 项，其中 2 个新增币种断言遇到测试启动后修改源码造成的旧 Vite transform（失败 DOM 仍为 ETH）；冻结源码后 Inspection/OperationCenter/ContractDebugResult/ReceiptLogs 4 文件 35 项全过，未改断言。ReadBatchOperationPanel 因 worker 启动超时未运行，随后与新增 WriteOperationPanel 确认回归合跑 2 文件 15 项通过。保留初次失败日志，不把全量第一轮称为全绿。转账 8 个草稿字段的改动/改回、隐藏后改回均不能复活旧确认。
+- 最终 Vite 生产构建通过（`blockchainkit-night-vite-accepted.log`）；保留原有 Browserslist 陈旧数据与入口超过 500 kB 提示，不通过抬高阈值隐藏。最初一次构建因验收中新修复需纳入而终止，保留 `blockchainkit-night-vite-final.log`。
+- 最终生产 Chromium 合成 IPC 验收：11 个视图 × 1440/650 宽度 × 亮/暗主题，共 44 张截图；无页面/面板横向溢出，0 console error。覆盖单目录合约布局、calldata→ABI、RPC 管理请求先确认、批量只读结果、`9007199254740993` Nonce 精确展示、替换准备不自动广播、切页使子计划确认失效。合成签名身份仅用于 UI fixture，不是真实密钥。
+- 本轮证据：`/tmp/blockchainkit-night-engine-accepted.log`、`/tmp/blockchainkit-night-engine-clippy.log`、`/tmp/blockchainkit-night-full-ui-final.{log,json}`、`/tmp/blockchainkit-night-ui-retry.{log,json}`、`/tmp/blockchainkit-inspection-locale-isolation.log`、`/tmp/blockchainkit-night-eslint-accepted.log`、`/tmp/blockchainkit-night-fmt-accepted.log`、`/tmp/blockchainkit-cancel-gas-rpc-final.log`。截图与交互结果位于 `/tmp/blockchainkit-night-validation/chromium-results.json` 和同目录 PNG。
+
+- 最终 Tauri `custom-protocol` 离线桌面调试构建通过，`src-tauri/target/debug/blockchainkit` 内嵌本轮最终前端。隔离 XDG 数据目录的实际 Linux/WebKit + Native IPC 验收通过：protocol 13 / 28 capabilities；本地 hash、字节、负毫秒 UTC、7702 代码分类、超大 storage/block 数值、BOM/CRLF 文件导入、Calldata、模拟参数均正确，且本地计算不创建 Operation。
+- 真实 Native loopback 验证 Storage、两行合约读取、节点管理请求未确认拒绝/确认执行/同 request_id 不重复执行、广播别名拒绝、Solana 账户 u64 最大值与交易状态/fee；UI 实际计算 transfer selector 得到 `0xa9059cbb`。共 13 个 localhost RPC，节点管理请求恰好派发一次，无 send 方法，无真实密钥或外部链调用。结果位于 `/tmp/blockchainkit-night-validation/native-results.json`、`native-rpc-calls.json`、`native-run.log`；数据目录与 app 日志一并留存。
+- 此验收范围为本机 Linux/WebKit、生产 Chromium 合成 IPC 与本地协议夹具；不宣称真实公共 RPC、Windows/macOS packaged 或人工鼠标/触控板全场景验证。专用 9234/9237 inspector 和 9766 预览进程已关闭，未操作用户 9754 服务。
+- Tauri workspace / all-targets / all-features Clippy `-D warnings` 最终通过（`/tmp/blockchainkit-night-tauri-clippy.log`），最终 diff --check 通过。桌面程序于 2026-11-29 04:19（Asia/Shanghai）生成。本轮停止在源代码、测试、生产前端和可运行桌面程序一致的验收版本，所有实现子任务已保存 Git，未推送。
