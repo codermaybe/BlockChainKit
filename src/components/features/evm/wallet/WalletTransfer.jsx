@@ -1,6 +1,7 @@
 import { useToolActive } from "../../../../state/ToolLifecycleContext.jsx";
 import { useEffect, useRef, useState } from "react";
 import { Alert, Button, Input } from "antd";
+import { prepareAdvancedTransfer } from "../../../../native/advancedTransfer.js";
 import { prepareEvmWrite } from "../../../../native/client.js";
 import { useChainRpc } from "../../../../hooks/useChainRpc.js";
 import { useSensitiveInput } from "../../../../hooks/useSensitiveInput.js";
@@ -9,7 +10,7 @@ import { useI18n } from "../../../../lib/i18n.jsx";
 import ChainRpcSelector from "../../../shared/ChainRpcSelector.jsx";
 import SessionIdentityControl from "../../../shared/SessionIdentityControl.jsx";
 import WriteOperationPanel from "../../../shared/WriteOperationPanel.jsx";
-import { Field, FormPanel, FormSection, ResultPanel, ToolLayout } from "../../../kit/workspace.jsx";
+import { AdvancedOptions, Field, FormPanel, FormSection, ResultPanel, ToolLayout } from "../../../kit/workspace.jsx";
 
 export default function WalletTransfer({ active: requestedActive = true }) {
   const active = useToolActive(requestedActive);
@@ -22,6 +23,7 @@ export default function WalletTransfer({ active: requestedActive = true }) {
   const { forgetting } = session;
   const [target, setTarget] = useState("");
   const [amount, setAmount] = useState("");
+  const [advanced, setAdvanced] = useState({ nonce: "", gas_limit: "", max_fee_per_gas_gwei: "", max_priority_fee_per_gas_gwei: "", gas_price_gwei: "", data: "" });
   const [operation, setOperation] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -34,7 +36,12 @@ export default function WalletTransfer({ active: requestedActive = true }) {
   }, [chain.chainKey, chain.rpc, active]);
   useEffect(() => {pending.current=false;setBusy(false);setError("");setOperation(null);clearPrivateKey();}, [chain.chainKey, chain.rpc, clearPrivateKey]);
   const [draftContext, setDraftContext] = useState("");
-  const context = `${chain.rpc}|${chain.chainId}|${target}|${amount}`;
+  const context = JSON.stringify([chain.rpc, chain.chainId, target, amount, advanced]);
+  const invalidateDraft = () => { setOperation(null); setDraftContext(""); };
+  const editAdvanced = (key, value) => {
+    invalidateDraft();
+    setAdvanced((current) => ({ ...current, [key]: value }));
+  };
   const forget = async () => {
     if (!active || view.current?.signal.aborted || pending.current || forgetting) return;
     pending.current = true;
@@ -54,7 +61,10 @@ export default function WalletTransfer({ active: requestedActive = true }) {
       const currentIdentity = await session.getIdentity(privateKey.getOnce(), { signal });
       if (signal.aborted) return;
       if (!currentIdentity) throw new Error(zh ? "请导入当前会话的签名私钥" : "Import a signing identity for this session");
-      const record = await prepareEvmWrite({ endpoint: chain.rpc, expectedNetwork: chain.chainId, identityRef: currentIdentity.reference, intent: { kind: "transfer", to: target, amount } }, {signal});
+      const options = Object.fromEntries(Object.entries(advanced).filter(([, value]) => value !== ""));
+      const custom = Object.keys(options).length > 0;
+      const record = await (custom ? prepareAdvancedTransfer : prepareEvmWrite)({ endpoint: chain.rpc, expectedNetwork: chain.chainId, identityRef: currentIdentity.reference,
+        intent: custom ? { kind: "advanced_transfer", to: target, amount, options } : { kind: "transfer", to: target, amount } }, {signal});
       if (signal.aborted) return;
       setDraftContext(context); setOperation(record);
     } catch (cause) { if (!signal.aborted) setError(cause?.message || "Native Core request failed"); }
@@ -74,11 +84,23 @@ export default function WalletTransfer({ active: requestedActive = true }) {
       </FormSection>
       <FormSection title={zh ? "转账" : "Transfer"}>
         <Field label={zh ? "目标地址" : "Recipient"}>
-          <Input aria-label={zh ? "目标地址" : "Recipient"} placeholder="0x..." value={target} onChange={(event) => setTarget(event.target.value)} disabled={busy} className="font-mono" />
+          <Input aria-label={zh ? "目标地址" : "Recipient"} placeholder="0x..." value={target} onChange={(event) => { invalidateDraft(); setTarget(event.target.value); }} disabled={busy} className="font-mono" />
         </Field>
         <Field label={zh ? "数量" : "Amount"}>
-          <Input aria-label={zh ? "数量" : "Amount"} placeholder="0.0" suffix={chain.symbol} value={amount} onChange={(event) => setAmount(event.target.value)} disabled={busy} inputMode="decimal" onPressEnter={(event) => { if (!event.nativeEvent?.isComposing) void prepare(); }} />
+          <Input aria-label={zh ? "数量" : "Amount"} placeholder="0.0" suffix={chain.symbol} value={amount} onChange={(event) => { invalidateDraft(); setAmount(event.target.value); }} disabled={busy} inputMode="decimal" onPressEnter={(event) => { if (!event.nativeEvent?.isComposing) void prepare(); }} />
         </Field>
+      </FormSection>
+      <FormSection>
+        <AdvancedOptions title={zh ? "高级选项" : "Advanced options"} summary={zh ? "留空自动估算" : "Leave blank for automatic quotes"}>
+          {[
+            ["nonce", "Nonce"], ["gas_limit", "Gas limit"],
+            ["max_fee_per_gas_gwei", "Max fee (Gwei)"], ["max_priority_fee_per_gas_gwei", "Priority fee (Gwei)"],
+            ["gas_price_gwei", zh ? "Legacy Gas price（Gwei，与 1559 互斥）" : "Legacy gas price (Gwei, exclusive with 1559)"],
+          ].map(([key, label]) => <Field key={key} label={label}><Input aria-label={label} value={advanced[key]} disabled={busy} inputMode="decimal"
+            onChange={(event) => editAdvanced(key, event.target.value)} /></Field>)}
+          <Field label="Data (hex)"><Input.TextArea aria-label="Data (hex)" value={advanced.data} placeholder="0x" disabled={busy} autoSize={{ minRows: 2, maxRows: 6 }}
+            onChange={(event) => editAdvanced("data", event.target.value)} /></Field>
+        </AdvancedOptions>
       </FormSection>
     </FormPanel>}
     result={<ResultPanel title={zh ? "交易计划" : "Transaction plan"} empty={!showPlan}

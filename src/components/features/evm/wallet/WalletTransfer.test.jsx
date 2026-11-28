@@ -1,16 +1,18 @@
 import React from "react";
 import {act,fireEvent,render,screen} from "@testing-library/react";
 import {beforeEach,expect,it,vi} from "vitest";
+import { prepareAdvancedTransfer } from "../../../../native/advancedTransfer.js";
 import WalletTransfer from "./WalletTransfer.jsx";
 import {importSessionIdentity,prepareEvmWrite,revokeSessionIdentity} from "../../../../native/client.js";
 let chain;
+vi.mock("../../../../native/advancedTransfer.js", () => ({ prepareAdvancedTransfer: vi.fn() }));
 vi.mock("../../../../hooks/useChainRpc.js",()=>({useChainRpc:()=>chain}));
 vi.mock("../../../../lib/i18n.jsx",()=>({useI18n:()=>({locale:"zh"})}));
 vi.mock("../../../../native/client.js",()=>({importSessionIdentity:vi.fn(),prepareEvmWrite:vi.fn(),revokeSessionIdentity:vi.fn()}));
 vi.mock("../../../shared/ChainRpcSelector.jsx",()=>({default:()=>null}));
 vi.mock("../../../shared/SensitiveField.jsx",()=>({default:({value,setValue,disabled})=><input aria-label="Signing draft" value={value} disabled={disabled} onChange={event=>setValue(event.target.value)}/>}));
 vi.mock("../../../shared/WriteOperationPanel.jsx",()=>({default:({operation})=>operation?<span>Plan #{operation.id}</span>:null}));
-vi.mock("antd",()=>({Card:({children})=><div>{children}</div>,Space:({children})=><div>{children}</div>,Alert:({title})=><div role="alert">{title}</div>,Typography:{Text:({children})=><span>{children}</span>},Button:({children,onClick,loading,disabled,"aria-label":label})=><button aria-label={label} disabled={loading||disabled} onClick={onClick}>{children}</button>,Input:({value,onChange,disabled,"aria-label":label})=><input aria-label={label} value={value} onChange={onChange} disabled={disabled}/>}));
+vi.mock("antd",()=>({Card:({children})=><div>{children}</div>,Space:({children})=><div>{children}</div>,Alert:({title})=><div role="alert">{title}</div>,Typography:{Text:({children})=><span>{children}</span>},Button:({children,onClick,loading,disabled,"aria-label":label})=><button aria-label={label} disabled={loading||disabled} onClick={onClick}>{children}</button>,Input:Object.assign(({value,onChange,disabled,"aria-label":label})=><input aria-label={label} value={value} onChange={onChange} disabled={disabled}/>, {TextArea: ({value,onChange,disabled,"aria-label":label})=><textarea aria-label={label} value={value} onChange={onChange} disabled={disabled}/>})}));
 beforeEach(()=>{vi.clearAllMocks();chain={chainKey:"eth",chainId:1,rpc:"https://rpc.example",symbol:"ETH"};importSessionIdentity.mockResolvedValue({reference:"opaque-native-identity",address:"public-address"});});
 it("imports a signing draft once and hides its prepared plan as soon as a new signing draft is entered",async()=>{
  prepareEvmWrite.mockResolvedValueOnce({id:7});render(<WalletTransfer/>);
@@ -143,5 +145,49 @@ it("ignores a preparation completed while hidden and never prepares again on ret
   view.rerender(<WalletTransfer active />);
   expect(screen.queryByText("Plan #7")).toBeNull();
   expect(screen.getByText("准备交易计划")).not.toBeDisabled();
+  expect(prepareEvmWrite).toHaveBeenCalledTimes(1);
+});
+
+it("sends advanced fields as exact strings and invalidates the quote after any override changes", async () => {
+  prepareAdvancedTransfer.mockResolvedValueOnce({ id: 8 });
+  render(<WalletTransfer />);
+  fireEvent.change(screen.getByLabelText("Signing draft"), { target: { value: "synthetic-secret" } });
+  fireEvent.change(screen.getByLabelText("Nonce"), { target: { value: "9007199254740993" } });
+  fireEvent.change(screen.getByLabelText("Max fee (Gwei)"), { target: { value: "4.000000001" } });
+  fireEvent.change(screen.getByLabelText("Data (hex)"), { target: { value: "0xdeadbeef" } });
+  await act(async () => fireEvent.click(screen.getByText("准备交易计划")));
+  expect(prepareAdvancedTransfer).toHaveBeenCalledWith(expect.objectContaining({ intent: {
+    kind: "advanced_transfer", to: "", amount: "", options: {
+      nonce: "9007199254740993", max_fee_per_gas_gwei: "4.000000001", data: "0xdeadbeef",
+    },
+  } }), { signal: expect.any(AbortSignal) });
+  expect(prepareEvmWrite).not.toHaveBeenCalled();
+  expect(screen.getByText("Plan #8")).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("Gas limit"), { target: { value: "30000" } });
+  expect(screen.queryByText("Plan #8")).toBeNull();
+});
+
+it.each(["目标地址", "数量", "Nonce", "Gas limit", "Max fee (Gwei)", "Priority fee (Gwei)", "Legacy Gas price（Gwei，与 1559 互斥）", "Data (hex)"])("does not restore a confirmation after editing and reverting %s", async (field) => {
+  prepareEvmWrite.mockResolvedValueOnce({ id: 7 });
+  render(<WalletTransfer />);
+  fireEvent.change(screen.getByLabelText("Signing draft"), { target: { value: "synthetic-secret" } });
+  await act(async () => fireEvent.click(screen.getByText("准备交易计划")));
+  expect(screen.getByText("Plan #7")).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText(field), { target: { value: "changed" } });
+  fireEvent.change(screen.getByLabelText(field), { target: { value: "" } });
+  expect(screen.queryByText("Plan #7")).toBeNull();
+  expect(prepareEvmWrite).toHaveBeenCalledTimes(1);
+});
+
+it("cannot revive a hidden confirmation by editing and restoring the draft", async () => {
+  prepareEvmWrite.mockResolvedValueOnce({ id: 7 });
+  const view = render(<WalletTransfer />);
+  fireEvent.change(screen.getByLabelText("Signing draft"), { target: { value: "synthetic-secret" } });
+  await act(async () => fireEvent.click(screen.getByText("准备交易计划")));
+  view.rerender(<WalletTransfer active={false} />);
+  view.rerender(<WalletTransfer active />);
+  fireEvent.change(screen.getByLabelText("Nonce"), { target: { value: "1" } });
+  fireEvent.change(screen.getByLabelText("Nonce"), { target: { value: "" } });
+  expect(screen.queryByText("Plan #7")).toBeNull();
   expect(prepareEvmWrite).toHaveBeenCalledTimes(1);
 });

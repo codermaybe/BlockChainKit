@@ -28,6 +28,8 @@ pub(crate) fn validate_revocation_plan(
     if from.as_str() != plan.from
         || to.as_str() != plan.to
         || delegate.as_str() != revocation.previous_delegate
+        || plan.replacement.is_some()
+        || plan.nonce_policy != crate::domain::write::NoncePolicy::Pending
         || plan.from != plan.to
         || plan.chain_id == 0
         || plan.value != "0"

@@ -43,6 +43,16 @@ pub enum WriteIntent {
         to: String,
         amount: String,
     },
+    AdvancedTransfer {
+        to: String,
+        amount: String,
+        options: TransferOptions,
+    },
+    ReplaceTransaction {
+        source_operation_id: i64,
+        action: ReplacementAction,
+        fee_increase_percent: String,
+    },
     TokenTransfer {
         token: String,
         to: String,
@@ -58,6 +68,48 @@ pub enum WriteIntent {
         account: String,
         expected_delegate: String,
     },
+}
+
+/// Draft quantities remain strings across IPC. Fee overrides are explicitly Gwei.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct TransferOptions {
+    pub nonce: Option<String>,
+    pub gas_limit: Option<String>,
+    pub gas_price_gwei: Option<String>,
+    pub max_fee_per_gas_gwei: Option<String>,
+    pub max_priority_fee_per_gas_gwei: Option<String>,
+    pub data: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReplacementAction {
+    SpeedUp,
+    Cancel,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TransactionReplacement {
+    pub source_operation_id: i64,
+    pub source_plan_digest: String,
+    pub transaction_hash: String,
+    pub action: ReplacementAction,
+    pub previous_fees: TransactionFees,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NoncePolicy {
+    #[default]
+    Pending,
+    Explicit,
+}
+impl NoncePolicy {
+    fn is_pending(&self) -> bool {
+        *self == Self::Pending
+    }
 }
 
 pub const DELEGATION_REVOCATION_GAS_LIMIT: u64 = 46_000;
@@ -106,6 +158,10 @@ pub struct TransactionPlan {
     pub fees: TransactionFees,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub revocation: Option<DelegationRevocation>,
+    #[serde(default, skip_serializing_if = "NoncePolicy::is_pending")]
+    pub nonce_policy: NoncePolicy,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replacement: Option<TransactionReplacement>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

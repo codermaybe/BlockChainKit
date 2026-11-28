@@ -126,6 +126,8 @@ impl EvmTransactions {
                 max_fee_per_gas: maximum.to_string(),
                 max_priority_fee_per_gas: priority.to_string(),
             },
+            nonce_policy: Default::default(),
+            replacement: None,
             revocation: Some(DelegationRevocation {
                 previous_delegate: expected_delegate,
                 authorization_nonce,

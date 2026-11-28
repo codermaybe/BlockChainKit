@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use crate::domain::error::StructuredError;
 pub use crate::domain::write::{RevocationCheck, TransactionReceipt};
-use crate::domain::write::{SessionIdentity, TransactionPlan, WriteIntent};
+use crate::domain::write::{SessionIdentity, TransactionPlan, TransactionReplacement, WriteIntent};
 
 // Operation-scoped connection material; never serialize or debug-print it.
 #[derive(Clone)]
@@ -72,6 +72,21 @@ pub trait TransactionPort: Send + Sync {
         }
         self.validate_batch(connection, &plans, intents).await?;
         Ok(plans)
+    }
+    /// Quotes a new independently authorized transaction from a tracked source.
+    /// Source ownership and immutable linkage are checked by the Engine/Store.
+    async fn prepare_replacement(
+        &self,
+        _connection: &WriteConnection,
+        _identity: &SessionIdentity,
+        _source: &TransactionPlan,
+        _replacement: TransactionReplacement,
+        _fee_increase_percent: &str,
+    ) -> Result<TransactionPlan, StructuredError> {
+        Err(StructuredError::new(
+            crate::domain::error::ErrorCode::Unsupported,
+            "transaction replacement is unavailable",
+        ))
     }
     async fn validate_batch(
         &self,

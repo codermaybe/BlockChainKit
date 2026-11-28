@@ -1,3 +1,4 @@
+import TransactionReplacement from "./TransactionReplacement.jsx";
 import { useToolActive } from "../../state/ToolLifecycleContext.jsx";
 import { useEffect, useRef, useState } from "react";
 import { Alert, Button } from "antd";
@@ -10,6 +11,8 @@ export default function WriteOperationPanel({ operation, onChange, active: reque
   const active = useToolActive(requestedActive);
   const { locale } = useI18n();
   const zh = locale === "zh";
+  const [replacementAction, setReplacementAction] = useState(null);
+  const [replacementOperation, setReplacementOperation] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const view = useRef(null);
@@ -18,6 +21,10 @@ export default function WriteOperationPanel({ operation, onChange, active: reque
   const hiddenId = useRef(null);
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
+  useEffect(() => {
+    setReplacementAction(null);
+    setReplacementOperation(null);
+  }, [operation?.id]);
   useEffect(() => {
     const controller = new AbortController();
     view.current = controller;
@@ -85,14 +92,18 @@ export default function WriteOperationPanel({ operation, onChange, active: reque
   const gasPrice = tx.fees.max_fee_per_gas || tx.fees.gas_price;
   const canAuthorize = active && invalidatedId !== operation.id && operation.state === "prepared" && !plan.batch_request_id;
   const canReconcile = ["submitted", "indeterminate"].includes(operation.state);
+  const canReplace = active && canReconcile && !isRevocation && !plan.batch_request_id;
+  const replacement = tx.replacement;
   const items = [
     { key: "from", label: zh ? "发送地址" : "Sender", children: <Mono copyable>{tx.from}</Mono> },
     { key: "to", label: zh ? "目标地址" : "Target", children: <Mono copyable>{tx.to}</Mono> },
     { key: "value", label: zh ? "原生币数量" : "Native value", children: formatNativeUnits(tx.value) },
     { key: "maximumFee", label: zh ? "手续费上限（原生币）" : "Maximum fee (native units)", children: formatNativeUnits((BigInt(tx.gas_limit) * BigInt(gasPrice)).toString()) },
     { key: "fee", label: zh ? "最高单价" : "Maximum gas price", children: `${formatNativeUnits(gasPrice, 9)} Gwei` },
+    tx.fees.max_priority_fee_per_gas && { key: "priority", label: zh ? "优先费上限" : "Maximum priority fee", children: `${formatNativeUnits(tx.fees.max_priority_fee_per_gas, 9)} Gwei` },
     { key: "gas", label: "Gas limit · Nonce", children: `${tx.gas_limit} · ${tx.nonce}` },
     intent.kind === "contract_call" && { key: "intent", label: zh ? "执行意图" : "Intent", wide: true, children: <Mono>{`${intent.function}(${intent.args.join(", ")})`}</Mono> },
+    replacement && { key: "replacement", label: zh ? "替换意图" : "Replacement intent", wide: true, children: `${replacement.action === "cancel" ? (zh ? "0 原生币自转取消" : "Zero-value self-transfer") : (zh ? "同 Nonce 加速" : "Speed-up")} · #${replacement.source_operation_id}` },
     { key: "expiry", label: zh ? "计划有效期" : "Quote valid until", children: plan.valid_until_ms ? new Date(plan.valid_until_ms).toLocaleString(zh ? "zh-CN" : "en-US") : "—" },
   ];
   return <div className="flex flex-col gap-4">
@@ -125,9 +136,20 @@ export default function WriteOperationPanel({ operation, onChange, active: reque
     ]} />}
     {revocation?.verification_error && <Alert type="error" showIcon title={revocation.verification_error.message} />}
     <DataList items={items} />
-    <TechDetails summary={zh ? "连接信息" : "Connection"}>
+    {replacement && <Hint tone="warning">{zh ? "此交易与原交易竞争相同 Nonce。发起取消不代表原交易已取消，请分别核对回执。" : "This transaction competes with the original nonce. A cancellation attempt does not prove cancellation; check both receipts."}</Hint>}
+    {canReplace && !replacementAction && <div className="flex flex-wrap gap-2">
+      <Button disabled={busy} onClick={() => setReplacementAction("speed_up")}>{zh ? "同 Nonce 加速" : "Speed up with same nonce"}</Button>
+      <Button disabled={busy} onClick={() => setReplacementAction("cancel")}>{zh ? "0 原生币自转取消" : "Cancel with self-transfer"}</Button>
+    </div>}
+    {replacementAction && canReplace && <TransactionReplacement key={`${operation.id}:${replacementAction}`} operation={operation} action={replacementAction} active={active}
+      onPrepared={setReplacementOperation} onClose={() => { setReplacementAction(null); setReplacementOperation(null); }}
+      onInvalidate={() => setReplacementOperation((current) => current?.state === "prepared" ? null : current)} />}
+    {replacementOperation && <WriteOperationPanel operation={replacementOperation} active={active} onChange={setReplacementOperation} />}
+
+    <TechDetails summary={zh ? "交易详情" : "Transaction details"}>
       {isRevocation && <p className="mb-3 text-xs text-muted-foreground">{zh ? "Gas 仅按协议固有消耗计算，未模拟执行或确认链支持。委托核对反映回执区块结束时的状态。" : "Gas uses protocol intrinsic cost only; execution and chain support are not simulated. Delegation reflects state at the end of the receipt block."}</p>}
       <DataList items={[
+        { key: "data", label: "Data", wide: true, children: <Mono copyable>{tx.input}</Mono> },
         { key: "rpc", label: "RPC", wide: true, children: <Mono>{plan.endpoint?.replace("__bk_session_credential__", "{credential}")}</Mono> },
         { key: "chain", label: zh ? "网络 ID" : "Network ID", children: String(tx.chain_id) },
       ]} />

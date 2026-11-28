@@ -299,10 +299,18 @@ impl Engine {
         let traced = self.traced_connection(&connection, op, "quote");
         let work = async {
             match plan.mode {
-                PreparationMode::Single => port
-                    .prepare(&traced, &identity, &plan.expected_network, &plan.intents[0])
-                    .await
-                    .map(|transaction| vec![transaction]),
+                PreparationMode::Single => {
+                    let transaction = if matches!(
+                        plan.intents[0],
+                        crate::domain::write::WriteIntent::ReplaceTransaction { .. }
+                    ) {
+                        self.quote_replacement(&traced, &identity, &plan).await?
+                    } else {
+                        port.prepare(&traced, &identity, &plan.expected_network, &plan.intents[0])
+                            .await?
+                    };
+                    Ok(vec![transaction])
+                }
                 PreparationMode::Batch => {
                     port.prepare_batch(&traced, &identity, &plan.expected_network, &plan.intents)
                         .await

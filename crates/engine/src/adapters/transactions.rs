@@ -22,6 +22,7 @@ use crate::ports::transactions::{
 
 use super::evm_abi::{decode_contract_result, encode_contract_call};
 use super::rpc::JsonRpcChain;
+mod advanced;
 mod delegation;
 
 const TOKEN_ABI: &str = r#"["function decimals() view returns (uint8)","function transfer(address,uint256) returns (bool)","function balanceOf(address) view returns (uint256)"]"#;
@@ -368,6 +369,18 @@ impl TransactionPort for EvmTransactions {
                 amount_units(amount, 18)?,
                 "0x".to_string(),
             ),
+            WriteIntent::AdvancedTransfer {
+                to,
+                amount,
+                options,
+            } => (
+                Address::parse(to)?.as_str().to_string(),
+                amount_units(amount, 18)?,
+                advanced::input(options)?,
+            ),
+            WriteIntent::ReplaceTransaction { .. } => {
+                return Err(invalid("replacement requires a tracked source operation"));
+            }
             WriteIntent::TokenTransfer { token, to, amount } => {
                 let token = Address::parse(token)?.as_str().to_string();
                 let to = Address::parse(to)?.as_str().to_string();
@@ -478,6 +491,8 @@ impl TransactionPort for EvmTransactions {
             gas_limit: 0,
             fees,
             revocation: None,
+            nonce_policy: Default::default(),
+            replacement: None,
         };
         let estimated: u64 = quantity(
             &chain,
@@ -491,8 +506,29 @@ impl TransactionPort for EvmTransactions {
         plan.gas_limit = estimated
             .checked_add(estimated / 5)
             .ok_or_else(|| invalid("gas limit overflows"))?;
+        if let WriteIntent::AdvancedTransfer { options, .. } = intent {
+            advanced::apply_options(&mut plan, options)?;
+        }
         self.validate(connection, &plan).await?;
         Ok(plan)
+    }
+
+    async fn prepare_replacement(
+        &self,
+        connection: &WriteConnection,
+        identity: &SessionIdentity,
+        source: &TransactionPlan,
+        replacement: crate::domain::write::TransactionReplacement,
+        fee_increase_percent: &str,
+    ) -> Result<TransactionPlan, StructuredError> {
+        self.quote_replacement(
+            connection,
+            identity,
+            source,
+            replacement,
+            fee_increase_percent,
+        )
+        .await
     }
 
     async fn validate(
@@ -511,17 +547,27 @@ impl TransactionPort for EvmTransactions {
                 "RPC network changed after preparation",
             ));
         }
-        let nonce = quantity(
-            &chain,
-            &call(
+        advanced::validate_fees(&plan.fees)?;
+        if let Some(replacement) = &plan.replacement {
+            self.validate_replacement_rpc(&chain, plan, replacement)
+                .await?;
+        } else {
+            let nonce = quantity(
                 &chain,
-                "eth_getTransactionCount",
-                json!([plan.from, "pending"]),
-            )
-            .await?,
-        )?;
-        if nonce != U256::from(plan.nonce) {
-            return Err(invalid("nonce changed; prepare and review a new operation"));
+                &call(
+                    &chain,
+                    "eth_getTransactionCount",
+                    json!([plan.from, "pending"]),
+                )
+                .await?,
+            )?;
+            let valid = match plan.nonce_policy {
+                crate::domain::write::NoncePolicy::Pending => nonce == U256::from(plan.nonce),
+                crate::domain::write::NoncePolicy::Explicit => nonce <= U256::from(plan.nonce),
+            };
+            if !valid {
+                return Err(invalid("nonce changed; prepare and review a new operation"));
+            }
         }
         let gas = quantity(
             &chain,
@@ -538,7 +584,19 @@ impl TransactionPort for EvmTransactions {
         }
         let balance = quantity(
             &chain,
-            &call(&chain, "eth_getBalance", json!([plan.from, "pending"])).await?,
+            &call(
+                &chain,
+                "eth_getBalance",
+                json!([
+                    plan.from,
+                    if plan.replacement.is_some() {
+                        "latest"
+                    } else {
+                        "pending"
+                    }
+                ]),
+            )
+            .await?,
         )?;
         let fee = maximum_fee(plan)?
             .checked_mul(U256::from(plan.gas_limit))

@@ -146,6 +146,8 @@ impl TransactionPort for FakeTransactions {
                 max_priority_fee_per_gas: "1000000000".into(),
             },
             revocation,
+            nonce_policy: Default::default(),
+            replacement: None,
         })
     }
     async fn validate(
@@ -301,6 +303,54 @@ fn revoke_request(id: &str) -> PrepareWriteRequest {
         expected_delegate: format!("0x{}", "3".repeat(40)),
     };
     request
+}
+
+#[tokio::test]
+async fn replacement_rejects_revocation_and_batch_children_before_protocol_preparation() {
+    use engine::domain::write::ReplacementAction;
+    for batch in [false, true] {
+        let dir = TempDir::new("replacement-ineligible-source");
+        let port = Arc::new(FakeTransactions::default());
+        let engine = engine_at(&dir, port.clone()).await;
+        let source = if batch {
+            let request = request("batch");
+            let batch = engine
+                .prepare_write_batch(engine::domain::batch::PrepareBatchRequest {
+                    request_id: request.request_id,
+                    endpoint: request.endpoint,
+                    credential_ref: None,
+                    identity_ref: request.identity_ref,
+                    expected_network: request.expected_network,
+                    intents: vec![request.intent],
+                })
+                .await
+                .unwrap();
+            engine
+                .execute_write_batch(authorization(&batch.operation))
+                .await
+                .unwrap();
+            until_state(&engine, batch.operation.id, OperationState::Submitted).await;
+            batch.children[0].id
+        } else {
+            let record = engine
+                .prepare_write(revoke_request("revocation"))
+                .await
+                .unwrap();
+            engine.execute_write(authorization(&record)).await.unwrap();
+            until_state(&engine, record.id, OperationState::Submitted).await;
+            record.id
+        };
+        engine.wait_for_idle().await.unwrap();
+        let mut replace = request("replacement");
+        replace.intent = WriteIntent::ReplaceTransaction {
+            source_operation_id: source.0,
+            action: ReplacementAction::SpeedUp,
+            fee_increase_percent: "20".into(),
+        };
+        let error = engine.prepare_write(replace).await.unwrap_err();
+        assert_eq!(error.code, ErrorCode::InvalidRequest);
+        assert_eq!(port.broadcasts.load(Ordering::SeqCst), 1);
+    }
 }
 
 #[tokio::test]

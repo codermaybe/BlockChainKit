@@ -17,13 +17,14 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde_json::Value;
 use tokio::sync::Mutex;
 
 use crate::domain::error::StructuredError;
 use crate::domain::operation::{
-    AdapterKind, ArtifactRef, EffectClass, OperationId, OperationRecord, OperationState, ReadResult,
+    AdapterKind, ArtifactRef, EffectClass, OperationId, OperationRecord, OperationState, ReadKind,
+    ReadResult,
 };
 use crate::domain::trace::{TraceEntry, TraceKind, TracePage};
 use crate::ports::records::{
@@ -32,7 +33,7 @@ use crate::ports::records::{
 };
 
 /// Current schema version. Bump only with a migration step in [`migrate`].
-const SCHEMA_VERSION: i64 = 16;
+const SCHEMA_VERSION: i64 = 17;
 const MAX_MANAGED_ARTIFACT_BYTES: u64 = 16 * 1024 * 1024;
 
 const SCHEMA_V1: &str = "
@@ -240,6 +241,7 @@ fn migrate(conn: &mut Connection) -> Result<(), StorageError> {
         CREATE INDEX IF NOT EXISTS idx_contract_target_context ON contract_target(chain_id, endpoint_fingerprint);")
             .map_err(sqlite_err)?;
     }
+    // V17 adds advanced/replacement plans and atomic nonce-owner transfer; no DDL changes.
     // V16 adds Console plans and node_administration/unknown effect labels.
     // V15 adds frozen ABI transaction-debug plans/results; no DDL or row changes.
     // The forward marker keeps older binaries from interpreting the new grammar.
@@ -529,9 +531,16 @@ fn commit_transition_sync(
                 reason: "nonce claim must consume one or two consecutive nonces".into(),
             });
         }
+        if let Some(source) = &claim.replaces {
+            transfer_nonce_claim(&tx, op, expected_from, new_state, claim, source, now)?;
+        }
         // The authorization consumes a second nonce for self-funded 7702.
         // Both claims and the broadcast intent commit together, or none do.
-        for offset in 0..claim.count {
+        for offset in 0..if claim.replaces.is_some() {
+            0
+        } else {
+            claim.count
+        } {
             let nonce = claim.nonce.checked_add(u64::from(offset)).ok_or_else(|| {
                 StorageError::InvalidData {
                     reason: "nonce claim overflows".into(),
@@ -622,6 +631,112 @@ fn batch_children_sync(
             })
         })
         .collect()
+}
+
+/// The owner changes only in the same transaction that persists the new
+/// broadcast intent. Failed validation or cancellation never releases it.
+fn transfer_nonce_claim(
+    tx: &Transaction<'_>,
+    op: OperationId,
+    from: OperationState,
+    to: OperationState,
+    claim: &crate::ports::records::NonceClaim,
+    source: &crate::ports::records::ReplacementClaim,
+    now: i64,
+) -> Result<(), StorageError> {
+    let invalid = || StorageError::NonceConflict;
+    if from != OperationState::Running
+        || to != OperationState::Broadcasting
+        || claim.count != 1
+        || source.operation_id == op
+    {
+        return Err(invalid());
+    }
+    let previous = load_record(tx, source.operation_id)?.ok_or_else(invalid)?;
+    let replacement = load_record(tx, op)?.ok_or_else(invalid)?;
+    let decode =
+        |record: &OperationRecord| -> Result<crate::domain::write::WritePlan, StorageError> {
+            let plan: crate::domain::write::WritePlan =
+                serde_json::from_value(record.plan_snapshot.clone()).map_err(|_| invalid())?;
+            let encoded = serde_json::to_string(&plan).map_err(|_| invalid())?;
+            if crate::domain::plan::digest_hex(&encoded) != record.plan_digest {
+                return Err(invalid());
+            }
+            Ok(plan)
+        };
+    let old_plan = decode(&previous)?;
+    let new_plan = decode(&replacement)?;
+    let metadata = new_plan
+        .transaction
+        .replacement
+        .as_ref()
+        .ok_or_else(invalid)?;
+    let batch: i64 = tx
+        .query_row(
+            "SELECT COUNT(*) FROM batch_child WHERE child_id IN (?1, ?2)",
+            params![op.0, source.operation_id.0],
+            |row| row.get(0),
+        )
+        .map_err(sqlite_err)?;
+    let owned: i64 = tx
+        .query_row(
+            "SELECT COUNT(*) FROM nonce_claim WHERE operation_id = ?1",
+            [source.operation_id.0],
+            |row| row.get(0),
+        )
+        .map_err(sqlite_err)?;
+    if !matches!(
+        previous.state,
+        OperationState::Submitted | OperationState::Indeterminate
+    ) || previous.effect_class != EffectClass::Broadcast
+        || replacement.effect_class != EffectClass::Broadcast
+        || batch != 0
+        || owned != 1
+        || old_plan.batch_request_id.is_some()
+        || new_plan.batch_request_id.is_some()
+        || old_plan.transaction.revocation.is_some()
+        || new_plan.transaction.revocation.is_some()
+        || previous.plan_digest != source.plan_digest
+        || previous
+            .result
+            .as_ref()
+            .filter(|result| result.kind == ReadKind::Transaction)
+            .map(|result| result.value.as_str())
+            != Some(source.transaction_hash.as_str())
+        || metadata.source_operation_id != source.operation_id.0
+        || metadata.source_plan_digest != source.plan_digest
+        || metadata.transaction_hash != source.transaction_hash
+        || metadata.previous_fees != old_plan.transaction.fees
+        || old_plan.endpoint != new_plan.endpoint
+        || old_plan.transaction.chain_id != claim.chain_id
+        || new_plan.transaction.chain_id != claim.chain_id
+        || old_plan.transaction.from != claim.address
+        || new_plan.transaction.from != claim.address
+        || old_plan.transaction.nonce != claim.nonce
+        || new_plan.transaction.nonce != claim.nonce
+    {
+        return Err(invalid());
+    }
+    let changed = tx.execute("UPDATE nonce_claim SET operation_id = ?1 WHERE chain_id = ?2 AND address = ?3 AND nonce = ?4 AND operation_id = ?5",
+        params![op.0, claim.chain_id.to_string(), claim.address, claim.nonce.to_string(), source.operation_id.0]).map_err(sqlite_err)?;
+    if changed != 1 {
+        return Err(invalid());
+    }
+    let seq = append_entries(
+        tx,
+        source.operation_id,
+        &[NewEntry::new(
+            now,
+            TraceKind::BroadcastIntent,
+            serde_json::json!({"replacement_operation_id": op.0, "nonce": claim.nonce.to_string(), "nonce_owner_transferred": true}),
+        )],
+    )?;
+    tx.execute(
+        "UPDATE operation SET updated_at = ?2, last_event_seq = ?3 WHERE id = ?1",
+        params![source.operation_id.0, now, seq],
+    )
+    .map_err(sqlite_err)?;
+    Ok(())
 }
 
 fn append_entries_sync(
@@ -851,6 +966,21 @@ impl RecordsPort for SqliteStore {
                 .map_err(sqlite_err)
         })
         .await
+    }
+    async fn nonce_owner(
+        &self,
+        chain_id: u64,
+        address: &str,
+        nonce: u64,
+    ) -> Result<Option<OperationId>, StorageError> {
+        let conn = self.conn.clone();
+        let address = address.to_string();
+        run_blocking(move || {
+            conn.blocking_lock().query_row(
+                "SELECT operation_id FROM nonce_claim WHERE chain_id = ?1 AND address = ?2 AND nonce = ?3",
+                params![chain_id.to_string(), address, nonce.to_string()], |row| row.get::<_, i64>(0),
+            ).optional().map(|id| id.map(OperationId)).map_err(sqlite_err)
+        }).await
     }
     async fn get_by_request_id(
         &self,

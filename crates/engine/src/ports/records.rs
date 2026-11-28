@@ -63,6 +63,14 @@ pub struct NonceClaim {
     pub nonce: u64,
     /// Consecutive nonces consumed by this submission (1, or 2 for self-funded 7702).
     pub count: u8,
+    pub replaces: Option<ReplacementClaim>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ReplacementClaim {
+    pub operation_id: OperationId,
+    pub plan_digest: String,
+    pub transaction_hash: String,
 }
 
 /// Input to the atomic claim-and-create transaction.
@@ -127,6 +135,12 @@ pub trait RecordsPort: Send + Sync {
         parent: OperationId,
     ) -> Result<Vec<OperationRecord>, StorageError>;
     async fn batch_parent(&self, child: OperationId) -> Result<Option<OperationId>, StorageError>;
+    async fn nonce_owner(
+        &self,
+        chain_id: u64,
+        address: &str,
+        nonce: u64,
+    ) -> Result<Option<OperationId>, StorageError>;
 
     /// Guarded state transition: applies only while the record is still in
     /// `expected_from`. On guard failure returns the current record with

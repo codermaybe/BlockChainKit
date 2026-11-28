@@ -24,6 +24,10 @@ struct RpcStub {
     url: String,
     stopped: Arc<AtomicBool>,
     broadcasts: Arc<AtomicUsize>,
+    receipts: Arc<AtomicBool>,
+    rejected_broadcast_response: Arc<AtomicBool>,
+    latest_nonce: Arc<AtomicUsize>,
+    account_code: Arc<std::sync::Mutex<String>>,
     requests: Arc<std::sync::Mutex<Vec<Value>>>,
     estimate_pause: Arc<std::sync::Mutex<Option<EstimatePause>>>,
     worker: Option<std::thread::JoinHandle<()>>,
@@ -50,6 +54,13 @@ impl RpcStub {
         let url = format!("http://{}", listener.local_addr().unwrap());
         let stopped = Arc::new(AtomicBool::new(false));
         let broadcasts = Arc::new(AtomicUsize::new(0));
+        let receipts = Arc::new(AtomicBool::new(true));
+        let rejected_broadcast_response = Arc::new(AtomicBool::new(false));
+        let rejected_response = rejected_broadcast_response.clone();
+        let latest_nonce = Arc::new(AtomicUsize::new(0));
+        let account_code = Arc::new(std::sync::Mutex::new("0x".to_string()));
+        let (confirmed, mined_nonce, code) =
+            (receipts.clone(), latest_nonce.clone(), account_code.clone());
         let requests = Arc::new(std::sync::Mutex::new(Vec::new()));
         let estimate_pause = Arc::new(std::sync::Mutex::new(None::<EstimatePause>));
         let pause = estimate_pause.clone();
@@ -93,8 +104,16 @@ impl RpcStub {
                 let result = match request["method"].as_str().unwrap() {
                     "eth_chainId" => json!("0x1"),
                     "eth_getTransactionCount" => {
-                        json!(format!("0x{:x}", sent.load(Ordering::SeqCst)))
+                        json!(format!(
+                            "0x{:x}",
+                            if request["params"][1] == "latest" {
+                                mined_nonce.load(Ordering::SeqCst)
+                            } else {
+                                sent.load(Ordering::SeqCst)
+                            }
+                        ))
                     }
+                    "eth_getCode" => json!(code.lock().unwrap().clone()),
                     "eth_gasPrice" => json!("0x77359400"),
                     "eth_getBlockByNumber" => json!({ "baseFeePerGas": "0x3b9aca00" }),
                     "eth_estimateGas" => json!("0x5208"),
@@ -126,7 +145,11 @@ impl RpcStub {
                         ))
                     }
                     "eth_getTransactionReceipt" => {
-                        json!({ "transactionHash": request["params"][0], "status": "0x1" })
+                        if confirmed.load(Ordering::SeqCst) {
+                            json!({ "transactionHash": request["params"][0], "status": "0x1" })
+                        } else {
+                            Value::Null
+                        }
                     }
                     method => panic!("unexpected RPC method {method}"),
                 };
@@ -138,7 +161,11 @@ impl RpcStub {
                     }
                     std::thread::sleep(Duration::from_millis(estimate_delay_ms));
                 }
-                let response = if revert_estimate && request["method"] == "eth_estimateGas" {
+                let response = if rejected_response.load(Ordering::SeqCst)
+                    && request["method"] == "eth_sendRawTransaction"
+                {
+                    json!({"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"upstream submission outcome unavailable"}}).to_string()
+                } else if revert_estimate && request["method"] == "eth_estimateGas" {
                     json!({"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"execution reverted","data":format!("0x{}","ab".repeat(4000))}}).to_string()
                 } else {
                     json!({"jsonrpc":"2.0","id":1,"result":result}).to_string()
@@ -155,6 +182,10 @@ impl RpcStub {
             url,
             stopped,
             broadcasts,
+            receipts,
+            rejected_broadcast_response,
+            latest_nonce,
+            account_code,
             requests,
             estimate_pause,
             worker: Some(worker),
@@ -195,6 +226,708 @@ async fn core(dir: &TempDir) -> Arc<Engine> {
     )
     .await
     .unwrap()
+}
+
+fn transfer_request(
+    stub: &RpcStub,
+    identity: &str,
+    id: &str,
+    intent: WriteIntent,
+) -> PrepareWriteRequest {
+    PrepareWriteRequest {
+        request_id: id.into(),
+        endpoint: stub.url.clone(),
+        credential_ref: None,
+        identity_ref: identity.into(),
+        expected_network: "0x1".into(),
+        intent,
+    }
+}
+fn replacement_intent(
+    source: engine::domain::operation::OperationId,
+    cancel: bool,
+    percent: &str,
+) -> WriteIntent {
+    WriteIntent::ReplaceTransaction {
+        source_operation_id: source.0,
+        action: if cancel {
+            engine::domain::write::ReplacementAction::Cancel
+        } else {
+            engine::domain::write::ReplacementAction::SpeedUp
+        },
+        fee_increase_percent: percent.into(),
+    }
+}
+async fn submit(engine: &Arc<Engine>, record: &engine::domain::operation::OperationRecord) {
+    engine
+        .execute_write(ExecuteWriteRequest {
+            operation_id: record.id.0,
+            plan_digest: record.plan_digest.clone(),
+            confirmed: true,
+        })
+        .await
+        .unwrap();
+    until_state(engine, record.id, OperationState::Submitted).await;
+    engine.wait_for_idle().await.unwrap();
+}
+
+#[tokio::test]
+async fn advanced_transfer_preserves_large_nonce_data_and_exact_fee_overrides_in_signed_bytes() {
+    use alloy_consensus::Transaction;
+    use alloy_network::eip2718::Decodable2718;
+    use engine::domain::write::TransferOptions;
+    let stub = RpcStub::new();
+    let dir = TempDir::new("advanced-transfer");
+    let engine = core(&dir).await;
+    let identity = engine
+        .import_session_identity(format!("{:064x}", 1))
+        .await
+        .unwrap();
+    let record = engine
+        .prepare_write(transfer_request(
+            &stub,
+            &identity.reference,
+            "advanced",
+            WriteIntent::AdvancedTransfer {
+                to: format!("0x{:040x}", 2),
+                amount: "0.000000000000000001".into(),
+                options: TransferOptions {
+                    nonce: Some("9007199254740993".into()),
+                    gas_limit: Some("30000".into()),
+                    max_fee_per_gas_gwei: Some("4.000000001".into()),
+                    max_priority_fee_per_gas_gwei: Some("1.000000001".into()),
+                    data: Some("0xdeadbeef".into()),
+                    ..Default::default()
+                },
+            },
+        ))
+        .await
+        .unwrap();
+    assert_eq!(
+        record.plan_snapshot["transaction"]["nonce"],
+        "9007199254740993"
+    );
+    assert_eq!(stub.broadcasts.load(Ordering::SeqCst), 0);
+    submit(&engine, &record).await;
+    let requests = stub.requests.lock().unwrap();
+    let sent = requests
+        .iter()
+        .find(|request| request["method"] == "eth_sendRawTransaction")
+        .unwrap();
+    let raw = hex::decode(sent["params"][0].as_str().unwrap().trim_start_matches("0x")).unwrap();
+    let tx = alloy_consensus::TxEnvelope::decode_2718(&mut raw.as_slice()).unwrap();
+    assert_eq!(tx.nonce(), 9_007_199_254_740_993);
+    assert_eq!(tx.gas_limit(), 30_000);
+    assert_eq!(tx.value(), alloy_primitives::U256::from(1));
+    assert_eq!(tx.input().as_ref(), &[0xde, 0xad, 0xbe, 0xef]);
+    assert_eq!(tx.max_fee_per_gas(), 4_000_000_001);
+    assert_eq!(tx.max_priority_fee_per_gas(), Some(1_000_000_001));
+}
+
+#[tokio::test]
+async fn advanced_transfer_rejects_lower_nonce_conflicting_fees_low_gas_and_invalid_data_before_signing()
+ {
+    use engine::domain::write::TransferOptions;
+    let stub = RpcStub::new();
+    stub.broadcasts.store(1, Ordering::SeqCst);
+    let dir = TempDir::new("advanced-invalid");
+    let engine = core(&dir).await;
+    let identity = engine
+        .import_session_identity(format!("{:064x}", 1))
+        .await
+        .unwrap();
+    let invalid = [
+        TransferOptions {
+            nonce: Some("0".into()),
+            ..Default::default()
+        },
+        TransferOptions {
+            nonce: Some("1e3".into()),
+            ..Default::default()
+        },
+        TransferOptions {
+            gas_limit: Some("100".into()),
+            ..Default::default()
+        },
+        TransferOptions {
+            gas_price_gwei: Some("2".into()),
+            max_fee_per_gas_gwei: Some("4".into()),
+            ..Default::default()
+        },
+        TransferOptions {
+            max_fee_per_gas_gwei: Some("2".into()),
+            max_priority_fee_per_gas_gwei: Some("3".into()),
+            ..Default::default()
+        },
+        TransferOptions {
+            gas_price_gwei: Some("0.0000000001".into()),
+            ..Default::default()
+        },
+        TransferOptions {
+            data: Some("0x123".into()),
+            ..Default::default()
+        },
+    ];
+    for (index, options) in invalid.into_iter().enumerate() {
+        let error = engine
+            .prepare_write(transfer_request(
+                &stub,
+                &identity.reference,
+                &format!("invalid-{index}"),
+                WriteIntent::AdvancedTransfer {
+                    to: format!("0x{:040x}", 2),
+                    amount: "1".into(),
+                    options,
+                },
+            ))
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, engine::domain::error::ErrorCode::InvalidRequest);
+    }
+    assert_eq!(stub.broadcasts.load(Ordering::SeqCst), 1);
+    assert!(
+        stub.requests
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|request| request["method"] != "eth_sendRawTransaction")
+    );
+}
+
+#[tokio::test]
+async fn replacement_transfers_ownership_only_at_broadcast_and_preserves_both_receipts() {
+    use engine::domain::operation::OperationId;
+    use engine::ports::records::RecordsPort;
+    let stub = RpcStub::new();
+    stub.receipts.store(false, Ordering::SeqCst);
+    let dir = TempDir::new("replacement-ownership");
+    let engine = core(&dir).await;
+    let identity = engine
+        .import_session_identity(format!("{:064x}", 1))
+        .await
+        .unwrap();
+    let original = engine
+        .prepare_write(transfer_request(
+            &stub,
+            &identity.reference,
+            "original",
+            WriteIntent::Transfer {
+                to: format!("0x{:040x}", 2),
+                amount: "1".into(),
+            },
+        ))
+        .await
+        .unwrap();
+    submit(&engine, &original).await;
+    let first = engine
+        .prepare_write(transfer_request(
+            &stub,
+            &identity.reference,
+            "first-replacement",
+            replacement_intent(original.id, false, "20"),
+        ))
+        .await
+        .unwrap();
+    let second = engine
+        .prepare_write(transfer_request(
+            &stub,
+            &identity.reference,
+            "second-replacement",
+            replacement_intent(original.id, true, "20"),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(stub.broadcasts.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        first.plan_snapshot["transaction"]["nonce"],
+        original.plan_snapshot["transaction"]["nonce"]
+    );
+    assert_eq!(
+        first.plan_snapshot["transaction"]["fees"]["max_fee_per_gas"],
+        "3600000000"
+    );
+    assert_eq!(
+        first.plan_snapshot["transaction"]["fees"]["max_priority_fee_per_gas"],
+        "1200000000"
+    );
+    assert_eq!(second.plan_snapshot["transaction"]["to"], identity.address);
+    assert_eq!(second.plan_snapshot["transaction"]["value"], "0");
+    engine.cancel(first.id).await.unwrap();
+    submit(&engine, &second).await;
+    let old = engine.get_operation(original.id).await.unwrap().unwrap();
+    assert_eq!(old.state, OperationState::Submitted);
+    let newer = engine
+        .prepare_write(transfer_request(
+            &stub,
+            &identity.reference,
+            "newer",
+            replacement_intent(second.id, false, "20"),
+        ))
+        .await
+        .unwrap();
+    assert!(
+        engine
+            .prepare_write(transfer_request(
+                &stub,
+                &identity.reference,
+                "stale",
+                replacement_intent(original.id, false, "20")
+            ))
+            .await
+            .is_err()
+    );
+    submit(&engine, &newer).await;
+    assert_eq!(stub.broadcasts.load(Ordering::SeqCst), 3);
+    let trace = engine
+        .trace_page(original.id, None, 200)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        trace
+            .entries
+            .iter()
+            .any(|entry| entry.detail["replacement_operation_id"] == second.id.0)
+    );
+    stub.receipts.store(true, Ordering::SeqCst);
+    assert_eq!(
+        engine
+            .reconcile_write(original.id, None)
+            .await
+            .unwrap()
+            .state,
+        OperationState::Succeeded
+    );
+    assert_eq!(
+        engine.reconcile_write(newer.id, None).await.unwrap().state,
+        OperationState::Succeeded
+    );
+    engine.wait_for_idle().await.unwrap();
+    drop(engine);
+    let store = open_store(dir.path()).await;
+    assert_eq!(
+        store.nonce_owner(1, &identity.address, 0).await.unwrap(),
+        Some(OperationId(newer.id.0))
+    );
+}
+
+#[tokio::test]
+async fn replacement_rechecks_receipts_nonce_fees_and_delegated_self_calls_without_broadcasting() {
+    let stub = RpcStub::new();
+    stub.receipts.store(false, Ordering::SeqCst);
+    let dir = TempDir::new("replacement-revalidation");
+    let engine = core(&dir).await;
+    let identity = engine
+        .import_session_identity(format!("{:064x}", 1))
+        .await
+        .unwrap();
+    let original = engine
+        .prepare_write(transfer_request(
+            &stub,
+            &identity.reference,
+            "original",
+            WriteIntent::Transfer {
+                to: format!("0x{:040x}", 2),
+                amount: "1".into(),
+            },
+        ))
+        .await
+        .unwrap();
+    submit(&engine, &original).await;
+    assert!(
+        engine
+            .prepare_write(transfer_request(
+                &stub,
+                &identity.reference,
+                "low-fee",
+                replacement_intent(original.id, false, "12")
+            ))
+            .await
+            .is_err()
+    );
+    *stub.account_code.lock().unwrap() = format!("0xef0100{}", "11".repeat(20));
+    assert!(
+        engine
+            .prepare_write(transfer_request(
+                &stub,
+                &identity.reference,
+                "delegated-cancel",
+                replacement_intent(original.id, true, "20")
+            ))
+            .await
+            .is_err()
+    );
+    *stub.account_code.lock().unwrap() = "0x".into();
+    let prepared = engine
+        .prepare_write(transfer_request(
+            &stub,
+            &identity.reference,
+            "will-mine",
+            replacement_intent(original.id, false, "20"),
+        ))
+        .await
+        .unwrap();
+    stub.receipts.store(true, Ordering::SeqCst);
+    engine
+        .execute_write(ExecuteWriteRequest {
+            operation_id: prepared.id.0,
+            plan_digest: prepared.plan_digest,
+            confirmed: true,
+        })
+        .await
+        .unwrap();
+    until_state(&engine, prepared.id, OperationState::Failed).await;
+    engine.wait_for_idle().await.unwrap();
+    stub.receipts.store(false, Ordering::SeqCst);
+    stub.latest_nonce.store(1, Ordering::SeqCst);
+    assert!(
+        engine
+            .prepare_write(transfer_request(
+                &stub,
+                &identity.reference,
+                "used-nonce",
+                replacement_intent(original.id, false, "20")
+            ))
+            .await
+            .is_err()
+    );
+    stub.latest_nonce.store(0, Ordering::SeqCst);
+    let after_failure = engine
+        .prepare_write(transfer_request(
+            &stub,
+            &identity.reference,
+            "still-owned",
+            replacement_intent(original.id, false, "20"),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(after_failure.state, OperationState::Prepared);
+    assert_eq!(stub.broadcasts.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn replacement_error_response_keeps_new_nonce_owner_through_restart_without_rebroadcasting() {
+    let stub = RpcStub::new();
+    stub.receipts.store(false, Ordering::SeqCst);
+    let dir = TempDir::new("replacement-response-loss");
+    let engine = core(&dir).await;
+    let identity = engine
+        .import_session_identity(format!("{:064x}", 1))
+        .await
+        .unwrap();
+    let original = engine
+        .prepare_write(transfer_request(
+            &stub,
+            &identity.reference,
+            "original",
+            WriteIntent::Transfer {
+                to: format!("0x{:040x}", 2),
+                amount: "1".into(),
+            },
+        ))
+        .await
+        .unwrap();
+    submit(&engine, &original).await;
+    let replacement = engine
+        .prepare_write(transfer_request(
+            &stub,
+            &identity.reference,
+            "replacement",
+            replacement_intent(original.id, false, "20"),
+        ))
+        .await
+        .unwrap();
+    stub.rejected_broadcast_response
+        .store(true, Ordering::SeqCst);
+    engine
+        .execute_write(ExecuteWriteRequest {
+            operation_id: replacement.id.0,
+            plan_digest: replacement.plan_digest,
+            confirmed: true,
+        })
+        .await
+        .unwrap();
+    until_state(&engine, replacement.id, OperationState::Indeterminate).await;
+    engine.wait_for_idle().await.unwrap();
+    assert!(
+        engine
+            .prepare_write(transfer_request(
+                &stub,
+                &identity.reference,
+                "old-source",
+                replacement_intent(original.id, false, "20")
+            ))
+            .await
+            .is_err()
+    );
+    drop(engine);
+    let engine = core(&dir).await;
+    assert_eq!(
+        engine
+            .get_operation(replacement.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .state,
+        OperationState::Indeterminate
+    );
+    assert_eq!(stub.broadcasts.load(Ordering::SeqCst), 2);
+    stub.receipts.store(true, Ordering::SeqCst);
+    assert_eq!(
+        engine
+            .reconcile_write(replacement.id, None)
+            .await
+            .unwrap()
+            .state,
+        OperationState::Succeeded
+    );
+    assert_eq!(stub.broadcasts.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn atomic_replacement_claim_refuses_a_source_that_settled_after_validation() {
+    use engine::domain::trace::TraceKind;
+    use engine::ports::records::{
+        NonceClaim, RecordPatchFields, RecordsPort, ReplacementClaim, StorageError,
+    };
+    let stub = RpcStub::new();
+    stub.receipts.store(false, Ordering::SeqCst);
+    let dir = TempDir::new("replacement-atomic-guard");
+    let engine = core(&dir).await;
+    let identity = engine
+        .import_session_identity(format!("{:064x}", 1))
+        .await
+        .unwrap();
+    let original = engine
+        .prepare_write(transfer_request(
+            &stub,
+            &identity.reference,
+            "original",
+            WriteIntent::Transfer {
+                to: format!("0x{:040x}", 2),
+                amount: "1".into(),
+            },
+        ))
+        .await
+        .unwrap();
+    submit(&engine, &original).await;
+    let replacement = engine
+        .prepare_write(transfer_request(
+            &stub,
+            &identity.reference,
+            "replacement",
+            replacement_intent(original.id, false, "20"),
+        ))
+        .await
+        .unwrap();
+    engine.wait_for_idle().await.unwrap();
+    drop(engine);
+    let store = open_store(dir.path()).await;
+    let source = store.get_record(original.id).await.unwrap().unwrap();
+    store
+        .commit_transition(
+            replacement.id,
+            OperationState::Prepared,
+            OperationState::Running,
+            RecordPatchFields::default(),
+            vec![],
+        )
+        .await
+        .unwrap();
+    store
+        .commit_transition(
+            original.id,
+            OperationState::Submitted,
+            OperationState::Succeeded,
+            RecordPatchFields::default(),
+            vec![],
+        )
+        .await
+        .unwrap();
+    let old_trace = store.trace_page(original.id, None, 200).await.unwrap();
+    let error = store
+        .commit_transition(
+            replacement.id,
+            OperationState::Running,
+            OperationState::Broadcasting,
+            RecordPatchFields {
+                nonce_claim: Some(NonceClaim {
+                    chain_id: 1,
+                    address: identity.address.clone(),
+                    nonce: 0,
+                    count: 1,
+                    replaces: Some(ReplacementClaim {
+                        operation_id: original.id,
+                        plan_digest: original.plan_digest,
+                        transaction_hash: source.result.unwrap().value,
+                    }),
+                }),
+                ..Default::default()
+            },
+            vec![engine::ports::records::NewEntry::new(
+                1,
+                TraceKind::BroadcastIntent,
+                json!({"test": "must-roll-back"}),
+            )],
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error, StorageError::NonceConflict);
+    assert_eq!(
+        store.nonce_owner(1, &identity.address, 0).await.unwrap(),
+        Some(original.id)
+    );
+    assert_eq!(
+        store
+            .get_record(replacement.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .state,
+        OperationState::Running
+    );
+    assert_eq!(
+        store.trace_page(original.id, None, 200).await.unwrap(),
+        old_trace
+    );
+    assert_eq!(stub.broadcasts.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn concurrent_replacement_authorizations_allow_only_one_new_broadcast() {
+    let stub = RpcStub::new();
+    stub.receipts.store(false, Ordering::SeqCst);
+    let dir = TempDir::new("replacement-concurrency");
+    let engine = core(&dir).await;
+    let identity = engine
+        .import_session_identity(format!("{:064x}", 1))
+        .await
+        .unwrap();
+    let original = engine
+        .prepare_write(transfer_request(
+            &stub,
+            &identity.reference,
+            "original",
+            WriteIntent::Transfer {
+                to: format!("0x{:040x}", 2),
+                amount: "1".into(),
+            },
+        ))
+        .await
+        .unwrap();
+    submit(&engine, &original).await;
+    let first = engine
+        .prepare_write(transfer_request(
+            &stub,
+            &identity.reference,
+            "first",
+            replacement_intent(original.id, false, "20"),
+        ))
+        .await
+        .unwrap();
+    let second = engine
+        .prepare_write(transfer_request(
+            &stub,
+            &identity.reference,
+            "second",
+            replacement_intent(original.id, true, "20"),
+        ))
+        .await
+        .unwrap();
+    let authorize = |record: &engine::domain::operation::OperationRecord| ExecuteWriteRequest {
+        operation_id: record.id.0,
+        plan_digest: record.plan_digest.clone(),
+        confirmed: true,
+    };
+    let (a, b) = tokio::join!(
+        engine.execute_write(authorize(&first)),
+        engine.execute_write(authorize(&second))
+    );
+    a.unwrap();
+    b.unwrap();
+    engine.wait_for_idle().await.unwrap();
+    let states = [
+        engine.get_operation(first.id).await.unwrap().unwrap().state,
+        engine
+            .get_operation(second.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .state,
+    ];
+    assert_eq!(
+        states
+            .iter()
+            .filter(|state| **state == OperationState::Submitted)
+            .count(),
+        1
+    );
+    assert_eq!(
+        states
+            .iter()
+            .filter(|state| **state == OperationState::Failed)
+            .count(),
+        1
+    );
+    assert_eq!(stub.broadcasts.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn cancellation_requotes_plain_transfer_gas_instead_of_requiring_the_original_contract_budget()
+ {
+    let stub = RpcStub::new();
+    stub.receipts.store(false, Ordering::SeqCst);
+    let dir = TempDir::new("replacement-cancel-gas");
+    let engine = core(&dir).await;
+    let identity = engine
+        .import_session_identity(format!("{:064x}", 1))
+        .await
+        .unwrap();
+    let original = engine
+        .prepare_write(transfer_request(
+            &stub,
+            &identity.reference,
+            "original-high-gas",
+            WriteIntent::AdvancedTransfer {
+                to: format!("0x{:040x}", 2),
+                amount: "0".into(),
+                options: engine::domain::write::TransferOptions {
+                    gas_limit: Some("1000000".into()),
+                    data: Some("0xdeadbeef".into()),
+                    ..Default::default()
+                },
+            },
+        ))
+        .await
+        .unwrap();
+    submit(&engine, &original).await;
+    let speedup = engine
+        .prepare_write(transfer_request(
+            &stub,
+            &identity.reference,
+            "speedup",
+            replacement_intent(original.id, false, "20"),
+        ))
+        .await
+        .unwrap();
+    let cancellation = engine
+        .prepare_write(transfer_request(
+            &stub,
+            &identity.reference,
+            "cancel",
+            replacement_intent(original.id, true, "20"),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(speedup.plan_snapshot["transaction"]["gas_limit"], "1000000");
+    assert_eq!(speedup.plan_snapshot["transaction"]["input"], "0xdeadbeef");
+    assert_eq!(
+        cancellation.plan_snapshot["transaction"]["gas_limit"],
+        "25200"
+    );
+    assert_eq!(cancellation.plan_snapshot["transaction"]["input"], "0x");
+    submit(&engine, &cancellation).await;
+    assert_eq!(stub.broadcasts.load(Ordering::SeqCst), 2);
 }
 
 #[tokio::test]

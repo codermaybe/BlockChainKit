@@ -6,6 +6,7 @@ import WriteOperationPanel from "./WriteOperationPanel.jsx";
 
 vi.mock("../../lib/i18n.jsx", () => ({ useI18n: () => ({ locale: "zh" }) }));
 vi.mock("../../native/client.js", () => ({ executeEvmWrite: vi.fn(), reconcileEvmWrite: vi.fn(), waitForOperation: vi.fn(), getOperation: vi.fn(), formatNativeUnits: (value) => value }));
+vi.mock("./TransactionReplacement.jsx", () => ({ default: ({ operation, onPrepared }) => <button onClick={() => onPrepared({ ...operation, id: 91, state: "prepared" })}>Prepare replacement draft</button> }));
 vi.mock("antd", () => ({
   Alert: ({ title }) => <div role="status">{title}</div>,
   Button: ({ children, onClick, loading }) => <button onClick={onClick} disabled={loading}>{children}</button>,
@@ -122,5 +123,28 @@ it("restores a failed write from the operation attached to a wait error", async 
   view.rerender(<Workbench active={false} />); view.rerender(<Workbench active />);
   await screen.findByText("执行失败");
   expect(screen.getByText("signing failed")).toBeInTheDocument();
+  expect(executeEvmWrite).not.toHaveBeenCalled();
+});
+
+it("offers replacement only for submitted independent transactions", () => {
+  const pending = { ...prepared, state: "indeterminate" };
+  const view = render(<WriteOperationPanel operation={pending} onChange={vi.fn()} />);
+  expect(screen.getByRole("button", { name: "同 Nonce 加速" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "0 原生币自转取消" })).toBeInTheDocument();
+  view.rerender(<WriteOperationPanel operation={{ ...pending, plan_snapshot: { ...pending.plan_snapshot, batch_request_id: "batch" } }} onChange={vi.fn()} />);
+  expect(screen.queryByRole("button", { name: "同 Nonce 加速" })).toBeNull();
+  view.rerender(<WriteOperationPanel operation={{ ...pending, plan_snapshot: { ...pending.plan_snapshot, intent: { kind: "revoke_delegation" } } }} onChange={vi.fn()} />);
+  expect(screen.queryByRole("button", { name: "0 原生币自转取消" })).toBeNull();
+});
+
+it("clears a prepared replacement when the source operation changes", () => {
+  const pending = { ...prepared, state: "submitted" };
+  const view = render(<WriteOperationPanel operation={pending} onChange={vi.fn()} />);
+  fireEvent.click(screen.getByRole("button", { name: "同 Nonce 加速" }));
+  fireEvent.click(screen.getByRole("button", { name: "Prepare replacement draft" }));
+  expect(screen.getByRole("button", { name: "确认并广播" })).toBeInTheDocument();
+  view.rerender(<WriteOperationPanel operation={{ ...pending, id: 8 }} onChange={vi.fn()} />);
+  expect(screen.queryByRole("button", { name: "确认并广播" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Prepare replacement draft" })).toBeNull();
   expect(executeEvmWrite).not.toHaveBeenCalled();
 });

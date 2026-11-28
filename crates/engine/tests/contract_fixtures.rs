@@ -486,6 +486,8 @@ fn delegation_plan_fixture_preserves_both_nonce_values_as_decimal_strings() {
                 max_fee_per_gas: "3000000000".into(),
                 max_priority_fee_per_gas: "1000000000".into(),
             },
+            nonce_policy: Default::default(),
+            replacement: None,
             revocation: Some(DelegationRevocation {
                 previous_delegate: DELEGATION_TARGET.into(),
                 authorization_nonce: 9_007_199_254_740_994,

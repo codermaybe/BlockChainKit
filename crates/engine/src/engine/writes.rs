@@ -18,6 +18,7 @@ use crate::ports::records::{CommitReceipt, NewEntry, NonceClaim, RecordPatchFiel
 use crate::ports::transactions::{TransactionPort, WriteConnection};
 
 use super::{Engine, now_ms, storage_error};
+mod replacements;
 
 #[derive(Clone)]
 pub(super) struct WriteRuntime {
@@ -221,6 +222,7 @@ impl Engine {
             if plan.valid_until_ms <= now_ms() {
                 return Err(invalid_request("write quote expired before execution"));
             }
+            self.validate_replacement_source(&plan).await?;
             port.validate(
                 &self.traced_connection(&runtime.connection, op, "validation"),
                 &plan.transaction,
@@ -261,6 +263,11 @@ impl Engine {
                         address: plan.transaction.from.clone(),
                         nonce: plan.transaction.nonce,
                         count: if plan.transaction.revocation.is_some() { 2 } else { 1 },
+                        replaces: plan.transaction.replacement.as_ref().map(|replacement| crate::ports::records::ReplacementClaim {
+                            operation_id: OperationId(replacement.source_operation_id),
+                            plan_digest: replacement.source_plan_digest.clone(),
+                            transaction_hash: replacement.transaction_hash.clone(),
+                        }),
                     }),
                     result: Some(ReadResult {
                         kind: ReadKind::Transaction,
@@ -272,7 +279,8 @@ impl Engine {
                 },
                 TraceKind::BroadcastIntent,
                 json!({ "hash": signed.hash, "nonce": plan.transaction.nonce,
-                    "authorization_nonce": plan.transaction.revocation.as_ref().map(|revocation| revocation.authorization_nonce.to_string()) }),
+                    "authorization_nonce": plan.transaction.revocation.as_ref().map(|revocation| revocation.authorization_nonce.to_string()),
+                    "replacement": plan.transaction.replacement }),
             )
             .await;
         let intent = match intent {

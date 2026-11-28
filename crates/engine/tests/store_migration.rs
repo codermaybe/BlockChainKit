@@ -79,7 +79,7 @@ async fn newer_schema_is_refused_never_downgraded() {
     match refusal {
         Err(StorageError::SchemaTooNew { found, supported }) => {
             assert_eq!(found, 99);
-            assert_eq!(supported, 16);
+            assert_eq!(supported, 17);
         }
         other => panic!("expected SchemaTooNew, got {other:?}"),
     }
@@ -119,7 +119,7 @@ async fn version_two_records_survive_the_write_lifecycle_migration() {
             |row| row.get(0),
         )
         .unwrap();
-    assert_eq!(version, "16");
+    assert_eq!(version, "17");
 }
 
 #[tokio::test]
@@ -149,7 +149,7 @@ async fn version_three_migration_preserves_write_results_claims_and_nonce_owners
             |row| row.get::<_, String>(0)
         )
         .unwrap(),
-        "16"
+        "17"
     );
     assert_eq!(conn.query_row("SELECT operation_id FROM nonce_claim WHERE chain_id = '1' AND address = 'sender' AND nonce = '7'", [], |row| row.get::<_, i64>(0)).unwrap(), 7);
 }
@@ -328,7 +328,7 @@ async fn version_six_read_result_trace_and_request_claim_survive_observation_mig
             |r| r.get::<_, String>(0)
         )
         .unwrap(),
-        "16"
+        "17"
     );
 }
 
@@ -403,7 +403,7 @@ async fn version_seven_dormant_observation_and_checkpoint_survive_preparation_mi
             |r| r.get::<_, String>(0)
         )
         .unwrap(),
-        "16"
+        "17"
     );
 }
 
@@ -612,7 +612,7 @@ async fn version_ten_records_and_claims_survive_diagnostic_grammar_migration() {
             |row| row.get::<_, String>(0)
         )
         .unwrap(),
-        "16"
+        "17"
     );
 }
 
@@ -672,6 +672,7 @@ async fn assert_recent_schema_migration(version: u32) {
                     address: "sender".into(),
                     nonce: 7,
                     count: if version == 12 { 2 } else { 1 },
+                    replaces: None,
                 }),
                 ..Default::default()
             },
@@ -722,7 +723,7 @@ async fn assert_recent_schema_migration(version: u32) {
             |row| row.get::<_, String>(0)
         )
         .unwrap(),
-        "16"
+        "17"
     );
     assert_eq!(conn.query_row("SELECT operation_id FROM nonce_claim WHERE chain_id='1' AND address='sender' AND nonce='7'", [], |row| row.get::<_, i64>(0)).unwrap(), record.id.0);
     if version == 12 {
@@ -756,6 +757,7 @@ async fn two_nonce_claims_commit_with_intent_or_roll_back_completely() {
             address: "sender".into(),
             nonce,
             count,
+            replaces: None,
         }),
         result: Some(ReadResult {
             kind: ReadKind::Transaction,
@@ -963,6 +965,7 @@ async fn invalid_nonce_claim_count_and_overflow_leave_no_partial_claim() {
                         address: "sender".into(),
                         nonce,
                         count,
+                        replaces: None,
                     }),
                     ..Default::default()
                 },
@@ -988,7 +991,8 @@ async fn invalid_nonce_claim_count_and_overflow_leave_no_partial_claim() {
                         chain_id: 1,
                         address: "sender".into(),
                         nonce: u64::MAX,
-                        count: 1
+                        count: 1,
+                        replaces: None,
                     }),
                     ..Default::default()
                 },
@@ -1028,4 +1032,9 @@ async fn version_fifteen_migration_preserves_records_and_accepts_console_effect_
             .effect_class,
         engine::domain::operation::EffectClass::Unknown
     );
+}
+
+#[tokio::test]
+async fn version_sixteen_preserves_records_artifacts_claims_and_nonce_ownership() {
+    assert_recent_schema_migration(16).await;
 }

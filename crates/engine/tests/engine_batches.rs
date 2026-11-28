@@ -70,6 +70,8 @@ impl TransactionPort for Transactions {
                 gas_price: "2".into(),
             },
             revocation: None,
+            nonce_policy: Default::default(),
+            replacement: None,
         })
     }
     async fn validate_batch(
