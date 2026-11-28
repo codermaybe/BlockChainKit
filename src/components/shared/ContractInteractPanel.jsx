@@ -1,4 +1,5 @@
 import { useToolActive } from "../../state/ToolLifecycleContext.jsx";
+import { useToolNavigation } from "../../state/ToolNavigationContext.jsx";
 import { useOperationRefresh } from "../../hooks/useOperationRefresh.js";
 import React, { useEffect, useRef, useState } from "react";
 import { Alert, Button, Input, Segmented, Select } from "antd";
@@ -13,10 +14,12 @@ import SessionIdentityControl from "./SessionIdentityControl.jsx";
 import ContractSourceControl from "./ContractSourceControl.jsx";
 import ContractDebugResult from "./ContractDebugResult.jsx";
 import { useContractDebug } from "./useContractDebug.js";
+import { useContractWorkbench } from "./useContractWorkbench.js";
+import ContractSimulationResult from "./ContractSimulationResult.jsx";
 import { prepareEvmWrite, startAccountInspection, waitForOperation } from "../../native/client.js";
 
 import WriteOperationPanel from "./WriteOperationPanel.jsx";
-import { CopyButton, Field, FormPanel, FormSection, Mono, ResultPanel, StateTag, ToolLayout } from "../kit/workspace.jsx";
+import { AdvancedOptions, CopyButton, Field, FormPanel, FormSection, Hint, Mono, ResultPanel, StateTag, TechDetails, ToolLayout } from "../kit/workspace.jsx";
 
 const TEXT = {
   zh: {
@@ -120,6 +123,7 @@ function stringifyResult(value) {
 export default function ContractInteractPanel({ presets = CONTRACT_PRESETS, active: requestedActive = true }) {
   const active = useToolActive(requestedActive);
   const { locale } = useI18n();
+  const { navigate } = useToolNavigation();
   const text = TEXT[locale] || TEXT.zh;
   const chain = useChainRpc();
   const [mode, setMode] = useState("call");
@@ -130,6 +134,9 @@ export default function ContractInteractPanel({ presets = CONTRACT_PRESETS, acti
   const debug = useContractDebug({ active: active && mode === "debug", chain, address: contractAddress, document: abiDocument });
   const [selectedSignature, setSelectedSignature] = useState("");
   const [params, setParams] = useState([]);
+  const [callFrom, setCallFrom] = useState("");
+  const [callBlock, setCallBlock] = useState("latest");
+  const [callValue, setCallValue] = useState("0");
   const [result, setResult] = useState(null);
   const [readOperation, setReadOperation] = useState(null);
   const readContext = useRef(null);
@@ -137,7 +144,8 @@ export default function ContractInteractPanel({ presets = CONTRACT_PRESETS, acti
   const view=useRef(null);
   const pending = useRef(false);
   const abiInput = abiDocument.abi;
-  const draftContext = JSON.stringify([chain.chainKey, chain.rpc, chain.chainId, contractAddress, abiInput, selectedSignature, params]);
+  const draftContext = JSON.stringify([chain.chainKey, chain.rpc, chain.chainId, contractAddress, abiInput, selectedSignature, params, callFrom, callBlock, callValue]);
+  const workbench = useContractWorkbench({ active: active && mode === "call", context: draftContext, chain, abi: abiInput, signature: selectedSignature, args: params, address: contractAddress, from: callFrom, block: callBlock, value: callValue });
   useEffect(() => {
     const controller = new AbortController(); view.current = controller; pending.current = false; setLoading(false);
     if (!active) controller.abort();
@@ -145,7 +153,7 @@ export default function ContractInteractPanel({ presets = CONTRACT_PRESETS, acti
   }, [draftContext, active, mode]);
   const session = useSessionIdentity(active);
   const { forgetting } = session;
-  const formBusy = loading || forgetting;
+  const formBusy = loading || forgetting || !!workbench.busy;
   const [writeOperation, setWriteOperation] = useState(null);
   const [writeContext, setWriteContext] = useState("");
   const [callError, setCallError] = useState("");
@@ -198,7 +206,7 @@ export default function ContractInteractPanel({ presets = CONTRACT_PRESETS, acti
   };
 
   const handleCall = async () => {
-    if (!active || mode !== "call" || view.current?.signal.aborted || pending.current || forgetting) return;
+    if (!active || mode !== "call" || view.current?.signal.aborted || pending.current || forgetting || workbench.busy) return;
     const signal=view.current.signal;
     if (!contractAddress.trim()) {
       setCallError(text.addressRequired);
@@ -208,11 +216,17 @@ export default function ContractInteractPanel({ presets = CONTRACT_PRESETS, acti
       setCallError(text.functionRequired);
       return;
     }
+    if (selectedFunction.isReadOnly && (callFrom.trim() || callBlock.trim() !== "latest" || callValue.trim() !== "0")) {
+      setResult(null); setReadOperation(null); setWriteOperation(null); setCallError("");
+      await workbench.simulate();
+      return;
+    }
 
     pending.current = true;
     setLoading(true);
     setCallError("");
     setResult(null); setReadOperation(null); setWriteOperation(null);
+    workbench.clear();
 
     try {
       let value;
@@ -281,9 +295,14 @@ export default function ContractInteractPanel({ presets = CONTRACT_PRESETS, acti
           <Button type="primary" block loading={debug.busy} disabled={debug.busy || !abiDocument.directorySelection || !contractAddress.trim() || !debug.hash.trim()} onClick={() => debug.run()}>{text.analyze}</Button>
         </> : <>
         {callError && <Alert type="error" showIcon title={callError} />}
-        <Button type="primary" block danger={isWrite} loading={loading} disabled={forgetting || abiLoading || !!abiError || !selectedFunction} onClick={handleCall}>
+        {workbench.error && !workbench.operation && <Alert type="error" showIcon title={workbench.error} />}
+        <Button type="primary" block danger={isWrite} loading={loading || (!isWrite && workbench.busy === "simulate")} disabled={forgetting || !!workbench.busy || abiLoading || !!abiError || !selectedFunction} onClick={handleCall}>
           {isWrite ? text.prepareWrite : text.callButton}
         </Button>
+        {selectedFunction && <div className="flex flex-wrap gap-2">
+          {isWrite && <Button loading={workbench.busy === "simulate"} disabled={formBusy || abiLoading || !!abiError || !contractAddress.trim()} onClick={() => { setResult(null); setReadOperation(null); setWriteOperation(null); setCallError(""); void workbench.simulate(); }}>{locale === "zh" ? "模拟调用 (eth_call)" : "Dry-run (eth_call)"}</Button>}
+          <Button loading={workbench.busy === "encode"} disabled={formBusy || abiLoading || !!abiError} onClick={() => workbench.encode()}>{locale === "zh" ? "生成 Calldata" : "Generate calldata"}</Button>
+        </div>}
         </>}
       </>}>
         <FormSection title={text.network}>
@@ -294,6 +313,7 @@ export default function ContractInteractPanel({ presets = CONTRACT_PRESETS, acti
             <Input aria-label={text.contractAddress} value={contractAddress} onChange={(event) => { view.current?.abort(); debug.invalidate(); setContractAddress(event.target.value); }} placeholder="0x..." disabled={formBusy} className="font-mono" />
           </Field>
           <ContractSourceControl active={active} disabled={formBusy} presets={presets} value={abiDocument} onApply={adoptAbi} />
+          {navigate && <Button size="small" disabled={!contractAddress.trim() || formBusy} onClick={() => navigate("chain-data", { kind: "account-storage", address: contractAddress })}>{locale === "zh" ? "查询代理槽位 / Code" : "Inspect proxy slots / Code"}</Button>}
           {abiError && <Alert type="error" showIcon title={abiError} />}
         </FormSection>
         {mode === "debug" ? <FormSection title={text.transaction}>
@@ -335,6 +355,12 @@ export default function ContractInteractPanel({ presets = CONTRACT_PRESETS, acti
             </Field>
           ))}
           {selectedFunction && !selectedFunction.inputs?.length && <p className="m-0 text-xs text-muted-foreground">{text.noParameters}</p>}
+          {selectedFunction && <AdvancedOptions title={locale === "zh" ? "读取 / 模拟参数" : "Read / simulation options"} summary={`${callBlock}${callFrom ? " · from" : ""}`}>
+            <Field label={locale === "zh" ? "模拟 From（可选）" : "Simulation from (optional)"} htmlFor="contract-call-from"><Input id="contract-call-from" className="font-mono" value={callFrom} placeholder="0x…" maxLength={42} disabled={formBusy} onChange={event => { view.current?.abort(); setCallFrom(event.target.value); }} /></Field>
+            <Field label="Block Tag / Number" htmlFor="contract-call-block" hint="latest · safe · finalized · 12345678 · 0xbc614e"><Input id="contract-call-block" className="font-mono" value={callBlock} disabled={formBusy} onChange={event => { view.current?.abort(); setCallBlock(event.target.value); }} /></Field>
+            <Field label={locale === "zh" ? "模拟 Value" : "Simulation value"} htmlFor="contract-call-value"><Input id="contract-call-value" className="font-mono" value={callValue} suffix={chain.symbol} disabled={formBusy} onChange={event => { view.current?.abort(); setCallValue(event.target.value); }} /></Field>
+            <Hint>{locale === "zh" ? "以上参数用于读取和 eth_call 模拟。From 可填写多签或 Timelock 地址，无需其私钥。历史状态需要节点保留相应区块。" : "These settings apply to reads and eth_call simulations. From may be a multisig or timelock without its key. Historical state requires node support."}</Hint>
+          </AdvancedOptions>}
         </FormSection>}
         {mode === "call" && (isWrite || session.identity || session.notice) && (
           <FormSection title={text.signer}>
@@ -347,13 +373,17 @@ export default function ContractInteractPanel({ presets = CONTRACT_PRESETS, acti
           {!debug.matches && <p className="mb-3 mt-0 text-xs text-muted-foreground">{text.previousAnalysis}</p>}
           <ContractDebugResult operation={debug.operation} active={active} tracePending={debug.busy} onRequestTrace={debug.matches ? () => debug.run(true) : undefined} />
         </>}
-      </ResultPanel> : <ResultPanel title={showWrite ? text.transactionPlan : text.resultLabel} empty={!showWrite && !result}
+      </ResultPanel> : <ResultPanel title={showWrite ? text.transactionPlan : text.resultLabel} empty={!showWrite && !result && !workbench.calldata && !workbench.operation}
         emptyText={text.noResults}>
         {showWrite ? <WriteOperationPanel active={active} key={writeOperation?.id} operation={writeOperation} onChange={(record) => setWriteOperation((current) => current?.id === record.id ? record : current)} />
-          : result && <div className="flex flex-col gap-3">
+          : workbench.operation ? <ContractSimulationResult workbench={workbench} /> : result && <div className="flex flex-col gap-3">
             <p className="m-0 break-all font-mono text-xs text-muted-foreground">{result.fn}{result.args.length ? ` ← ${result.args.join(", ")}` : ""}</p>
             <div className="whitespace-pre-wrap rounded-md bg-muted px-3 py-2.5"><Mono copyable>{result.value}</Mono></div>
           </div>}
+        {workbench.calldata && <div className="mt-4 flex flex-col gap-2">
+          <div className="flex items-center justify-between gap-2"><span className="text-xs font-medium">Calldata</span><CopyButton value={workbench.calldata} label={locale === "zh" ? "复制 Calldata" : "Copy calldata"} /></div>
+          <TechDetails summary={`${(workbench.calldata.length - 2) / 2} bytes`}>{() => <div className="max-h-64 overflow-auto"><Mono>{workbench.calldata}</Mono></div>}</TechDetails>
+        </div>}
       </ResultPanel>}
     />
   );

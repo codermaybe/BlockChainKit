@@ -2,7 +2,8 @@ import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-li
 import { beforeEach, expect, it, vi } from "vitest";
 import ContractInteractPanel from "./ContractInteractPanel.jsx";
 import { readAbiFile, readDirectoryAbi, scanAbiDirectory } from "../../native/abiDirectory.js";
-import { describeEvmAbi, getOperation, prepareEvmWrite, startAccountInspection, waitForOperation } from "../../native/client.js";
+import { describeEvmAbi, getOperation, prepareEvmWrite, startAccountInspection, startRpcInspection, waitForOperation } from "../../native/client.js";
+import { prepareContractSimulation, encodeContractCalldata, decodeContractOutput, decodeContractRevert } from "../../native/contractWorkbench.js";
 import { startTransactionDebug } from "../../native/transactionDebug.js";
 import { useContractDebug } from "./useContractDebug.js";
 
@@ -10,8 +11,9 @@ vi.mock("../../hooks/useChainRpc.js", () => ({ useChainRpc: () => ({ chainKey: "
 vi.mock("../../lib/i18n.jsx", () => ({ useI18n: () => ({ locale: "en" }) }));
 vi.mock("../../hooks/useSessionIdentity.js", () => ({ useSessionIdentity: () => ({ forgetting: false, getIdentity: async () => ({ reference: "session" }) }) }));
 vi.mock("../../native/client.js", () => ({
-  describeEvmAbi: vi.fn(), prepareEvmWrite: vi.fn(), startAccountInspection: vi.fn(), waitForOperation: vi.fn(), getOperation: vi.fn(),
+  describeEvmAbi: vi.fn(), prepareEvmWrite: vi.fn(), startAccountInspection: vi.fn(), startRpcInspection: vi.fn(), waitForOperation: vi.fn(), getOperation: vi.fn(),
 }));
+vi.mock("../../native/contractWorkbench.js", () => ({ prepareContractSimulation: vi.fn(), encodeContractCalldata: vi.fn(), decodeContractOutput: vi.fn(), decodeContractRevert: vi.fn() }));
 vi.mock("../../native/abiDirectory.js", () => ({ readAbiFile: vi.fn(), readDirectoryAbi: vi.fn(), scanAbiDirectory: vi.fn() }));
 vi.mock("../../native/transactionDebug.js", () => ({ startTransactionDebug: vi.fn() }));
 vi.mock("./ChainRpcSelector.jsx", () => ({ default: () => null }));
@@ -102,7 +104,67 @@ beforeEach(() => {
   startAccountInspection.mockResolvedValue({ id: 10, state: "running" });
   waitForOperation.mockResolvedValue({ id: 10, state: "succeeded", result: { kind: "contract_call", value: "read-result" } });
   prepareEvmWrite.mockResolvedValue({ id: 20, state: "prepared" });
+  prepareContractSimulation.mockResolvedValue({ method: "eth_call", params: [{ to: ADDRESS, data: "0x33333333" }, "0x2a"], data: "0x33333333", output_signature: "write(uint256)" });
+  encodeContractCalldata.mockResolvedValue({ data: "0x33333333" });
+  decodeContractOutput.mockResolvedValue({ parameters: [{ type: "uint256", name: "answer", value: "9007199254740993" }] });
+  startRpcInspection.mockResolvedValue({ id: 30, state: "running" });
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: vi.fn().mockResolvedValue() } });
+});
+
+it("simulates a write with arbitrary from and historical block without preparing a signed write", async () => {
+  waitForOperation.mockResolvedValueOnce({ id: 30, state: "succeeded", result: { kind: "rpc_read", value: '"0x00000000"' } });
+  await mount(); await adopt(); await type("Contract Address", ADDRESS);
+  await select("Function", "write(uint256)"); await type("value", "123");
+  await type("Simulation from (optional)", `0x${"44".repeat(20)}`); await type("Block Tag / Number", "42"); await type("Simulation value", "0.1");
+  await click("Dry-run (eth_call)");
+  await screen.findByText("9007199254740993");
+  expect(prepareContractSimulation).toHaveBeenCalledExactlyOnceWith({ abi: ABI_V1, functionName: "write(uint256)", args: ["123"], address: ADDRESS, from: `0x${"44".repeat(20)}`, block: "42", value: "0.1" });
+  expect(startRpcInspection).toHaveBeenCalledExactlyOnceWith({ endpoint: "http://localhost:8545", expectedNetwork: 1, method: "eth_call", params: [{ to: ADDRESS, data: "0x33333333" }, "0x2a"] });
+  expect(prepareEvmWrite).not.toHaveBeenCalled(); expect(startAccountInspection).not.toHaveBeenCalled();
+  expect(decodeContractOutput).toHaveBeenCalledExactlyOnceWith("write(uint256)", "0x00000000");
+});
+
+it("exports calldata with no contract address, signer, or RPC operation", async () => {
+  await mount(); await adopt(); await select("Function", "write(uint256)"); await type("value", "123");
+  await click("Generate calldata");
+  await screen.findByRole("button", { name: "Copy calldata" });
+  await click("Copy calldata");
+  expect(navigator.clipboard.writeText).toHaveBeenCalledExactlyOnceWith("0x33333333");
+  expect(encodeContractCalldata).toHaveBeenCalledExactlyOnceWith({ abi: ABI_V1, functionName: "write(uint256)", args: ["123"] });
+  expect(prepareEvmWrite).not.toHaveBeenCalled(); expect(startRpcInspection).not.toHaveBeenCalled();
+});
+
+it("uses the same eth_call path for read functions with explicit historical settings", async () => {
+  waitForOperation.mockResolvedValueOnce({ id: 30, state: "succeeded", result: { kind: "rpc_read", value: '"0x"' } });
+  await mount(); await adopt(); await type("Contract Address", ADDRESS); await select("Function", "read(uint256)"); await type("index", "7");
+  await type("Block Tag / Number", "12345"); await click("Call");
+  await screen.findByText("9007199254740993");
+  expect(prepareContractSimulation).toHaveBeenCalledWith(expect.objectContaining({ functionName: "read(uint256)", block: "12345", from: "" }));
+  expect(startAccountInspection).not.toHaveBeenCalled();
+});
+
+it("decodes actual RPC revert evidence while keeping the failed simulation status", async () => {
+  const error = { code: "rpc_rejected", message: "execution reverted", detail: { data: "0xdeadbeef" } };
+  waitForOperation.mockRejectedValueOnce(Object.assign(new Error(error.message), { operation: { id: 30, state: "failed", error } }));
+  decodeContractRevert.mockResolvedValueOnce({ status: "decoded", decoded: { signature: "Unauthorized(address)", parameters: [{ type: "address", name: "caller", value: ADDRESS }] } });
+  await mount(); await adopt(); await type("Contract Address", ADDRESS); await select("Function", "write(uint256)"); await type("value", "123");
+  await click("Dry-run (eth_call)");
+  await screen.findByText("Unauthorized(address)");
+  expect(screen.getByRole("alert")).toHaveTextContent("execution reverted");
+  expect(decodeContractRevert).toHaveBeenCalledExactlyOnceWith(ABI_V1, "0xdeadbeef");
+  expect(prepareEvmWrite).not.toHaveBeenCalled();
+});
+
+it("ignores a simulation preparation reply after changing the ABI source", async () => {
+  const preparation = deferred(); prepareContractSimulation.mockReturnValueOnce(preparation.promise);
+  await mount(); await adopt(); await type("Contract Address", ADDRESS); await select("Function", "write(uint256)");
+  await click("Dry-run (eth_call)");
+  // The source can be invalidated externally even while the form is disabled.
+  const originalAbi = ABI_V1;
+  await select("Contract mode", "debug");
+  await act(async () => preparation.resolve({ method: "eth_call", params: [], data: "0x", output_signature: "write(uint256)" }));
+  expect(startRpcInspection).not.toHaveBeenCalled();
+  expect(prepareContractSimulation).toHaveBeenCalledWith(expect.objectContaining({ abi: originalAbi }));
 });
 
 it("scans one directory without adopting its first ABI or exposing project and saved-target controls", async () => {
