@@ -30,6 +30,7 @@ struct Calls {
     decimals_fail: bool,
     malformed_symbol: bool,
     crash: bool,
+    fail_contract_argument_two: bool,
     first_wave: Option<Arc<tokio::sync::Barrier>>,
 }
 struct Factory(Arc<Calls>);
@@ -108,6 +109,16 @@ impl ChainPort for Chain {
                 }
                 format!("0x{:064x}", 6)
             }
+            ReadCall::ContractCall { data, .. }
+                if self.0.fail_contract_argument_two && data.ends_with(&format!("{:064x}", 2)) =>
+            {
+                return Err(ChainCallError::Rpc {
+                    code: -32000,
+                    message: "row reverted".into(),
+                    data: None,
+                    raw: None,
+                });
+            }
             ReadCall::ContractCall { .. } => format!("0x{:064x}", 1_250_000),
             _ => "1000000000000000001".into(),
         };
@@ -149,6 +160,140 @@ async fn core(root: &std::path::Path, calls: Arc<Calls>, max: usize) -> Arc<Engi
     )
     .await
     .unwrap()
+}
+
+fn contract_request(id: &str, rows: Vec<Vec<String>>) -> StartReadBatchRequest {
+    let mut input = request(id, 0, 2, false);
+    input.asset = ReadAsset::ContractCalls {
+        contract: format!("0x{:040x}", 100),
+        abi: r#"["function read(uint256 id) view returns (uint256)","function write(uint256 id)"]"#
+            .into(),
+        function: "read(uint256)".into(),
+        rows,
+    };
+    input
+}
+
+#[tokio::test]
+async fn contract_rows_freeze_independent_results_and_do_not_replay_after_restart() {
+    let dir = TempDir::new("read-batch-contract");
+    let calls = Arc::new(Calls {
+        fail_contract_argument_two: true,
+        ..Default::default()
+    });
+    let engine = core(dir.path(), calls.clone(), 2).await;
+    let request = contract_request(
+        "contract",
+        vec![
+            vec!["9007199254740993".into()],
+            vec!["2".into()],
+            vec!["3".into()],
+        ],
+    );
+    let batch = engine.start_read_batch(request.clone()).await.unwrap();
+    until_terminal(&engine, batch.operation.id).await;
+    engine.wait_for_idle().await.unwrap();
+    let done = engine.get_read_batch(batch.operation.id).await.unwrap();
+    assert_eq!(done.operation.state, OperationState::Failed);
+    let frozen_abi = done.operation.plan_snapshot["asset"]["abi"]
+        .as_str()
+        .unwrap();
+    assert!(!frozen_abi.contains("write"));
+    let dto = engine::interface::read_batch_dto(&done).unwrap();
+    assert!(dto.rows.is_empty());
+    assert_eq!(dto.decimals, None);
+    let rows = dto.contract_rows.unwrap();
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[0].row_index, 1);
+    assert_eq!(rows[0].args, vec!["9007199254740993"]);
+    assert_eq!(rows[0].value.as_deref(), Some("1250000"));
+    assert_eq!(rows[1].state, "failed");
+    assert_eq!(rows[1].error.as_ref().unwrap().code, "rpc_rejected");
+    assert_eq!(rows[2].state, "succeeded");
+    assert!(calls.peak.load(Ordering::SeqCst) <= 2);
+    let mut changed = request.clone();
+    if let ReadAsset::ContractCalls { rows, .. } = &mut changed.asset {
+        rows.reverse();
+    }
+    assert_eq!(
+        engine.start_read_batch(changed).await.err().unwrap().code,
+        ErrorCode::RequestIdConflict
+    );
+    drop(engine);
+    let reopened = core(dir.path(), calls.clone(), 2).await;
+    assert_eq!(
+        reopened
+            .start_read_batch(request)
+            .await
+            .unwrap()
+            .operation
+            .id,
+        batch.operation.id
+    );
+    assert_eq!(calls.reads.load(Ordering::SeqCst), 3);
+}
+
+#[tokio::test]
+async fn contract_batch_rejects_writes_invalid_arguments_and_bounds_before_claiming() {
+    let dir = TempDir::new("read-batch-contract-invalid");
+    let calls = Arc::new(Calls::default());
+    let engine = core(dir.path(), calls.clone(), 2).await;
+    let valid = contract_request("invalid-contract", vec![vec!["1".into()]]);
+    let mut invalid = vec![];
+    for rows in [
+        vec![],
+        vec![vec!["1".into()]; 51],
+        vec![vec!["-1".into()]],
+        vec![vec![]],
+        vec![vec!["x".repeat(65537)]],
+    ] {
+        invalid.push(contract_request("invalid-contract", rows));
+    }
+    let mut write = valid.clone();
+    if let ReadAsset::ContractCalls { function, .. } = &mut write.asset {
+        *function = "write(uint256)".into();
+    }
+    invalid.push(write);
+    let mut addresses = valid.clone();
+    addresses.addresses.push(format!("0x{:040x}", 1));
+    invalid.push(addresses);
+    let mut ambiguous = valid.clone();
+    if let ReadAsset::ContractCalls { function, .. } = &mut ambiguous.asset {
+        *function = "read".into();
+    }
+    invalid.push(ambiguous);
+    for input in invalid {
+        assert!(engine.start_read_batch(input).await.is_err());
+    }
+    assert!(engine.list_operations(None, 100).await.unwrap().is_empty());
+    assert_eq!(calls.reads.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn contract_batch_rejects_connection_credentials_in_public_arguments_before_persistence() {
+    let dir = TempDir::new("read-batch-contract-secret");
+    let calls = Arc::new(Calls::default());
+    let engine = core(dir.path(), calls.clone(), 2).await;
+    let secret = "CONNECTION_SECRET_42";
+    let reference = engine
+        .import_connection_credential(secret.into())
+        .await
+        .unwrap();
+    for arg in [secret.to_owned(), format!("0x{}", hex::encode(secret))] {
+        let mut input = contract_request("secret-conflict", vec![vec![arg]]);
+        input.endpoint = "http://public.test/?apikey={credential}".into();
+        input.credential_ref = Some(reference.clone());
+        if let ReadAsset::ContractCalls { abi, function, .. } = &mut input.asset {
+            *abi = r#"["function echo(string value) view returns (string)"]"#.into();
+            *function = "echo(string)".into();
+        }
+        assert_eq!(
+            engine.start_read_batch(input).await.err().unwrap().code,
+            ErrorCode::InvalidRequest
+        );
+    }
+    assert!(engine.list_operations(None, 100).await.unwrap().is_empty());
+    assert_eq!(calls.reads.load(Ordering::SeqCst), 0);
 }
 
 #[tokio::test]

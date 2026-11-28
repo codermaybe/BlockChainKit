@@ -3,6 +3,8 @@ import { act,fireEvent,render,screen } from "@testing-library/react";
 import { beforeEach,expect,it,vi } from "vitest";
 import { cancelOperation,getEvmReadBatch,watchEvmReadBatch } from "../../native/client.js";
 import ReadBatchOperationPanel from "./ReadBatchOperationPanel.jsx";
+import { downloadCsv } from "../../utils/presentation.js";
+vi.mock("../../utils/presentation.js", async original => ({ ...await original(), downloadCsv: vi.fn() }));
 vi.mock("../../lib/i18n.jsx",()=>({useI18n:()=>({locale:"zh"})}));
 vi.mock("../../native/client.js",()=>({cancelOperation:vi.fn(),getEvmReadBatch:vi.fn(),watchEvmReadBatch:vi.fn()}));
 vi.mock("antd",()=>({
@@ -34,4 +36,20 @@ it("renders exact diagnostics with explicit per-child failure and rejects old me
  expect(screen.getByText(/9007199.254740993/)).toBeInTheDocument();expect(screen.getByText("method unsupported")).toBeInTheDocument();
  act(()=>snapshot({...diagnostic,operation:{...diagnostic.operation,last_event_seq:1},diagnostics:[]}));
  expect(screen.getByText(/9007199.254740993/)).toBeInTheDocument();
+});
+it("keeps contract rows and failed arguments independent without balance formatting",()=>{
+ const contract={...initial,operation:{...initial.operation,plan_snapshot:{...initial.operation.plan_snapshot,asset:{kind:"contract_calls",contract:"0xcontract",function:"read(uint256)"}}},rows:[],contract_rows:[{operation_id:10,row_index:1,args:["9007199254740993"],state:"succeeded",value:"12345678901234567890"},{operation_id:11,row_index:2,args:["2"],state:"failed",error:{message:"row reverted"}}]};
+ render(<ReadBatchOperationPanel batch={contract}/>);
+ expect(screen.getByText('["9007199254740993"]')).toBeInTheDocument();
+ expect(screen.getByText("12345678901234567890")).toBeInTheDocument();
+ expect(screen.getByText("row reverted")).toBeInTheDocument();
+ expect(screen.queryByText(/代币精度尚未取得/)).not.toBeInTheDocument();
+ fireEvent.click(screen.getByRole("button",{name:"导出当前记录 CSV"}));
+ expect(downloadCsv).toHaveBeenCalledWith("read-batch-7.csv",[
+  ["batch_id","operation_id","row","contract","function","args","state","value","error"],
+  [7,10,1,"0xcontract","read(uint256)",'["9007199254740993"]',"succeeded","12345678901234567890",""],
+  [7,11,2,"0xcontract","read(uint256)",'["2"]',"failed","","row reverted"],
+ ]);
+ act(()=>snapshot({...contract,operation:{...contract.operation,last_event_seq:1},contract_rows:[]}));
+ expect(screen.getByText("12345678901234567890")).toBeInTheDocument();
 });

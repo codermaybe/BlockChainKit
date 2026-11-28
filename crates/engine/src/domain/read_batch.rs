@@ -14,7 +14,15 @@ pub enum ReadAsset {
     NetworkData,
     AccountInspection,
     Native,
-    Erc20 { token: String },
+    Erc20 {
+        token: String,
+    },
+    ContractCalls {
+        contract: String,
+        abi: String,
+        function: String,
+        rows: Vec<Vec<String>>,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -59,6 +67,29 @@ pub fn read_methods(
     asset: &ReadAsset,
     addresses: &[Address],
 ) -> Result<Vec<InspectionMethod>, StructuredError> {
+    if let ReadAsset::ContractCalls {
+        contract,
+        abi,
+        function,
+        rows,
+    } = asset
+    {
+        if !addresses.is_empty() || rows.is_empty() || rows.len() > MAX_READ_ADDRESSES {
+            return Err(invalid_request(
+                "contract batches require 1..=50 argument rows and no address list",
+            ));
+        }
+        let to = Address::parse(contract)?;
+        return Ok(rows
+            .iter()
+            .map(|args| InspectionMethod::ContractCall {
+                to: to.clone(),
+                abi: abi.clone(),
+                function: function.clone(),
+                args: args.clone(),
+            })
+            .collect());
+    }
     if matches!(asset, ReadAsset::NetworkData) {
         if !addresses.is_empty() {
             return Err(invalid_request(
@@ -89,7 +120,7 @@ pub fn read_methods(
         return Err(invalid_request("read batches require 1..=50 addresses"));
     }
     match asset {
-        ReadAsset::NetworkData | ReadAsset::AccountInspection => {
+        ReadAsset::NetworkData | ReadAsset::AccountInspection | ReadAsset::ContractCalls { .. } => {
             Err(invalid_request("invalid diagnostic group"))
         }
         ReadAsset::Native => Ok(addresses

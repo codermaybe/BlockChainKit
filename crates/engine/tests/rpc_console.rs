@@ -150,6 +150,8 @@ fn classification_is_conservative_and_parameters_remain_exact() {
         "personal_importRawKey",
         "wallet_sendCalls",
         "anvil_dumpState",
+        "anvil_sendUnsignedTransaction",
+        "vendor_sendRawTransaction",
     ] {
         assert!(desc(method, "[]").is_err(), "{method}");
     }
@@ -329,8 +331,7 @@ async fn successful_effect_has_a_durable_dispatch_checkpoint_and_large_response_
     let response = trace
         .entries
         .iter()
-        .filter(|e| e.kind == engine::domain::trace::TraceKind::RpcResponse)
-        .next_back()
+        .rfind(|e| e.kind == engine::domain::trace::TraceKind::RpcResponse)
         .unwrap();
     assert!(intent.seq < response.seq);
 }

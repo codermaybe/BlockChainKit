@@ -379,6 +379,15 @@ pub struct DiagnosticRowDto {
     pub error: Option<ErrorDto>,
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ContractReadRowDto {
+    pub operation_id: i64,
+    pub row_index: usize,
+    pub args: Vec<String>,
+    pub state: String,
+    pub value: Option<String>,
+    pub error: Option<ErrorDto>,
+}
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ReadBatchDto {
     pub operation: OperationDto,
     pub children: Vec<OperationDto>,
@@ -387,6 +396,8 @@ pub struct ReadBatchDto {
     pub rows: Vec<BalanceRowDto>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub diagnostics: Option<Vec<DiagnosticRowDto>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contract_rows: Option<Vec<ContractReadRowDto>>,
 }
 pub fn read_batch_dto(
     batch: &crate::domain::batch::BatchRecord,
@@ -396,6 +407,42 @@ pub fn read_batch_dto(
         .map_err(|_| {
             crate::domain::error::invalid_request("read batch projection has an invalid plan")
         })?;
+    if let ReadAsset::ContractCalls { rows, .. } = &plan.asset {
+        if rows.len() != batch.children.len() {
+            return Err(crate::domain::error::invalid_request(
+                "contract batch child count is invalid",
+            ));
+        }
+        let contract_rows = rows
+            .iter()
+            .zip(&batch.children)
+            .enumerate()
+            .map(|(index, (args, child))| ContractReadRowDto {
+                operation_id: child.id.0,
+                row_index: index + 1,
+                args: args.clone(),
+                state: child.state.as_str().into(),
+                value: child
+                    .result
+                    .as_ref()
+                    .filter(|result| {
+                        child.state == OperationState::Succeeded
+                            && result.kind == ReadKind::ContractCall
+                    })
+                    .map(|result| result.value.clone()),
+                error: child.error.as_ref().map(ErrorDto::from_structured),
+            })
+            .collect();
+        return Ok(ReadBatchDto {
+            operation: operation_dto(&batch.operation),
+            children: batch.children.iter().map(operation_dto).collect(),
+            symbol: None,
+            decimals: None,
+            rows: vec![],
+            diagnostics: None,
+            contract_rows: Some(contract_rows),
+        });
+    }
     if matches!(
         plan.asset,
         ReadAsset::NetworkData | ReadAsset::AccountInspection
@@ -483,6 +530,7 @@ pub fn read_batch_dto(
             decimals: None,
             rows: vec![],
             diagnostics: Some(diagnostics),
+            contract_rows: None,
         });
     }
     let value = |index: usize| {
@@ -494,7 +542,7 @@ pub fn read_batch_dto(
             .map(|result| result.value.clone())
     };
     let (offset, symbol, decimals) = match plan.asset {
-        ReadAsset::NetworkData | ReadAsset::AccountInspection => {
+        ReadAsset::NetworkData | ReadAsset::AccountInspection | ReadAsset::ContractCalls { .. } => {
             return Err(crate::domain::error::invalid_request(
                 "diagnostic projection invalid",
             ));
@@ -536,6 +584,7 @@ pub fn read_batch_dto(
         decimals,
         rows,
         diagnostics: None,
+        contract_rows: None,
     })
 }
 pub fn batch_dto(batch: &crate::domain::batch::BatchRecord) -> BatchDto {

@@ -1,5 +1,6 @@
 //! Read coordination owns the frozen queue; existing Finite executors own child outcomes.
 use super::{CancelOutcome, Engine, now_ms, storage_error};
+use crate::adapters::evm_abi::normalize_contract_asset;
 
 struct ReadBatchExecution {
     op: OperationId,
@@ -62,6 +63,7 @@ impl Engine {
             ReadAsset::Native => ReadAsset::Native,
             ReadAsset::NetworkData => ReadAsset::NetworkData,
             ReadAsset::AccountInspection => ReadAsset::AccountInspection,
+            asset @ ReadAsset::ContractCalls { .. } => normalize_contract_asset(asset)?,
             ReadAsset::Erc20 { token } => {
                 if token.len() > 128 {
                     return Err(invalid_request("token address exceeds its input limit"));
@@ -79,10 +81,6 @@ impl Engine {
             connection.redactions.first().map(String::as_str),
         )?
         .display;
-        let adapter = ChainAdapterConfig::JsonRpc {
-            endpoint: connection.endpoint,
-            redactions: connection.redactions,
-        };
         let children = read_methods(&asset, &addresses)?
             .into_iter()
             .map(|method| PreparedPlan {
@@ -106,6 +104,23 @@ impl Engine {
                     .min(usize::from(MAX_READ_CONCURRENCY)) as u8,
             ),
             children,
+        };
+        let public = json!({"plan":plan,"request_id":request.request_id});
+        if serde_json::to_vec(&public)
+            .map_err(|_| invalid_request("read batch cannot be encoded"))?
+            .len()
+            > 2 * 1024 * 1024
+        {
+            return Err(invalid_request("read batch frozen plan exceeds 2 MiB"));
+        }
+        if super::preparations::public_input_conflicts(&public, &connection.redactions, 0) {
+            return Err(invalid_request(
+                "read batch input conflicts with connection credential material",
+            ));
+        }
+        let adapter = ChainAdapterConfig::JsonRpc {
+            endpoint: connection.endpoint,
+            redactions: connection.redactions,
         };
         let now = now_ms();
         let parent = read_claim(request.request_id, &plan, now)?;
@@ -217,6 +232,11 @@ impl Engine {
             ));
         }
         let methods = read_methods(&plan.asset, &plan.addresses)?;
+        if matches!(plan.asset, ReadAsset::ContractCalls { .. })
+            && normalize_contract_asset(plan.asset.clone())? != plan.asset
+        {
+            return Err(invalid_request("stored contract batch is not canonical"));
+        }
         let children = self
             .inner
             .store

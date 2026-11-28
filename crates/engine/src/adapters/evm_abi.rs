@@ -1,4 +1,7 @@
 //! Authoritative ABI parsing and codecs, shared by read and write use cases.
+mod batch;
+pub use batch::normalize_contract_asset;
+
 use alloy_dyn_abi::{DynSolValue, FunctionExt, JsonAbiExt, Specifier};
 use alloy_json_abi::{Function, JsonAbi};
 use serde_json::{Value, json};
