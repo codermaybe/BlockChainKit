@@ -46,7 +46,7 @@ impl JsonRpcChain {
 
     pub(crate) async fn call(
         &self,
-        method: &'static str,
+        method: &str,
         params: Value,
     ) -> Result<(Value, RawResponse), ChainCallError> {
         let request = json!({
@@ -140,6 +140,21 @@ impl JsonRpcChain {
 
 #[async_trait]
 impl ChainPort for JsonRpcChain {
+    async fn console_call(
+        &self,
+        method: &str,
+        params: Value,
+    ) -> Result<ReadEvidence, ChainCallError> {
+        let (result, mut raw) = self.call(method, params).await?;
+        let value = result.to_string();
+        self.validate_decoded_value(&value)?;
+        if raw.decoded_form {
+            // The result has passed the credential guard; retain inspectable safe
+            // evidence while clearly marking that it is not the literal wire body.
+            raw.body = json!({"jsonrpc":"2.0", "id":1, "result":result}).to_string();
+        }
+        Ok(ReadEvidence { value, raw })
+    }
     fn validate_decoded_value(&self, value: &str) -> Result<(), ChainCallError> {
         if self
             .guard

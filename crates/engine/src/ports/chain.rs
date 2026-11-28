@@ -126,6 +126,16 @@ pub enum ChainCallError {
 pub trait ChainPort: Send + Sync {
     async fn probe_identity(&self) -> Result<IdentityObservation, ChainCallError>;
     async fn read(&self, call: ReadCall) -> Result<ReadEvidence, ChainCallError>;
+    /// Explicitly reviewed Console request; only the console executor uses this port.
+    async fn console_call(
+        &self,
+        _method: &str,
+        _params: Value,
+    ) -> Result<ReadEvidence, ChainCallError> {
+        Err(ChainCallError::Internal {
+            reason: "RPC console is unsupported by this adapter".into(),
+        })
+    }
     /// Fixed, bounded historical top-call trace; never accepts caller-supplied code.
     async fn transaction_trace(&self, _hash: &str) -> Result<ReadEvidence, ChainCallError> {
         Err(ChainCallError::Internal {

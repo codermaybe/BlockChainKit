@@ -79,6 +79,8 @@ impl OperationState {
 pub enum EffectClass {
     Read,
     Broadcast,
+    NodeAdministration,
+    Unknown,
 }
 
 impl EffectClass {
@@ -86,6 +88,8 @@ impl EffectClass {
         match self {
             Self::Read => "read",
             Self::Broadcast => "broadcast",
+            Self::NodeAdministration => "node_administration",
+            Self::Unknown => "unknown",
         }
     }
 }

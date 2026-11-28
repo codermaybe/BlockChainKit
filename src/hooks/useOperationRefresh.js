@@ -2,7 +2,7 @@ import { useEffect, useEffectEvent, useRef } from "react";
 import { getOperation, waitForOperation } from "../native/client.js";
 import { useToolActive } from "../state/ToolLifecycleContext.jsx";
 
-const WAITING = new Set(["prepared", "running", "cancel_requested"]);
+const WAITING = new Set(["prepared", "running", "cancel_requested", "broadcasting"]);
 
 // Reopening observes the durable task already started by the user. It must
 // never create a replacement task or repeat an authorization.

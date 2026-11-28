@@ -32,7 +32,7 @@ use crate::ports::records::{
 };
 
 /// Current schema version. Bump only with a migration step in [`migrate`].
-const SCHEMA_VERSION: i64 = 15;
+const SCHEMA_VERSION: i64 = 16;
 const MAX_MANAGED_ARTIFACT_BYTES: u64 = 16 * 1024 * 1024;
 
 const SCHEMA_V1: &str = "
@@ -240,6 +240,7 @@ fn migrate(conn: &mut Connection) -> Result<(), StorageError> {
         CREATE INDEX IF NOT EXISTS idx_contract_target_context ON contract_target(chain_id, endpoint_fingerprint);")
             .map_err(sqlite_err)?;
     }
+    // V16 adds Console plans and node_administration/unknown effect labels.
     // V15 adds frozen ABI transaction-debug plans/results; no DDL or row changes.
     // The forward marker keeps older binaries from interpreting the new grammar.
     // V13 adds typed transaction inspection and bounded pending-hash observations.
@@ -317,6 +318,8 @@ fn record_from_row(row: RecordRow) -> Result<OperationRecord, StorageError> {
     let effect_class = match row.effect_class.as_str() {
         "read" => EffectClass::Read,
         "broadcast" => EffectClass::Broadcast,
+        "node_administration" => EffectClass::NodeAdministration,
+        "unknown" => EffectClass::Unknown,
         other => {
             return Err(StorageError::InvalidData {
                 reason: format!("unknown effect class '{other}'"),

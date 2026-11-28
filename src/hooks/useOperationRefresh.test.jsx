@@ -99,3 +99,15 @@ it("reports a failed wait and its operation through the latest committed callbac
   expect(waitForOperation).toHaveBeenCalledTimes(1);
   expect(signal.aborted).toBe(false);
 });
+
+it("keeps observing a dispatched Console request after the view becomes visible again", async () => {
+  const callbacks = { onSnapshot: vi.fn(), onError: vi.fn() };
+  const broadcasting = { ...operation, state: "broadcasting", effect_class: "node_administration" };
+  const completed = { ...broadcasting, state: "succeeded" };
+  getOperation.mockResolvedValueOnce(broadcasting);
+  waitForOperation.mockResolvedValueOnce(completed);
+  const view = render(<Frame active={false} version="console" {...callbacks} />);
+  await act(async () => view.rerender(<Frame version="console" {...callbacks} />));
+  expect(waitForOperation).toHaveBeenCalledExactlyOnceWith(broadcasting, { signal: expect.any(AbortSignal) });
+  expect(callbacks.onSnapshot.mock.calls).toEqual([["console", broadcasting], ["console", completed]]);
+});

@@ -79,7 +79,7 @@ async fn newer_schema_is_refused_never_downgraded() {
     match refusal {
         Err(StorageError::SchemaTooNew { found, supported }) => {
             assert_eq!(found, 99);
-            assert_eq!(supported, 15);
+            assert_eq!(supported, 16);
         }
         other => panic!("expected SchemaTooNew, got {other:?}"),
     }
@@ -119,7 +119,7 @@ async fn version_two_records_survive_the_write_lifecycle_migration() {
             |row| row.get(0),
         )
         .unwrap();
-    assert_eq!(version, "15");
+    assert_eq!(version, "16");
 }
 
 #[tokio::test]
@@ -149,7 +149,7 @@ async fn version_three_migration_preserves_write_results_claims_and_nonce_owners
             |row| row.get::<_, String>(0)
         )
         .unwrap(),
-        "15"
+        "16"
     );
     assert_eq!(conn.query_row("SELECT operation_id FROM nonce_claim WHERE chain_id = '1' AND address = 'sender' AND nonce = '7'", [], |row| row.get::<_, i64>(0)).unwrap(), 7);
 }
@@ -328,7 +328,7 @@ async fn version_six_read_result_trace_and_request_claim_survive_observation_mig
             |r| r.get::<_, String>(0)
         )
         .unwrap(),
-        "15"
+        "16"
     );
 }
 
@@ -403,7 +403,7 @@ async fn version_seven_dormant_observation_and_checkpoint_survive_preparation_mi
             |r| r.get::<_, String>(0)
         )
         .unwrap(),
-        "15"
+        "16"
     );
 }
 
@@ -612,7 +612,7 @@ async fn version_ten_records_and_claims_survive_diagnostic_grammar_migration() {
             |row| row.get::<_, String>(0)
         )
         .unwrap(),
-        "15"
+        "16"
     );
 }
 
@@ -722,7 +722,7 @@ async fn assert_recent_schema_migration(version: u32) {
             |row| row.get::<_, String>(0)
         )
         .unwrap(),
-        "15"
+        "16"
     );
     assert_eq!(conn.query_row("SELECT operation_id FROM nonce_claim WHERE chain_id='1' AND address='sender' AND nonce='7'", [], |row| row.get::<_, i64>(0)).unwrap(), record.id.0);
     if version == 12 {
@@ -997,5 +997,35 @@ async fn invalid_nonce_claim_count_and_overflow_leave_no_partial_claim() {
             .await
             .unwrap()
             .applied
+    );
+}
+
+#[tokio::test]
+async fn version_fifteen_migration_preserves_records_and_accepts_console_effect_labels() {
+    assert_recent_schema_migration(15).await;
+    let dir = TempDir::new("store-console-effects");
+    drop(SqliteStore::open(dir.path()).unwrap());
+    {
+        let conn = rusqlite::Connection::open(dir.path().join("records.db")).unwrap();
+        conn.execute_batch("UPDATE meta SET value='15' WHERE key='schema_version'; INSERT INTO operation (id,request_id,plan_digest,plan_snapshot,state,effect_class,adapter_kind,created_at,updated_at,last_event_seq) VALUES (1,'admin','a','{}','succeeded','node_administration','json_rpc',1,1,0),(2,'unknown','b','{}','indeterminate','unknown','json_rpc',1,1,0);").unwrap();
+    }
+    let store = SqliteStore::open(dir.path()).unwrap();
+    assert_eq!(
+        store
+            .get_record(OperationId(1))
+            .await
+            .unwrap()
+            .unwrap()
+            .effect_class,
+        engine::domain::operation::EffectClass::NodeAdministration
+    );
+    assert_eq!(
+        store
+            .get_record(OperationId(2))
+            .await
+            .unwrap()
+            .unwrap()
+            .effect_class,
+        engine::domain::operation::EffectClass::Unknown
     );
 }
