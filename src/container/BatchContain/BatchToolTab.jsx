@@ -4,12 +4,12 @@ import BatchTokenSender from "../../components/features/batch/BatchTokenSender.j
 import ToolTabs from "../../components/shared/ToolTabs";
 import { useI18n } from "../../lib/i18n.jsx";
 
-export default function BatchToolTab({ defaultActiveKey = "batch-balance" }) {
+export default function BatchToolTab({ active = true, defaultActiveKey = "batch-balance" }) {
   const { t } = useI18n();
   const items = [
     { key: "batch-balance", label: t("tabs.batch.balance"), children: <BatchBalanceChecker /> },
     { key: "batch-transfer", label: t("tabs.batch.transfer"), children: <BatchTokenSender /> },
   ];
 
-  return <ToolTabs items={items} defaultActiveKey={defaultActiveKey} />;
+  return <ToolTabs active={active} items={items} defaultActiveKey={defaultActiveKey} />;
 }

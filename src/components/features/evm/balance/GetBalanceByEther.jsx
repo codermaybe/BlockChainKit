@@ -1,3 +1,5 @@
+import { useToolActive } from "../../../../state/ToolLifecycleContext.jsx";
+import { useOperationRefresh } from "../../../../hooks/useOperationRefresh.js";
 import { useEffect, useRef, useState } from "react";
 import { Alert, Button, Input } from "antd";
 import { useChainRpc } from "../../../../hooks/useChainRpc.js";
@@ -7,23 +9,45 @@ import ChainRpcSelector from "../../../shared/ChainRpcSelector.jsx";
 import ReadBatchOperationPanel from "../../../shared/ReadBatchOperationPanel.jsx";
 import { Field, FormPanel, FormSection, ResultPanel, ToolLayout } from "../../../kit/workspace.jsx";
 
-export default function GetBalanceByEther() {
+export default function GetBalanceByEther({ active: requestedActive = true }) {
+  const active = useToolActive(requestedActive);
   const { locale }=useI18n();const zh=locale==="zh"; const chain=useChainRpc();
-  const [address,setAddress]=useState("");const [batch,setBatch]=useState(null);const [busy,setBusy]=useState(false);const [error,setError]=useState("");const [probe,setProbe]=useState(null);
+  const [address,setAddress]=useState("");const [batch,setBatch]=useState(null);const [queryBusy,setQueryBusy]=useState(false);const [error,setError]=useState("");const [probe,setProbe]=useState(null);
+  const [probeBusy,setProbeBusy]=useState(false);const [probeError,setProbeError]=useState("");
+  const busy=queryBusy||probeBusy;
   const view=useRef(null);
-  useEffect(()=>{const controller=new AbortController();view.current=controller;setBatch(null);setProbe(null);setBusy(false);setError("");return()=>controller.abort();},[chain.chainKey,chain.rpc]);
+  const rpcView=useRef(null);
+  useEffect(() => {
+    const controller = new AbortController(); view.current = { signal: controller.signal, pending: false }; setQueryBusy(false);
+    if (!active) controller.abort();
+    return () => controller.abort();
+  }, [chain.chainKey, chain.rpc, address, active]);
+  useEffect(() => { setBatch(null); setError(""); }, [chain.chainKey, chain.rpc, address]);
+  useEffect(() => {
+    const controller = new AbortController(); rpcView.current = { signal: controller.signal, pending: false }; setProbeBusy(false);
+    if (!active) controller.abort();
+    return () => controller.abort();
+  }, [chain.chainKey, chain.rpc, active]);
+  useEffect(() => { setProbe(null); setProbeError(""); }, [chain.chainKey, chain.rpc]);
+  useOperationRefresh(probe, active, setProbe, cause => setProbeError(cause.message));
   const query=async(checkOnly)=>{
-    const signal=view.current.signal;setBusy(true);setError("");setProbe(null);if(!checkOnly)setBatch(null);
+    const current=checkOnly?rpcView.current:view.current;
+    if(!active||!current||current.signal.aborted||view.current?.pending||rpcView.current?.pending)return;
+    const {signal}=current;
+    const setPending=checkOnly?setProbeBusy:setQueryBusy;
+    const setQueryError=checkOnly?setProbeError:setError;
+    current.pending=true;setPending(true);setQueryError("");if(checkOnly)setProbe(null);else setBatch(null);
     try{
       if(checkOnly){const operation=await startAccountInspection({endpoint:chain.rpc,expectedNetwork:chain.chainId,method:"chain_id"});if(signal.aborted)return;setProbe(operation);const result=await waitForOperation(operation,{signal});if(!signal.aborted)setProbe(result);}
       else{const next=await startEvmDiagnostics({endpoint:chain.rpc,expectedNetwork:chain.chainId,address});if(!signal.aborted)setBatch(next);}
-    }catch(cause){if(!signal.aborted){setError(cause.message);if(checkOnly&&cause.operation)setProbe(cause.operation);}}
-    finally{if(!signal.aborted)setBusy(false);}
+    }catch(cause){if(!signal.aborted){setQueryError(cause.message);if(checkOnly&&cause.operation)setProbe(cause.operation);}}
+    finally{current.pending=false;if(!signal.aborted)setPending(false);}
   };
   const probeOk=probe?.state==="succeeded";
   return <ToolLayout
     form={<FormPanel footer={<>
       {error&&<Alert type="error" showIcon title={error}/>}
+      {probeError&&<Alert type="error" showIcon title={probeError}/>}
       <div className="flex gap-2">
         <Button disabled={busy} onClick={()=>query(true)}>{zh?"检测 RPC":"Check RPC"}</Button>
         <Button type="primary" className="flex-1" loading={busy} onClick={()=>query(false)}>{zh?"查询余额与交易次数":"Query balance and transaction count"}</Button>
@@ -41,8 +65,8 @@ export default function GetBalanceByEther() {
         </Field>
       </FormSection>
     </FormPanel>}
-    result={<ResultPanel title={zh?"查询结果":"Result"} empty={!batch} emptyText={zh?"余额与交易次数分别读取，不代表同一区块的快照。完成的记录可在任务中心查看。":"Balance and transaction count are read separately, not as one block snapshot. Records stay in the task center."}>
-      {batch&&<ReadBatchOperationPanel key={batch.operation.id} batch={batch}/>}
+    result={<ResultPanel title={zh?"查询结果":"Result"} empty={!batch} emptyText={zh?"暂无查询结果":"No results yet"}>
+      {batch&&<ReadBatchOperationPanel active={active} key={batch.operation.id} batch={batch}/>}
     </ResultPanel>}
   />;
 }

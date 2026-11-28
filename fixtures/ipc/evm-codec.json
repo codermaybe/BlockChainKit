@@ -1,0 +1,14 @@
+{
+  "signature": "transfer(address,uint256)",
+  "mode": "calldata",
+  "args": ["0x1111111111111111111111111111111111111111", "1000"],
+  "data": "0xa9059cbb000000000000000000000000111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000003e8",
+  "schema": {
+    "signature": "transfer(address,uint256)",
+    "name": "transfer",
+    "selector": "0xa9059cbb",
+    "mode": "calldata",
+    "inputs": [{"name":"","type":"address"},{"name":"","type":"uint256"}],
+    "outputs": []
+  }
+}

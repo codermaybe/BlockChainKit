@@ -1,0 +1,42 @@
+{
+  "delegation": {
+    "kind": "delegation",
+    "value": "{\"account\":\"0x1111111111111111111111111111111111111111\",\"block\":{\"number\":\"0x20000000000001\",\"hash\":\"0xabababababababababababababababababababababababababababababababab\"},\"state\":{\"kind\":\"delegated\",\"delegate\":\"0x2222222222222222222222222222222222222222\"}}",
+    "raw_size": 82,
+    "artifact": null,
+    "delegation": {
+      "account": "0x1111111111111111111111111111111111111111",
+      "block": {
+        "number": "0x20000000000001",
+        "hash": "0xabababababababababababababababababababababababababababababababab"
+      },
+      "state": {
+        "kind": "delegated",
+        "delegate": "0x2222222222222222222222222222222222222222"
+      }
+    }
+  },
+  "revocation": {
+    "kind": "delegation_revocation",
+    "value": "{\"transaction_hash\":\"0xcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd\",\"execution_success\":false,\"receipt_block_number\":\"0x20000000000001\",\"receipt_block_hash\":\"0xabababababababababababababababababababababababababababababababab\",\"delegation\":{\"account\":\"0x1111111111111111111111111111111111111111\",\"block\":{\"number\":\"0x20000000000001\",\"hash\":\"0xabababababababababababababababababababababababababababababababab\"},\"state\":{\"kind\":\"empty\"}},\"verification_error\":null}",
+    "raw_size": 482,
+    "artifact": null,
+    "revocation": {
+      "transaction_hash": "0xcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+      "execution_success": false,
+      "receipt_block_number": "0x20000000000001",
+      "receipt_block_hash": "0xabababababababababababababababababababababababababababababababab",
+      "delegation": {
+        "account": "0x1111111111111111111111111111111111111111",
+        "block": {
+          "number": "0x20000000000001",
+          "hash": "0xabababababababababababababababababababababababababababababababab"
+        },
+        "state": {
+          "kind": "empty"
+        }
+      },
+      "verification_error": null
+    }
+  }
+}

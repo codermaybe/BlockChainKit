@@ -7,14 +7,22 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use async_trait::async_trait;
 use engine::adapters::credentials::SessionCredentialVault;
 use engine::adapters::factory::DefaultChainFactory;
+use engine::domain::delegation::{DelegationBlock, DelegationObservation, DelegationState};
 use engine::domain::error::{ErrorCode, StructuredError};
 use engine::domain::operation::{OperationState, Transition, advance, advance_write};
+use engine::domain::plan::Address;
 use engine::domain::write::{
-    ExecuteWriteRequest, PrepareWriteRequest, SessionIdentity, TransactionFees, TransactionPlan,
-    WriteIntent,
+    DelegationRevocation, ExecuteWriteRequest, PrepareWriteRequest, RevocationCheck,
+    RevocationGasBasis, RevocationOutcome, SessionIdentity, TransactionFees, TransactionPlan,
+    TransactionReceipt, WriteIntent,
 };
 use engine::engine::Engine;
 use engine::ports::transactions::{SignedTransaction, TransactionPort, WriteConnection};
+
+struct ReceiptPause {
+    entered: tokio::sync::oneshot::Sender<()>,
+    release: tokio::sync::oneshot::Receiver<()>,
+}
 
 #[derive(Default)]
 struct FakeTransactions {
@@ -26,6 +34,12 @@ struct FakeTransactions {
     quote_barrier: Option<Arc<tokio::sync::Barrier>>,
     lost_response: bool,
     receipt: AtomicUsize,
+    pending: AtomicUsize,
+    revocation_state: AtomicUsize,
+    signs: AtomicUsize,
+    receipt_hashes: std::sync::Mutex<Vec<String>>,
+    receipt_pause: std::sync::Mutex<Option<ReceiptPause>>,
+    receipt_fail: bool,
     crash: Option<String>,
 }
 
@@ -98,24 +112,40 @@ impl TransactionPort for FakeTransactions {
                     .with_source("rpc_adapter", "json-rpc error code -32000"),
             );
         }
-        let WriteIntent::Transfer { to, .. } = intent else {
-            return Err(StructuredError::new(
-                ErrorCode::Unsupported,
-                "fake only supports transfer",
-            ));
+        let nonce = self.pending.load(Ordering::SeqCst) as u64;
+        let (to, revocation) = match intent {
+            WriteIntent::Transfer { to, .. } => (to.clone(), None),
+            WriteIntent::RevokeDelegation {
+                account,
+                expected_delegate,
+            } => (
+                account.clone(),
+                Some(DelegationRevocation {
+                    previous_delegate: expected_delegate.clone(),
+                    authorization_nonce: nonce + 1,
+                    gas_basis: RevocationGasBasis::Eip7702IntrinsicOnly,
+                }),
+            ),
+            _ => {
+                return Err(StructuredError::new(
+                    ErrorCode::Unsupported,
+                    "fake only supports transfer and revocation",
+                ));
+            }
         };
         Ok(TransactionPlan {
             chain_id: 1,
             from: identity.address.clone(),
-            to: to.clone(),
-            value: "1".into(),
+            to,
+            value: if revocation.is_some() { "0" } else { "1" }.into(),
             input: "0x".into(),
-            nonce: 0,
-            gas_limit: 21000,
+            nonce,
+            gas_limit: if revocation.is_some() { 46000 } else { 21000 },
             fees: TransactionFees::Eip1559 {
                 max_fee_per_gas: "2000000000".into(),
                 max_priority_fee_per_gas: "1000000000".into(),
             },
+            revocation,
         })
     }
     async fn validate(
@@ -130,6 +160,7 @@ impl TransactionPort for FakeTransactions {
         _reference: &str,
         _plan: &TransactionPlan,
     ) -> Result<SignedTransaction, StructuredError> {
+        self.signs.fetch_add(1, Ordering::SeqCst);
         if self.crash.as_deref() == Some("before_intent") {
             std::process::exit(0);
         }
@@ -165,6 +196,68 @@ impl TransactionPort for FakeTransactions {
             _ => None,
         })
     }
+    async fn receipt_details(
+        &self,
+        connection: &WriteConnection,
+        plan: &TransactionPlan,
+        hash: &str,
+    ) -> Result<Option<TransactionReceipt>, StructuredError> {
+        self.receipt_hashes.lock().unwrap().push(hash.into());
+        let pause = self.receipt_pause.lock().unwrap().take();
+        if let Some(pause) = pause {
+            let _ = pause.entered.send(());
+            let _ = pause.release.await;
+        }
+        if self.receipt_fail {
+            return Err(
+                StructuredError::new(ErrorCode::Transport, "receipt transport failed")
+                    .with_source("rpc_adapter", "connection closed"),
+            );
+        }
+        let Some(execution_success) = self.receipt(connection, plan, hash).await? else {
+            return Ok(None);
+        };
+        let revocation = if plan.revocation.is_some() {
+            let mode = self.revocation_state.load(Ordering::SeqCst);
+            let block = DelegationBlock {
+                number: "0x2a".into(),
+                hash: format!("0x{}", "b".repeat(64)),
+            };
+            Some(RevocationCheck {
+                transaction_hash: hash.into(),
+                receipt_block_number: block.number.clone(),
+                receipt_block_hash: block.hash.clone(),
+                delegation: match mode {
+                    1 | 2 => Some(DelegationObservation {
+                        account: Address::parse(&plan.from).unwrap(),
+                        block,
+                        state: if mode == 1 {
+                            DelegationState::Empty
+                        } else {
+                            DelegationState::Delegated {
+                                delegate: Address::parse(&format!("0x{}", "3".repeat(40))).unwrap(),
+                            }
+                        },
+                    }),
+                    _ => None,
+                },
+                verification_error: if mode == 0 {
+                    Some(StructuredError::new(
+                        ErrorCode::Transport,
+                        "post-state unavailable",
+                    ))
+                } else {
+                    None
+                },
+            })
+        } else {
+            None
+        };
+        Ok(Some(TransactionReceipt {
+            execution_success,
+            revocation,
+        }))
+    }
 }
 
 async fn engine_at(dir: &TempDir, port: Arc<FakeTransactions>) -> Arc<Engine> {
@@ -199,6 +292,284 @@ fn authorization(record: &engine::domain::operation::OperationRecord) -> Execute
         plan_digest: record.plan_digest.clone(),
         confirmed: true,
     }
+}
+
+fn revoke_request(id: &str) -> PrepareWriteRequest {
+    let mut request = request(id);
+    request.intent = WriteIntent::RevokeDelegation {
+        account: format!("0x{}", "1".repeat(40)),
+        expected_delegate: format!("0x{}", "3".repeat(40)),
+    };
+    request
+}
+
+#[tokio::test]
+async fn revocation_needs_authorization_and_claims_both_nonces_before_its_only_broadcast() {
+    let dir = TempDir::new("revocation-double-nonce");
+    let port = Arc::new(FakeTransactions::default());
+    let engine = engine_at(&dir, port.clone()).await;
+    let prepared = engine
+        .prepare_write(revoke_request("revoke"))
+        .await
+        .unwrap();
+    assert_eq!(port.signs.load(Ordering::SeqCst), 0);
+    assert_eq!(port.broadcasts.load(Ordering::SeqCst), 0);
+    let mut denied = authorization(&prepared);
+    denied.confirmed = false;
+    assert!(engine.execute_write(denied).await.is_err());
+    assert_eq!(port.signs.load(Ordering::SeqCst), 0);
+    engine
+        .execute_write(authorization(&prepared))
+        .await
+        .unwrap();
+    until_state(&engine, prepared.id, OperationState::Submitted).await;
+    for nonce in [0, 1] {
+        port.pending.store(nonce, Ordering::SeqCst);
+        let conflict = engine
+            .prepare_write(request(&format!("conflict-{nonce}")))
+            .await
+            .unwrap();
+        engine
+            .execute_write(authorization(&conflict))
+            .await
+            .unwrap();
+        let failed = until_terminal(&engine, conflict.id).await;
+        assert_eq!(failed.error.unwrap().code, ErrorCode::NonceConflict);
+    }
+    assert_eq!(port.broadcasts.load(Ordering::SeqCst), 1);
+    engine
+        .execute_write(authorization(&prepared))
+        .await
+        .unwrap();
+    assert_eq!(port.broadcasts.load(Ordering::SeqCst), 1);
+    engine.wait_for_idle().await.unwrap();
+}
+
+#[tokio::test]
+async fn failed_second_nonce_claim_rolls_back_the_first_claim() {
+    let dir = TempDir::new("revocation-claim-rollback");
+    let port = Arc::new(FakeTransactions::default());
+    let engine = engine_at(&dir, port.clone()).await;
+    port.pending.store(1, Ordering::SeqCst);
+    let occupied = engine.prepare_write(request("occupy-one")).await.unwrap();
+    engine
+        .execute_write(authorization(&occupied))
+        .await
+        .unwrap();
+    until_state(&engine, occupied.id, OperationState::Submitted).await;
+    port.pending.store(0, Ordering::SeqCst);
+    let revocation = engine
+        .prepare_write(revoke_request("conflict-second"))
+        .await
+        .unwrap();
+    engine
+        .execute_write(authorization(&revocation))
+        .await
+        .unwrap();
+    let failed = until_terminal(&engine, revocation.id).await;
+    assert_eq!(failed.error.unwrap().code, ErrorCode::NonceConflict);
+    let zero = engine
+        .prepare_write(request("zero-still-free"))
+        .await
+        .unwrap();
+    engine.execute_write(authorization(&zero)).await.unwrap();
+    until_state(&engine, zero.id, OperationState::Submitted).await;
+    assert_eq!(port.broadcasts.load(Ordering::SeqCst), 2);
+    engine.wait_for_idle().await.unwrap();
+}
+
+#[tokio::test]
+async fn revocation_success_requires_empty_post_state_independently_of_receipt_execution() {
+    for execution in [1, 2] {
+        for state in [1, 2] {
+            let dir = TempDir::new("revocation-outcome");
+            let port = Arc::new(FakeTransactions::default());
+            let engine = engine_at(&dir, port.clone()).await;
+            let prepared = engine
+                .prepare_write(revoke_request("revoke-result"))
+                .await
+                .unwrap();
+            engine
+                .execute_write(authorization(&prepared))
+                .await
+                .unwrap();
+            until_state(&engine, prepared.id, OperationState::Submitted).await;
+            port.receipt.store(execution, Ordering::SeqCst);
+            port.revocation_state.store(state, Ordering::SeqCst);
+            let outcome = engine.reconcile_write(prepared.id, None).await.unwrap();
+            assert_eq!(
+                outcome.state,
+                if state == 1 {
+                    OperationState::Succeeded
+                } else {
+                    OperationState::Failed
+                }
+            );
+            let result: RevocationOutcome =
+                serde_json::from_str(&outcome.result.unwrap().value).unwrap();
+            assert_eq!(result.execution_success, execution == 2);
+            assert!(result.delegation.is_some());
+            engine
+                .execute_write(authorization(&prepared))
+                .await
+                .unwrap();
+            assert_eq!(port.broadcasts.load(Ordering::SeqCst), 1);
+            engine.wait_for_idle().await.unwrap();
+        }
+    }
+}
+
+#[tokio::test]
+async fn partial_revocation_receipts_survive_restart_and_reconcile_without_signing_or_rebroadcasting()
+ {
+    for lost in [false, true] {
+        let dir = TempDir::new("revocation-partial");
+        let port = Arc::new(FakeTransactions {
+            lost_response: lost,
+            ..Default::default()
+        });
+        let engine = engine_at(&dir, port.clone()).await;
+        let prepared = engine
+            .prepare_write(revoke_request("partial"))
+            .await
+            .unwrap();
+        engine
+            .execute_write(authorization(&prepared))
+            .await
+            .unwrap();
+        let pending_state = if lost {
+            OperationState::Indeterminate
+        } else {
+            OperationState::Submitted
+        };
+        until_state(&engine, prepared.id, pending_state).await;
+        port.receipt.store(2, Ordering::SeqCst);
+        let partial = engine.reconcile_write(prepared.id, None).await.unwrap();
+        assert_eq!(partial.state, pending_state);
+        assert!(partial.error.is_none());
+        let result: RevocationOutcome =
+            serde_json::from_str(&partial.result.as_ref().unwrap().value).unwrap();
+        assert!(result.verification_error.is_some());
+        assert!(result.delegation.is_none());
+        let hash = result.transaction_hash;
+        engine.wait_for_idle().await.unwrap();
+        drop(engine);
+        let restored = engine_at(&dir, port.clone()).await;
+        let recovered = restored.get_operation(prepared.id).await.unwrap().unwrap();
+        assert_eq!(recovered.state, OperationState::Indeterminate);
+        assert_eq!(recovered.result, partial.result);
+        assert_eq!(recovered.plan_digest, partial.plan_digest);
+        port.revocation_state.store(1, Ordering::SeqCst);
+        let settled = restored.reconcile_write(prepared.id, None).await.unwrap();
+        assert_eq!(settled.state, OperationState::Succeeded);
+        let result: RevocationOutcome =
+            serde_json::from_str(&settled.result.as_ref().unwrap().value).unwrap();
+        assert!(result.verification_error.is_none());
+        restored
+            .execute_write(authorization(&prepared))
+            .await
+            .unwrap();
+        assert_eq!(
+            port.receipt_hashes.lock().unwrap().as_slice(),
+            [hash.clone(), hash]
+        );
+        assert_eq!(port.broadcasts.load(Ordering::SeqCst), 1);
+        assert_eq!(port.signs.load(Ordering::SeqCst), 1);
+    }
+}
+
+#[tokio::test]
+async fn concurrent_reconciliation_is_rejected_until_the_prior_snapshot_is_committed() {
+    let dir = TempDir::new("revocation-reconcile-race");
+    let port = Arc::new(FakeTransactions::default());
+    let engine = engine_at(&dir, port.clone()).await;
+    let prepared = engine
+        .prepare_write(revoke_request("reconcile-race"))
+        .await
+        .unwrap();
+    engine
+        .execute_write(authorization(&prepared))
+        .await
+        .unwrap();
+    until_state(&engine, prepared.id, OperationState::Submitted).await;
+    port.receipt.store(2, Ordering::SeqCst);
+    let (entered, waiting) = tokio::sync::oneshot::channel();
+    let (release, resume) = tokio::sync::oneshot::channel();
+    *port.receipt_pause.lock().unwrap() = Some(ReceiptPause {
+        entered,
+        release: resume,
+    });
+    let first = {
+        let engine = engine.clone();
+        tokio::spawn(async move { engine.reconcile_write(prepared.id, None).await })
+    };
+    waiting.await.unwrap();
+    let duplicate = engine.reconcile_write(prepared.id, None).await.unwrap_err();
+    assert_eq!(duplicate.code, ErrorCode::InvalidRequest);
+    assert_eq!(port.receipt_hashes.lock().unwrap().len(), 1);
+    release.send(()).unwrap();
+    assert_eq!(
+        first.await.unwrap().unwrap().state,
+        OperationState::Submitted
+    );
+    port.revocation_state.store(1, Ordering::SeqCst);
+    assert_eq!(
+        engine
+            .reconcile_write(prepared.id, None)
+            .await
+            .unwrap()
+            .state,
+        OperationState::Succeeded
+    );
+    assert_eq!(port.broadcasts.load(Ordering::SeqCst), 1);
+    engine.wait_for_idle().await.unwrap();
+}
+
+#[tokio::test]
+async fn receipt_errors_preserve_structured_evidence_and_release_the_reconciliation_guard() {
+    let dir = TempDir::new("revocation-reconcile-error");
+    let port = Arc::new(FakeTransactions {
+        receipt_fail: true,
+        ..Default::default()
+    });
+    let engine = engine_at(&dir, port.clone()).await;
+    let prepared = engine
+        .prepare_write(revoke_request("reconcile-error"))
+        .await
+        .unwrap();
+    engine
+        .execute_write(authorization(&prepared))
+        .await
+        .unwrap();
+    until_state(&engine, prepared.id, OperationState::Submitted).await;
+    for _ in 0..2 {
+        assert_eq!(
+            engine
+                .reconcile_write(prepared.id, None)
+                .await
+                .unwrap()
+                .state,
+            OperationState::Submitted
+        );
+    }
+    let trace = engine
+        .trace_page(prepared.id, None, 100)
+        .await
+        .unwrap()
+        .unwrap();
+    let errors: Vec<_> = trace
+        .entries
+        .iter()
+        .filter(|entry| entry.kind == engine::domain::trace::TraceKind::Reconciliation)
+        .collect();
+    assert_eq!(errors.len(), 2);
+    assert_eq!(errors[0].detail["error"]["code"], "transport");
+    assert_eq!(
+        errors[0].detail["error"]["sources"][0]["text"],
+        "connection closed"
+    );
+    assert_eq!(port.broadcasts.load(Ordering::SeqCst), 1);
+    engine.wait_for_idle().await.unwrap();
 }
 
 #[test]

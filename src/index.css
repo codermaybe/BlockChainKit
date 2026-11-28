@@ -32,6 +32,7 @@
 
 :root {
   color-scheme: light;
+  --scrollbar-thumb: #b8c1cb;
   --background: oklch(0.985 0.003 220);
   --foreground: oklch(0.21 0.02 240);
   --card: oklch(1 0 0);
@@ -62,6 +63,7 @@
 
 .dark {
   color-scheme: dark;
+  --scrollbar-thumb: #4b5969;
   --background: oklch(0.16 0.012 240);
   --foreground: oklch(0.95 0.006 220);
   --card: oklch(0.205 0.013 240);
@@ -108,62 +110,105 @@ body {
   -moz-osx-font-smoothing: grayscale;
   background-color: var(--background);
   color: var(--foreground);
-  transition:
-    background-color 160ms ease,
-    color 160ms ease;
 }
 
-/* Thin, theme-aware scrollbars: visible enough to signal overflow without visual weight */
-* {
+/* Scope custom scrollbars to actual scroll surfaces. */
+:is(html, nav, pre, textarea, .tool-page, .tool-layout-pane, .ant-tabs-tabpane, .ant-table-body, .ant-table-content, .ant-drawer-body) {
   scrollbar-width: thin;
-  scrollbar-color: color-mix(in oklch, var(--foreground) 18%, transparent) transparent;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
 }
-
-*::-webkit-scrollbar {
+:is(html, nav, pre, textarea, .tool-page, .tool-layout-pane, .ant-tabs-tabpane, .ant-table-body, .ant-table-content, .ant-drawer-body)::-webkit-scrollbar {
   width: 8px;
   height: 8px;
 }
-
-*::-webkit-scrollbar-thumb {
+:is(html, nav, pre, textarea, .tool-page, .tool-layout-pane, .ant-tabs-tabpane, .ant-table-body, .ant-table-content, .ant-drawer-body)::-webkit-scrollbar-thumb {
   border-radius: 8px;
-  background: color-mix(in oklch, var(--foreground) 18%, transparent);
+  background: var(--scrollbar-thumb);
 }
 
-*::-webkit-scrollbar-track {
-  background: transparent;
+.workbench-main {
+  container: workbench / inline-size;
 }
-
-.animate-shell-in {
-  animation: shell-in 0.18s ease-out;
+.tool-page {
+  height: 100%;
+  width: 100%;
+  max-width: 1480px;
+  margin-inline: auto;
+  padding: 12px 16px;
+  overflow: auto;
+  overscroll-behavior: contain;
 }
-
-@keyframes shell-in {
-  from {
-    opacity: 0;
-    transform: translateY(6px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
+.tool-page[hidden] { display: none; }
+.tool-workspace {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-height: 0;
 }
-
-@media (prefers-reduced-motion: reduce) {
-  .animate-shell-in {
-    animation: none;
-  }
+.tool-layout {
+  display: grid;
+  align-items: start;
+  gap: 16px;
+  min-height: 0;
 }
-
+.tool-layout-pane { min-width: 0; }
 .tool-tabs-shell.ant-tabs > .ant-tabs-nav {
-  margin-bottom: 16px;
+  margin-bottom: 12px;
+  flex-shrink: 0;
+}
+.tool-tabs-shell.ant-tabs .ant-tabs-tab { padding: 6px 2px; }
+
+@container workbench (min-width: 56rem) {
+  .tool-page:has(.tool-layout) { overflow: hidden; }
+  .tool-workspace { height: 100%; }
+  .tool-layout {
+    flex: 1;
+    grid-template-columns: minmax(320px, 380px) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+    align-items: stretch;
+  }
+  .tool-layout-pane {
+    min-height: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+    /* Leave room for keyboard outlines without paint containment. */
+    padding: 2px;
+  }
+  .tool-tabs, .tool-tabs-shell.ant-tabs {
+    height: 100%;
+    min-height: 0;
+  }
+  .tool-tabs-shell.ant-tabs .ant-tabs-content-holder {
+    min-height: 0;
+    overflow: hidden;
+  }
+  .tool-tabs-shell.ant-tabs .ant-tabs-content,
+  .tool-tabs-shell.ant-tabs .ant-tabs-tabpane {
+    height: 100%;
+    min-height: 0;
+  }
+  .tool-tabs-shell.ant-tabs .ant-tabs-tabpane {
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
 }
 
-.tool-tabs-shell.ant-tabs .ant-tabs-tab {
-  padding: 8px 2px;
+/* Flat surfaces still need a visible boundary and keyboard focus. */
+.ant-popover .ant-popover-container,
+.ant-select-dropdown,
+.ant-dropdown .ant-dropdown-menu {
+  border: 1px solid var(--border);
 }
-
-.tool-tabs-shell.ant-tabs .ant-tabs-content-holder {
-  overflow: visible;
+.ant-drawer-content { border-inline-start: 1px solid var(--border); }
+.ant-table { font-variant-numeric: tabular-nums; }
+:where(button, a, input, textarea, select, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.ant-input:focus, .ant-input-affix-wrapper-focused,
+.ant-input-number-focused, .ant-select-focused {
+  outline: 2px solid var(--border);
+  outline-offset: 1px;
 }
 
 /* Collapsible advanced options inside form panels */

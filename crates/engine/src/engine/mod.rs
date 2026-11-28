@@ -2,12 +2,14 @@
 //! cancellation, recovery, and diagnostic evidence. It reaches the outside
 //! world only through the ports (code-constraints §2, §3).
 
+mod artifacts;
 mod batches;
 mod connections;
 mod executor;
 mod explorer;
 mod finite;
 mod observations;
+mod pending;
 mod preparations;
 mod read_batches;
 mod transaction_trace;
@@ -15,6 +17,8 @@ mod writes;
 
 use std::collections::HashMap;
 use std::time::Duration;
+
+pub use artifacts::{ArtifactEncoding, ArtifactPage};
 
 use serde_json::json;
 use tokio::sync::{Mutex, Semaphore, broadcast, watch};
@@ -123,6 +127,7 @@ struct Inner {
     >,
     connection_revision: std::sync::atomic::AtomicU64,
     execution_slots: Arc<Semaphore>,
+    artifact_read_slots: Arc<Semaphore>,
     events: broadcast::Sender<EngineEvent>,
     cancels: Mutex<HashMap<OperationId, watch::Sender<bool>>>,
     jobs: Mutex<Vec<tokio::task::JoinHandle<()>>>,
@@ -134,6 +139,7 @@ struct Inner {
     observation_gate: Mutex<()>,
     write_preparation_gate: Mutex<()>,
     write_authorization_gate: Mutex<()>,
+    reconciliations: std::sync::Mutex<std::collections::HashSet<OperationId>>,
     prepared_write_slots: Arc<Semaphore>,
 }
 
@@ -239,7 +245,9 @@ impl Engine {
             } else {
                 Transition::Interrupt
             };
-            let target = if crate::domain::observation::is_observation(&record) {
+            let target = if crate::domain::observation::is_observation(&record)
+                || crate::domain::pending::is_pending(&record)
+            {
                 crate::domain::observation::advance_observation(record.state, transition)?
             } else if crate::domain::batch::is_write_batch(&record) {
                 crate::domain::batch::advance_batch(record.state, transition)?
@@ -255,7 +263,11 @@ impl Engine {
                     record.state,
                     target,
                     RecordPatchFields {
-                        result: observations::recovery_checkpoint(store.as_ref(), &record).await?,
+                        result: if crate::domain::pending::is_pending(&record) {
+                            pending::recovery_checkpoint(store.as_ref(), &record).await?
+                        } else {
+                            observations::recovery_checkpoint(store.as_ref(), &record).await?
+                        },
                         ..RecordPatchFields::default()
                     },
                     vec![
@@ -290,6 +302,7 @@ impl Engine {
                 connection_bindings: Mutex::new(HashMap::new()),
                 connection_revision: std::sync::atomic::AtomicU64::new(0),
                 execution_slots: Arc::new(Semaphore::new(config.max_concurrent_operations.max(1))),
+                artifact_read_slots: Arc::new(Semaphore::new(2)),
                 events,
                 cancels: Mutex::new(HashMap::new()),
                 jobs: Mutex::new(Vec::new()),
@@ -301,6 +314,7 @@ impl Engine {
                 observation_gate: Mutex::new(()),
                 write_preparation_gate: Mutex::new(()),
                 write_authorization_gate: Mutex::new(()),
+                reconciliations: std::sync::Mutex::new(std::collections::HashSet::new()),
                 prepared_write_slots: Arc::new(Semaphore::new(128)),
             }),
             config,
@@ -602,6 +616,12 @@ impl Engine {
             .is_some_and(crate::domain::read_batch::is_read_batch)
         {
             return self.cancel_read_batch(op).await;
+        }
+        if record
+            .as_ref()
+            .is_some_and(crate::domain::pending::is_pending)
+        {
+            return self.stop_pending(op).await;
         }
         if record
             .as_ref()

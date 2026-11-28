@@ -5,7 +5,7 @@ import fixture from "../../fixtures/ipc/evm-draft-tools.json";
 import { describeEvmAbi, convertEvmUnits } from "./client.js";
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
-beforeEach(() => invoke.mockImplementation(async (command) => command === "handshake" ? { protocol: 11, core: "blockchainkit-native-core" } : command === "describe_evm_abi" ? fixture.description : fixture.units));
+beforeEach(() => invoke.mockImplementation(async (command) => command === "handshake" ? { protocol: 13, core: "blockchainkit-native-core" } : command === "describe_evm_abi" ? fixture.description : fixture.units));
 it("uses the shared Native ABI fixture without JavaScript parsing or SDK objects", async () => {
   expect(await describeEvmAbi(fixture.abi)).toEqual(fixture.description);
   expect(invoke).toHaveBeenCalledWith("describe_evm_abi", { request: { abi: JSON.stringify(fixture.abi) } });

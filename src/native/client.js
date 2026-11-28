@@ -10,7 +10,7 @@ let protocolReady;
 export async function assertNativeProtocol() {
   if (!protocolReady) {
     protocolReady = invoke("handshake").then((reply) => {
-      if (reply.protocol !== 11 || reply.core !== "blockchainkit-native-core") {
+      if (reply.protocol !== 13 || reply.core !== "blockchainkit-native-core") {
         throw new Error("Native Core protocol mismatch. Restart with matching application files.");
       }
       return reply;
@@ -56,7 +56,7 @@ export function reconcileEvmWrite(operationId, credentialRef = null) {
   return nativeInvoke("reconcile_evm_write", { operationId, credentialRef });
 }
 
-export function startAccountInspection({ endpoint, address, expectedNetwork = null, method = "balance", to, abi, functionName, args = [], credentialRef = null }) {
+export function startAccountInspection({ endpoint, address, expectedNetwork = null, method = "balance", to, abi, functionName, args = [], credentialRef = null, requestId = globalThis.crypto.randomUUID() }) {
   const methodPayload = method === "chain_id"
     ? { kind: "chain_id" }
     : method === "contract_call"
@@ -64,7 +64,7 @@ export function startAccountInspection({ endpoint, address, expectedNetwork = nu
       : { kind: method, address };
   return nativeInvoke("start_account_inspection", {
     request: {
-      request_id: globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random()}`,
+      request_id: requestId,
       adapter: { kind: "json_rpc", endpoint, credential_ref: credentialRef },
       method: methodPayload,
       expected_network: expectedNetwork == null || expectedNetwork === "" ? null : `0x${BigInt(expectedNetwork).toString(16)}`,
@@ -84,6 +84,18 @@ export function listOperations({ afterId = null, limit = 100 } = {}) {
 
 export function getTracePage(operationId, { afterSeq = null, limit = 50 } = {}) {
   return nativeInvoke("get_trace_page", { operationId, afterSeq, limit });
+}
+
+// Offsets and limits are source bytes. Native preserves UTF-8 boundaries or
+// explicitly returns hex for binary data; callers use next_offset verbatim.
+export async function getArtifactPage(operationId, artifactId, { offset = 0, limit = 16384 } = {}) {
+  const reply = await assertNativeProtocol();
+  if (!reply.capabilities?.includes("managed-artifact-read")) {
+    const error = new Error("Native Core does not support artifact inspection. Restart with matching application files.");
+    error.code = "unsupported";
+    throw error;
+  }
+  return nativeInvoke("get_artifact_page", { request: { operation_id: operationId, artifact_id: artifactId, offset, limit } });
 }
 
 export function cancelOperation(operationId) {
@@ -175,6 +187,28 @@ export function startRpcInspection({ endpoint, method, params = [], expectedNetw
     expected_network: expectedNetwork == null || expectedNetwork === "" ? null : `0x${BigInt(expectedNetwork).toString(16)}`,
     source_operation_id: null,
   } });
+}
+
+export function startTransactionInspection({ endpoint, expectedNetwork, hash, credentialRef = null, requestId = globalThis.crypto.randomUUID() }) {
+  return nativeInvoke("start_account_inspection", { request: {
+    request_id: requestId,
+    adapter: { kind: "json_rpc", endpoint, credential_ref: credentialRef },
+    method: { kind: "transaction_inspection", hash },
+    expected_network: expectedNetwork == null || expectedNetwork === "" ? null : `0x${BigInt(expectedNetwork).toString(16)}`,
+    source_operation_id: null,
+  } });
+}
+export function startPendingTransactions({ endpoint, expectedNetwork, pollIntervalMs = 3000, maxDurationMs = 60000, maxHashes = 200, credentialRef = null, requestId = globalThis.crypto.randomUUID() }) {
+  return nativeInvoke("start_pending_transactions", { request: { request_id: requestId, endpoint, credential_ref: credentialRef, expected_network: `0x${BigInt(expectedNetwork).toString(16)}`, poll_interval_ms: pollIntervalMs, max_duration_ms: maxDurationMs, max_hashes: maxHashes } });
+}
+export function getPendingTransactions(operationId) {
+  return nativeInvoke("get_pending_transactions", { operationId });
+}
+export function resumePendingTransactions(operation, credentialRef = null) {
+  return nativeInvoke("resume_pending_transactions", { request: { operation_id: operation.id, plan_digest: operation.plan_digest, credential_ref: credentialRef } });
+}
+export function watchPendingTransactions({ operationId, ...options }) {
+  return watchSnapshot({ ...options, query: () => getPendingTransactions(operationId) });
 }
 
 export async function rpcRead(request, { signal } = {}) {
@@ -341,10 +375,42 @@ export function watchSolanaReadBatch({ operationId, ...options }) {
 export function describeEvmAbi(abi) {
   return nativeInvoke("describe_evm_abi", { request: { abi: typeof abi === "string" ? abi : JSON.stringify(abi) } });
 }
+
+async function codecInvoke(command, request) {
+  const reply = await assertNativeProtocol();
+  if (!reply.capabilities?.includes("evm-abi-codec")) {
+    const error = new Error("Native Core does not support the ABI codec. Restart with matching application files.");
+    error.code = "unsupported";
+    throw error;
+  }
+  return nativeInvoke(command, { request });
+}
+
+export function describeEvmCodecSignature(signature, mode) {
+  return codecInvoke("describe_evm_codec_signature", { signature, mode });
+}
+
+export function encodeEvmAbi(signature, mode, args) {
+  return codecInvoke("encode_evm_abi", { signature, mode, args });
+}
+
+export function decodeEvmAbi(signature, mode, data) {
+  return codecInvoke("decode_evm_abi", { signature, mode, data });
+}
 export function convertEvmUnits(value, unit) {
   return nativeInvoke("convert_evm_units", { request: { value, unit } });
 }
 
 export function startEvmDiagnostics({ endpoint, expectedNetwork, address, requestId = globalThis.crypto.randomUUID() }) {
   return startEvmReadBatch({ endpoint, expectedNetwork, requestId, addresses: address == null ? [] : [address], asset: {kind: address == null ? "network_data" : "account_inspection"}, concurrency: 1 });
+}
+
+// Account delegation uses the same durable read/write lifecycles as other tools.
+// Preparation returns a reviewable plan; signing remains behind executeEvmWrite.
+export function startDelegationInspection(request) {
+  return startAccountInspection({ ...request, method: "delegation" });
+}
+
+export function prepareDelegationRevocation({ account, expectedDelegate, ...request }, options) {
+  return prepareEvmWrite({ ...request, intent: { kind: "revoke_delegation", account, expected_delegate: expectedDelegate } }, options);
 }

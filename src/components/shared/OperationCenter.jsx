@@ -9,8 +9,11 @@ import WriteOperationPanel from "./WriteOperationPanel.jsx";
 import BatchOperationPanel from "./BatchOperationPanel.jsx";
 import ReadBatchOperationPanel from "./ReadBatchOperationPanel.jsx";
 import ObservationOperationPanel from "./ObservationOperationPanel.jsx";
-import { getEvmReadBatch, getEvmWriteBatch, getEvmObservation, getOperation } from "../../native/client.js";
+import PendingTransactionsPanel from "./PendingTransactionsPanel.jsx";
+import TransactionInspectionPanel from "./TransactionInspectionPanel.jsx";
+import { getEvmReadBatch, getEvmWriteBatch, getEvmObservation, getOperation, getPendingTransactions } from "../../native/client.js";
 import { DataList, Mono, StateTag, TechDetails } from "../kit/workspace.jsx";
+import ArtifactViewer from "./ArtifactViewer.jsx";
 
 const PAGE_SIZE = 50;
 const CANCELLABLE = new Set(["prepared", "running", "cancel_requested"]);
@@ -24,6 +27,7 @@ function operationLabel(record) {
   if (plan.kind === "evm_write_preparation") return "EVM Write Preparation";
   if (plan.kind === "evm_write_batch") return "EVM Batch";
   if (plan.kind === "evm_log_observation") return "EVM Observation";
+  if (plan.kind === "evm_pending_transactions") return "EVM Pending Transactions";
   if (plan.kind === "evm_read_batch") return "EVM Read Batch";
   if (plan.intent?.kind) return plan.intent.kind;
   if (typeof plan.method === "string") return plan.method;
@@ -32,7 +36,7 @@ function operationLabel(record) {
   return kind === "rpc_read" ? detail.method : kind || record.effect_class;
 }
 
-export default function OperationCenter({ active }) {
+export default function OperationCenter({ active, selectionRequest }) {
   const { locale } = useI18n();
   const zh = locale === "zh";
   const [cursor, setCursor] = useState(null);
@@ -40,7 +44,22 @@ export default function OperationCenter({ active }) {
   const [selectedId, setSelectedId] = useState(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
-  const selected = records.find((record) => record.id === selectedId);
+  const [linkedRecord, setLinkedRecord] = useState(null);
+  const [linkError, setLinkError] = useState("");
+  const listed = records.find((record) => record.id === selectedId);
+  const linked = linkedRecord?.id === selectedId ? linkedRecord : null;
+  const selected = listed && (!linked || listed.last_event_seq >= linked.last_event_seq) ? listed : linked;
+  useEffect(() => {
+    if (!active || !selectionRequest) return;
+    let closed = false;
+    setSelectedId(selectionRequest.id); setLinkedRecord(null); setLinkError("");
+    getOperation(selectionRequest.id).then((record) => {
+      if (closed) return;
+      if (record) setLinkedRecord(record);
+      else setLinkError(zh ? "找不到该任务" : "Task not found");
+    }).catch((cause) => { if (!closed) setLinkError(cause.message); });
+    return () => { closed = true; };
+  }, [active, selectionRequest, zh]);
 
   useEffect(() => {
     if (!active) return;
@@ -59,10 +78,13 @@ export default function OperationCenter({ active }) {
   }, [active, cursor]);
 
   const changePage = (next) => { setRecords([]); setSelectedId(null); setCursor(next); };
-  const update = (record) => setRecords((previous) => previous.map((current) => current.id === record.id && current.last_event_seq <= record.last_event_seq ? record : current));
+  const update = (record) => {
+    setRecords((previous) => previous.map((current) => current.id === record.id && current.last_event_seq <= record.last_event_seq ? record : current));
+    setLinkedRecord((current) => current?.id === record.id && current.last_event_seq <= record.last_event_seq ? record : current);
+  };
   return <div className="flex flex-col gap-4">
     <p className="m-0 text-xs text-muted-foreground">{zh ? "任务来自本机持久化记录；重新打开后可继续核对结果。刷新不会重新执行或广播交易。" : "Tasks load from durable local records. Refreshing checks outcomes without executing or broadcasting again."}</p>
-    {error && <Alert type="error" showIcon title={error} />}
+    {(error || linkError) && <Alert type="error" showIcon title={error || linkError} />}
     <Table rowKey="id" size="small" loading={loading} dataSource={records} pagination={false} scroll={{ x: "max-content", y: selected ? 240 : undefined }}
       rowClassName={(record) => record.id === selectedId ? "!bg-accent/60" : ""}
       locale={{ emptyText: zh ? "暂无任务记录" : "No task records" }} columns={[
@@ -100,7 +122,8 @@ function OperationDetail({ operation, onChange, onContinuation, active, zh }) {
     finally { if (!signal.aborted) setBusy(false); }
   };
 
-  const isObservation = operation.plan_snapshot.kind === "evm_log_observation";
+  const isPending = operation.plan_snapshot.kind === "evm_pending_transactions";
+  const isObservation = isPending || operation.plan_snapshot.kind === "evm_log_observation";
   const isSolana = operation.plan_snapshot.kind === "solana_read_batch";
   const isReadBatch = operation.plan_snapshot.kind === "evm_read_batch";
   const isBatch = isSolana || isReadBatch || operation.plan_snapshot.kind === "evm_write_batch";
@@ -108,10 +131,10 @@ function OperationDetail({ operation, onChange, onContinuation, active, zh }) {
   useEffect(() => {
     if (!active || (!isBatch && !isObservation)) return;
     let closed = false;
-    const query = isSolana ? getSolanaReadBatch : isObservation ? getEvmObservation : isReadBatch ? getEvmReadBatch : getEvmWriteBatch;
+    const query = isPending ? getPendingTransactions : isSolana ? getSolanaReadBatch : isObservation ? getEvmObservation : isReadBatch ? getEvmReadBatch : getEvmWriteBatch;
     void query(operation.id).then((next) => { if (!closed) setBatch(next); }).catch((cause) => { if (!closed) setNotice(cause.message); });
     return () => { closed = true; };
-  }, [active, isBatch, isReadBatch, isObservation, isSolana, operation.id]);
+  }, [active, isBatch, isReadBatch, isObservation, isPending, isSolana, operation.id]);
   const [traceCursor, setTraceCursor] = useState(null);
   const [trace, setTrace] = useState(null);
   const [traceError, setTraceError] = useState("");
@@ -138,12 +161,18 @@ function OperationDetail({ operation, onChange, onContinuation, active, zh }) {
     } catch (cause) { if(!signal.aborted)setNotice(cause.message); }
     finally { if(!signal.aborted)setBusy(false); }
   };
+  const artifacts = new Map();
+  if (operation.result?.artifact) artifacts.set(operation.result.artifact.id, operation.result.artifact);
+  for (const entry of trace?.entries || []) {
+    const artifact = entry.detail?.artifact || (entry.kind === "artifact_stored" ? entry.detail : null);
+    if (artifact?.id) artifacts.set(artifact.id, artifact);
+  }
   return <section className="flex flex-col gap-4 rounded-lg border border-border p-4">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h3 className="m-0 flex items-center gap-2 text-sm font-semibold text-foreground">{zh ? "任务详情" : "Task details"} #{operation.id}<StateTag tone={operationStateTone(operation.state)}>{operation.state}</StateTag></h3>
       <div className="flex flex-wrap gap-2">
         {!isBatch && !isObservation && CANCELLABLE.has(operation.state) && <Button size="small" loading={busy} onClick={cancel}>{zh ? "取消任务" : "Cancel task"}</Button>}
-        {preparedReference && <Button size="small" loading={busy} onClick={openPrepared}>{zh ? "查看固定写计划" : "View frozen write plan"} #{preparedReference.operation_id}</Button>}
+        {preparedReference && <Button size="small" loading={busy} onClick={openPrepared}>{zh ? "查看交易计划" : "View transaction plan"} #{preparedReference.operation_id}</Button>}
       </div>
     </div>
     <DataList items={[
@@ -151,13 +180,14 @@ function OperationDetail({ operation, onChange, onContinuation, active, zh }) {
       { key: "digest", label: zh ? "计划摘要" : "Plan digest", children: <Mono>{operation.plan_digest}</Mono> },
     ]} />
     {notice && <Alert title={notice} type="info" showIcon />}
-    {isObservation ? (batch && <ObservationOperationPanel key={operation.id} observation={batch} active={active} onContinuation={onContinuation} />) : isBatch ? (batch && (isSolana ? <SolanaReadBatchPanel key={operation.id} batch={batch} active={active} /> : isReadBatch ? <ReadBatchOperationPanel key={operation.id} batch={batch} active={active} /> : <BatchOperationPanel key={operation.id} batch={batch} active={active} />)) : operation.effect_class === "broadcast" && operation.plan_snapshot.transaction
+    {isPending ? (batch && <PendingTransactionsPanel key={operation.id} observation={batch} active={active} onChange={(next) => onChange(next.operation)} onContinuation={onContinuation} />) : isObservation ? (batch && <ObservationOperationPanel key={operation.id} observation={batch} active={active} onContinuation={onContinuation} />) : isBatch ? (batch && (isSolana ? <SolanaReadBatchPanel key={operation.id} batch={batch} active={active} /> : isReadBatch ? <ReadBatchOperationPanel key={operation.id} batch={batch} active={active} /> : <BatchOperationPanel key={operation.id} batch={batch} active={active} />)) : operation.effect_class === "broadcast" && operation.plan_snapshot.transaction
       ? <WriteOperationPanel operation={operation} onChange={onChange} active={active} />
+      : operation.result?.transaction_inspection ? <TransactionInspectionPanel operation={operation} />
       : <>
         {operation.error && <Alert type="error" showIcon title={operation.error.message} description={json(operation.error)} />}
-        {operation.result && <pre className="m-0 max-h-72 overflow-auto whitespace-pre-wrap rounded-md bg-muted p-3 text-xs">{json(operation.result)}</pre>}
+        {operation.result && <TechDetails summary={zh ? "原始结果" : "Raw result"}>{() => <pre className="m-0 max-h-72 overflow-auto whitespace-pre-wrap text-xs">{json(operation.result)}</pre>}</TechDetails>}
       </>}
-    <TechDetails summary={zh ? "固定计划" : "Frozen plan"}><pre className="m-0 max-h-80 overflow-auto whitespace-pre-wrap text-xs">{json(operation.plan_snapshot)}</pre></TechDetails>
+    <TechDetails summary={zh ? "计划详情" : "Plan details"}>{() => <pre className="m-0 max-h-80 overflow-auto whitespace-pre-wrap text-xs">{json(operation.plan_snapshot)}</pre>}</TechDetails>
     <div className="flex flex-col gap-2">
       <div className="flex items-center justify-between gap-2">
         <h4 className="m-0 text-xs font-semibold text-muted-foreground">{zh ? "执行证据（Trace）" : "Execution evidence (Trace)"}</h4>
@@ -172,6 +202,7 @@ function OperationDetail({ operation, onChange, onContinuation, active, zh }) {
         { title: zh ? "时间" : "Time", dataIndex: "at_ms", render: (at) => <span className="whitespace-nowrap text-xs">{new Date(at).toLocaleString()}</span> },
         { title: zh ? "证据" : "Evidence", dataIndex: "kind", render: (kind) => <Mono>{kind}</Mono> },
       ]} expandable={{ expandedRowRender: (entry) => <pre className="m-0 overflow-auto whitespace-pre-wrap text-xs">{json(entry.detail)}</pre> }} />
+      {[...artifacts.values()].map((artifact) => <ArtifactViewer key={`${operation.id}:${artifact.id}`} operationId={operation.id} artifact={artifact} active={active} />)}
     </div>
   </section>;
 }

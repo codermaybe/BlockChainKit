@@ -1,11 +1,17 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { ConfigProvider, theme as antdTheme } from "antd";
+import { createNativeThemeSync } from "../native/appearance.js";
 
 const ThemeContext = createContext(null);
 const STORAGE_KEY = "chainkit-theme";
 
 const sharedTokens = {
   borderRadius: 6,
+  controlHeight: 32,
+  motion: false,
+  boxShadow: "none",
+  boxShadowSecondary: "none",
+  boxShadowTertiary: "none",
   fontFamily: '"PingFang SC", "Microsoft YaHei", "Noto Sans SC", "Segoe UI", sans-serif',
   fontFamilyCode: '"JetBrains Mono", "SFMono-Regular", Consolas, monospace',
 };
@@ -32,34 +38,48 @@ function getAntdTheme(theme) {
   return {
     algorithm: theme === "dark" ? antdTheme.darkAlgorithm : antdTheme.defaultAlgorithm,
     token: theme === "dark" ? darkTokens : lightTokens,
+    components: {
+      Button: { defaultShadow: "none", primaryShadow: "none", dangerShadow: "none" },
+      Input: { activeShadow: "none", errorActiveShadow: "none", warningActiveShadow: "none" },
+      InputNumber: { activeShadow: "none", errorActiveShadow: "none", warningActiveShadow: "none" },
+      Select: { activeOutlineColor: "transparent" },
+    },
   };
 }
 
 export function ThemeProvider({ children }) {
-  const [theme, setThemeState] = useState("light");
+  const [theme, setThemeState] = useState(() => {
+    try { return window.localStorage.getItem(STORAGE_KEY) === "dark" ? "dark" : "light"; }
+    catch { return "light"; }
+  });
+  const [nativeThemeError, setNativeThemeError] = useState(null);
+  const sync = useRef(null);
+  if (!sync.current) sync.current = createNativeThemeSync();
 
   useEffect(() => {
-    const saved = typeof window !== "undefined" ? window.localStorage.getItem(STORAGE_KEY) : null;
-    const nextTheme = saved === "dark" ? "dark" : "light";
-    setThemeState(nextTheme);
-    document.documentElement.classList.toggle("dark", nextTheme === "dark");
-  }, []);
+    document.documentElement.classList.toggle("dark", theme === "dark");
+    document.documentElement.style.colorScheme = theme;
+    let active = true;
+    setNativeThemeError(null);
+    sync.current(theme).catch((error) => { if (active) setNativeThemeError(error); });
+    return () => { active = false; };
+  }, [theme]);
 
   const setTheme = useCallback((nextTheme) => {
     const normalized = nextTheme === "dark" ? "dark" : "light";
     setThemeState(normalized);
-    document.documentElement.classList.toggle("dark", normalized === "dark");
-    if (typeof window !== "undefined") window.localStorage.setItem(STORAGE_KEY, normalized);
+    try { window.localStorage.setItem(STORAGE_KEY, normalized); } catch { /* The current view still updates if preference storage is unavailable. */ }
   }, []);
 
   const value = useMemo(
     () => ({
       theme,
+      nativeThemeError,
       isDark: theme === "dark",
       setTheme,
       toggleTheme: () => setTheme(theme === "dark" ? "light" : "dark"),
     }),
-    [setTheme, theme]
+    [setTheme, theme, nativeThemeError]
   );
 
   useEffect(() => {
@@ -72,6 +92,7 @@ export function ThemeProvider({ children }) {
     <ThemeContext.Provider value={value}>
       <ConfigProvider
         theme={getAntdTheme(theme)}
+        wave={{ disabled: true }}
       >
         {children}
       </ConfigProvider>

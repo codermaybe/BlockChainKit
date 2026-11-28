@@ -20,6 +20,10 @@ use crate::ports::records::{CommitReceipt, NewEntry, RecordPatchFields};
 
 use super::{EngineEvent, Inner, now_ms, storage_error};
 
+mod delegation;
+mod read_steps;
+mod transaction_inspection;
+
 /// Upper bound for inline evidence previews; the effective cap is the
 /// smaller of this and the artifact threshold.
 const PREVIEW_CHARS: usize = 512;
@@ -45,6 +49,13 @@ struct CallFailure {
 }
 
 enum WorkOutcome {
+    ProjectedDone {
+        observed: IdentityObservation,
+        kind: ReadKind,
+        value: String,
+        raw_size: u64,
+        artifact: Option<ArtifactRef>,
+    },
     Done {
         observed: IdentityObservation,
         read: Option<ReadEvidence>,
@@ -274,6 +285,31 @@ impl ExecContext {
 
     async fn apply_outcome(&self, outcome: WorkOutcome) -> Result<(), StructuredError> {
         match outcome {
+            WorkOutcome::ProjectedDone {
+                observed,
+                kind,
+                value,
+                raw_size,
+                artifact,
+            } => {
+                self.commit(
+                    OperationState::Running,
+                    Transition::Succeed,
+                    RecordPatchFields {
+                        observed_chain_id: Some(observed.chain_id),
+                        result: Some(crate::domain::operation::ReadResult {
+                            kind,
+                            value,
+                            raw_size,
+                            artifact,
+                        }),
+                        ..RecordPatchFields::default()
+                    },
+                    Vec::new(),
+                )
+                .await?;
+                Ok(())
+            }
             WorkOutcome::Done {
                 observed,
                 read,
@@ -498,6 +534,8 @@ impl ExecContext {
         observed: &IdentityObservation,
     ) -> Result<(), StructuredError> {
         let params = match &self.method {
+            InspectionMethod::Delegation(_) => json!(["latest", false]),
+            InspectionMethod::TransactionInspection { hash } => json!([hash]),
             InspectionMethod::DiagnosticRead { query } => query.params(),
             InspectionMethod::RpcRead { params, .. } => params.clone(),
             InspectionMethod::ChainId => json!([]),
@@ -514,6 +552,11 @@ impl ExecContext {
                 json!([{ "to": to.as_str(), "data": data }, "latest"])
             }
         };
+        let rpc_method = if matches!(self.method, InspectionMethod::Delegation(_)) {
+            "eth_getBlockByNumber"
+        } else {
+            self.method.rpc_method()
+        };
         let receipt = self
             .inner
             .store
@@ -526,7 +569,7 @@ impl ExecContext {
                         now_ms(),
                         TraceKind::RpcRequest,
                         json!({
-                            "method": self.method.rpc_method(),
+                            "method": rpc_method,
                             "params": params,
                             "endpoint": self.endpoint_display,
                             "stage": "read",
@@ -585,6 +628,18 @@ async fn run_work(
             expected: expected.to_string(),
         };
     }
+    if let InspectionMethod::TransactionInspection { hash } = method {
+        if let Err(error) = ctx.record_read_start(&observed).await {
+            return WorkOutcome::EngineFailed(error);
+        }
+        return transaction_inspection::run(chain, hash, observed, timeout, ctx).await;
+    }
+    if let InspectionMethod::Delegation(account) = method {
+        if let Err(error) = ctx.record_read_start(&observed).await {
+            return WorkOutcome::EngineFailed(error);
+        }
+        return delegation::run(chain, account, observed, timeout, ctx).await;
+    }
     let read_call = match method {
         InspectionMethod::DiagnosticRead { query } => ReadCall::DiagnosticRead { query: *query },
         InspectionMethod::RpcRead { method, params } => ReadCall::RpcRead {
@@ -600,6 +655,13 @@ async fn run_work(
         }
         InspectionMethod::Balance(address) => ReadCall::Balance(address.clone()),
         InspectionMethod::TransactionCount(address) => ReadCall::TransactionCount(address.clone()),
+        InspectionMethod::Delegation(_) | InspectionMethod::TransactionInspection { .. } => {
+            return WorkOutcome::EngineFailed(error(
+                ErrorCode::Unsupported,
+                "delegation read must use its block-anchored sequence",
+                json!({}),
+            ));
+        }
         InspectionMethod::ContractCall {
             to,
             abi,
@@ -689,6 +751,8 @@ fn read_kind_of(method: &InspectionMethod) -> ReadKind {
         InspectionMethod::ChainId => ReadKind::ChainId,
         InspectionMethod::Balance(_) => ReadKind::Balance,
         InspectionMethod::TransactionCount(_) => ReadKind::TransactionCount,
+        InspectionMethod::Delegation(_) => ReadKind::Delegation,
+        InspectionMethod::TransactionInspection { .. } => ReadKind::TransactionInspection,
         InspectionMethod::ContractCall { .. } => ReadKind::ContractCall,
     }
 }

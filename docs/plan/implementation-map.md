@@ -148,6 +148,59 @@
 
 ---
 
+### 本轮分析与补充收尾（2026-11-28）
+
+- 用户确认后续以合约与链调试为主线：连接、RPC Console、合约读写与诊断证据；批量功能继续维护。用户强调前端体验应谨慎推进，关键点击顺序、上下文切换和字段展示先讨论，避免扩大页面与交互复杂度。
+- 基线复验（含既有未提交 ABI Codec）：Rust 187 passed / 0 failed / 7 ignored，前端 34 文件 / 93 passed；engine fmt/clippy、Tauri check、前端 lint/build、diff --check 通过。7 ignored 中 6 个为父测试调用的崩溃 fixture，真实 RPC 未启用。沙箱本地 socket 限制导致初次 Rust 测试失败，允许回环通信后全量通过；Vitest 沙箱运行无进展，停止后在沙箱外复验通过。生产主 JS 1095.26 kB，仍有大 chunk 提示。
+- 主执行者 Codex 负责接口审查、桌面接线、方向讨论与最终验收；用户授权两名并行执行者。Artifact 执行者补 Native 按 Operation 归属校验、完整性校验、有界分页读取与 IPC；身份执行者补三个现有写入口的显式“忘记签名身份”与异步生命周期检查。禁止用页面卸载自动撤销代替正确的交易执行语义。
+- [x] Managed Artifact：补齐 Rust → Tauri → JS → 任务中心完整证据查看。读取前校验 Operation 归属，完整 hash/大小校验后按字节分页，UTF-8 保持字符边界，二进制显式 hex；单页最多 32 KiB、最多两项并发、10 秒等待上限。页面显式展开、翻页、错误重读，收起/切换上下文后拒绝迟到回复；不开放任意文件路径。Rust 新增 9 项、IPC 3 项、证据组件/任务中心 11 项通过。
+- [x] Session Identity：转账、批量转账、合约写入增加“忘记签名身份”，清空本地签名草稿与确认视图，失败保留身份引用并可重试；卸载不自动清理共享身份。三个准备入口增加同步重复点击保护。前端 13 项、Native 3 项回归通过，覆盖旧计划失效、授权后校验期间忘记使签名前失败且零广播、已提交交易继续 reconcile 且不重广播。已开始签名的交易仍可能提交；本地忘记不代表链上撤销。
+- [ ] EIP-7702：用户新增账户委托验证、撤销等需求，并确认第一版账户自己付 Gas，代付后续再做。验证先按指定网络的当前委托状态、目标及读取证据理解；链上撤销与“忘记签名身份”分别命名和建模。用户已确认接在现有账户查询旁的“账户委托”小面板，保留导航；修改账户或网络时立即清空旧查询结果、使旧撤销确认失效。尚未实现或执行链上操作。
+- 7702 设计约束（依据已读取官方 EIP-7702）：Native 识别完整 delegation indicator，不把普通合约代码判为7702；自付场景必须分别固定外层交易 nonce 与授权 nonce，授权绑定当前 chain ID；冻结授权目标为零地址、无资产转移意图。交易回执与委托清除核验分别留证，因为授权处理先于执行且执行回滚不会撤回已处理的委托变更。支持性错误、余额不足、nonce变化、委托变化和超时均需明确状态，禁止自动重广播。
+- 交互验收场景：查询中改账户/网络不显示旧结果；准备中不能重复产生任务；确认只针对当前固定计划；修改相关草稿后旧确认失效；广播后切页不停止Native生命周期；回到任务中心可核对回执和委托状态。默认只展示账户/网络/委托状态及目标/读取区块/费用，协议原文与细节按需展开。
+- M06 仍 READY。上述 CLI 检查不代表 CI 已接 Rust，也不替代 Windows/Linux packaged IPC、恢复与 a11y 核验；macOS 仍缺本轮 build-only 证据。
+- 尚未完成的工作：CI/verify:ci 只有前端检查；前端仍为 JS/JSX，strict TypeScript 尚未落实；既有架构目标中的可恢复 Chain Session、复用 Contract Target、任意方法 RPC Console、全局 Safety Policy、自定义网络身份接入仍需切片。当前 RpcReadMethod 是白名单，替换 RPC URL 仍沿用内置网络身份；这些不应被“页面已迁移”掩盖。
+- 用户要求本轮在获得可运行版本后停止，由用户检查改动。收口范围为完整证据查看、签名身份忘记入口及对应交互回归；7702、CI 与导航/版式扩展留待下一轮，不继续派发实现。
+- 集成验收：Rust 全量 199 passed / 0 failed / 7 ignored；前端完整 38 文件 / 113 passed。engine/Tauri fmt、engine clippy(all-targets/all-features -D warnings)、前端 lint、Vite 生产构建、diff --check 通过；主 JS 1101.90 kB，仍有既有 chunk-size 提示。`cargo build --manifest-path src-tauri/Cargo.toml --offline --locked --features custom-protocol` 通过，生成包含当前前端资源的 `src-tauri/target/debug/blockchainkit` 本机桌面调试版，尚未做 GUI 人工点击核验。前端全仓扫描命令两次在 180/300 秒达到时限无结论，改用 `--dir src --maxWorkers=2` 后完整覆盖已核实的全部 38 个前端测试文件，102.33 秒通过；没有删减测试。原始日志在 `/tmp/blockchainkit-integrated-*`，其中全量前端结果为 `frontend-src.log`，桌面构建为 `desktop-build.log`。
+- 最后已验证位置：两项补齐完成集成验收，本机桌面调试版已生成，两个执行者均停止编辑。下一精确动作：等待用户试用当前版本，依据具体页面和点击顺序反馈再调整；本轮不推进 7702 实现。
+
+### 7702 Native 能力与前端收敛（2026-11-28，继续授权）
+
+- 用户已启动上一版本并反馈问题不大，授权后端与前端并行推进：Codex 及两名执行者负责后端功能；前端外援完成分析后，用户进一步授权依据报告收敛共享框架与工具交互。
+- 主执行者负责生命周期、双 nonce 原子占用、schema/IPC 接线与最终验收；读取执行者负责固定区块的委托识别与证据；写入执行者负责自付 Gas 撤销的协议校验、type-4 签名、RPC 后态核对。保留所有既有未提交改动，不做 Git 写操作，不访问真实链或发送交易。
+- 前端新增授权：依据外援分析收敛共享框架。先处理会话控件折叠、统一复制/状态、文案降噪，再去除重复标题与入口、连接任务编号。保持账户/网络切换立即清空、显式广播及已有导航。首页移除静态口号；因缺少全局签名身份查询，不虚构会话状态卡。
+- [x] 委托查询：复用持久化 Finite Operation，精确识别 23 字节 `ef0100 + address`；空代码、委托、其他代码分别返回，带账户、区块 number/hash 及 RPC 证据，检查重组、取消/超时和凭据回显（包括解码后的派生值）。
+- [x] 委托撤销：独立单笔意图，账户必须为付款签名身份；绑定非零 chain ID，零目标授权，外层 nonce N / 授权 nonce N+1，准备只读，确认后重新核对 pending nonce/委托并签名，至多广播一次；不接入批量或代付。固定 46000 intrinsic gas，仅声明协议基础 Gas，不声称完成 type-4 模拟或目标链支持探测。
+- [x] 核对结果：交易执行回执和指定回执区块的委托后态分别保留；执行回滚但账户代码已清空时，仍分别展示执行失败与委托清除。读取后态失败保留部分回执和待核对状态，允许显式再次核对；同一操作并发核对被拒绝。结果不宣称目标安全或交易级因果证明。
+- [x] Storage/IPC：schema 12 将连续两个 nonce claim 与广播意图原子提交，冲突/越界整体回滚，11→12 迁移保留既有记录、证据和 nonce。IPC 12 声明 `evm-delegation` / `evm-delegation-revocation`；旧交易计划省略可选 revocation 字段，保持既有 digest 和结果结构。
+- 前端接口交接：`startDelegationInspection({ endpoint, expectedNetwork, address, requestId, ... })` 复用账户查询；`prepareDelegationRevocation({ account, expectedDelegate, ...request }, options)` 只返回待确认计划，仍通过既有显式 execute/reconcile 流程执行。查询结果使用 `result.delegation`，核对结果使用 `result.revocation`，其中 `execution_success`、`delegation`、`verification_error` 独立展示；大整数保持十进制字符串。可对照 `fixtures/ipc/delegation-*.json`。
+- 已知保守边界：双 nonce claim 不自动释放。若节点跳过授权而只消耗外层 N，本地 N+1 仍保留占用，后续使用可能返回 NonceConflict；本轮没有加入释放/重试流程。
+- [x] 共享前端：签名身份和连接凭据在就绪时折叠为状态行，统一复制反馈、Segmented 和短状态标签；裁剪重复说明，数据语义移入技术详情，表单错误不再重复 toast/界面日志。更换身份立即使计划失效，取消不恢复；账户/网络变化清空结果；准备/确认有同步防重复点击保护，Enter 不触发广播。
+- [x] 壳层与任务：Topbar 保留唯一页标题，侧栏只做导航；默认网络使用快速切换浮层，完整设置独立入口。任务编号可直达持久化任务及对应记录，处理迟到查询与 sequence 顺序；移除取自旧界面日志的误导性红点。首页移除静态安全口号与重复抽屉入口，不虚构缺少权威 API 的全局身份卡。
+- [ ] 后续小切片：将账户旁的 7702 查询/撤销专用面板接入上述 Native 接口；CSV 导入、交易历史紧凑筛选栏、全量 i18n 旧文案整理及真正的全局会话概览尚未实现。本轮先交付共享框架与后端能力，保留现有导航。
+- 集成验收：Rust 全量 234 passed / 0 failed / 7 ignored（6 个崩溃子进程 fixture 由父测试执行，1 个真实 RPC 测试未启用）。前端完整 40 文件 / 120 passed；追加确认防重与撤销结果分开展示后，相关 5 文件 / 26 passed；最后签名控件文案调整后，2 文件 / 12 passed。engine/Tauri fmt、engine clippy(all-targets/all-features -D warnings)、前端 lint、diff --check 通过。
+- 最后两份前端测试的 fork worker 曾两次启动超时，未执行到测试；Vite 编译完成后，保持同一测试与断言、改用 `--maxWorkers=1 --pool=threads`，14.88 秒通过。未修改超时门槛、删除测试或放宽断言。
+- 最终 Vite 生产构建通过，主 JS 1091.30 kB，保留既有大 chunk 提示。浏览器使用合成 IPC 验收：1440px/900px 无页面横向溢出；普通页唯一标题；已绑定凭据隐藏输入；签名就绪为单行、隐藏私钥输入，更换后取消不恢复确认；默认 EVM/Solana 快捷切换可打开。只调用合成 import/prepare，未访问真实链或发送交易。临时浏览器和预览服务已关闭。
+- 桌面 `custom-protocol` 调试构建通过；最终前端生成后的增量构建也已通过，`src-tauri/target/debug/blockchainkit` 已包含最后的内嵌资源。验收日志：`/tmp/blockchainkit-final-rust.log`、`/tmp/blockchainkit-ui-tests-final.log`、`/tmp/blockchainkit-ui-targeted.log`、`/tmp/blockchainkit-ui-signer-threads.log`、`/tmp/blockchainkit-final-vite.log`、`/tmp/blockchainkit-final-desktop-assets.log`，浏览器记录为 `/tmp/blockchainkit-ui-{visual,interactions}-final.log`。
+- 本轮停止点：两个后端执行者均已冻结代码，主执行者已完成集成验收并生成可运行版本，等待用户检查前端体验；不继续扩展面板或调整导航。
+- M06 仍 READY。当前能力离线验收不替代 packaged/跨平台质量门槛；完成后向前端外援提供已有文档中的接口与状态约定。
+
+### 前端审查收尾（2026-11-28）
+
+- A 类修补完成：首页欢迎标题降为 h2，只保留 Topbar 的 h1；修正文案空格并清理日常计划/批次文案中的“固定”；批量结果的签名地址、接收地址、交易哈希统一可复制完整值。
+- B 类收尾完成：移除无写入方的界面日志 Tab、TaskLogContext、Provider、旧测试 mock 和对应死文案；任务中心直接展示持久化任务。RPC 检测与账户查询分开管理取消、忙碌与错误状态，修改账户只清空账户结果，切换链/RPC 同时使检测失效；旧请求仍不得回填。
+- 网络浮层选择 EVM/Solana 后自动关闭，底部“配置自定义 RPC”关闭浮层并打开完整设置。移除 package.json 与 lock 根节点的 @ant-design/icons 直接依赖；AntD 仍间接依赖它，因此没有从锁文件中删除实际传递依赖条目。
+- 验收：前端 40 文件 / 126 项全部通过（新增 4 项账户/RPC 生命周期回归），lint、diff --check、Vite 构建通过；主 JS 1089.26 kB，既有 chunk-size 提示保留。真实浏览器使用合成 IPC 验证唯一 h1、两种网络选择后关闭、配置入口、地址编辑保留检测结果、无空日志 Tab 和批量完整值复制，0 console/page error；测试脚本等待浮层动画结束再点击，不修改应用行为。桌面 custom-protocol 增量构建通过，`src-tauri/target/debug/blockchainkit` 已更新。本轮未修改 Rust，也未执行真实链操作。
+- 日志：`/tmp/blockchainkit-review-{tests,lint,vite,desktop}.log`、`/tmp/blockchainkit-review-browser-result.log`。继续保持可运行版本供用户检查，未扩展到新的工具功能。
+
+### Codec Scratchpad 扩展（2026-10-07）
+
+> 2026-10-07 用户授权的 Codec Scratchpad 扩展：新增「批量与工具 → ABI 编解码」独立页面与首页入口，支持 Cast 风格签名、手动参数行新增/删除/排序、calldata/纯参数/返回值三种格式，以及 Encode ↔ Decode 编辑转换。Rust / Alloy 负责解析、类型校验、selector 核对与编解码；React 只维护草稿和展示，输入变更清除旧结果并拒绝迟到回复。参数整数保持精确字符串，嵌套 tuple/数组和转义字符串可往返；本地工具不联网、不签名、不创建 Operation。新增能力通过 IPC v11 的 `evm-abi-codec` capability 显式声明，不改变已有 DTO 或数据库语法。
+>
+> 验证：Rust 全量 187 passed / 0 failed / 7 ignored（crash fixtures 由父测试执行，live RPC 未启用）、fmt、clippy(all-targets/all-features -D warnings)、Tauri check --offline --locked 和前端 lint 通过；页面交互 5 项及初版 IPC 边界 2 项通过。能力检查追加测试和 App 导航测试扩展后的完整前端回归、生产构建仍待执行确认：扩展权限自动审核多次返回 `The automatic permission approval review did not finish before its deadline`；沙箱内执行长时间无进展后停止。沙箱 Rust RPC 测试曾因本地 socket 的 `Operation not permitted` 失败，扩展权限下已全量通过。未执行 packaged GUI/平台核验，M06 状态不变。
+
+---
+
 # 历史阶段图（SUPERSEDED，2026-10-06）
 
 状态：`SUPERSEDED`
@@ -300,3 +353,72 @@ Status: `BLOCKED`
 ### 目标
 
 移除被替代的 Legacy 代码和临时迁移开关，完成数据恢复演练、Windows/Linux packaged runtime 核验及 macOS Build-Only 检查。
+
+
+### 链数据、Base64 与桌面体验（2026-11-28）
+
+- 用户确认滚动阻滞涉及桌面多个页面；交易池首版先观察新增哈希，按需查明细。新增通用 Base64 解码；Cast 可视化需另行商讨，本轮不实现。
+- 滚动诊断：使用本机 GTK/WebKit 4.1、1000×600 窗口与生产资源，固定 300 帧往返滚动。原页面 P95 39–42 ms、React 提交 0；移除 blur/sticky/自定义滚动条或强制主区域合成均未改善。仅取消滚动区卡片阴影后，两次对照 P95 17 ms。正式只移除 Dashboard 卡片及共享 FormPanel/ResultPanel 的 shadow-sm，保留边框、布局与交互；最终生产资源无样式注入复测 P95 17 ms、299 帧无 >33 ms。此证据针对本机 WebKit 程序化滚动，仍需用户触控板/鼠标实感复核，不推论所有平台或页面瓶颈相同。
+- 主题：启动恢复界面偏好并同步 Tauri 应用/窗口明暗主题；快速切换序列化为最终选择，同步失败在主题按钮就地提示。保留系统装饰，Linux/macOS 应用级颜色由桌面主题决定，不能保证标题栏与网页色值完全相同；窗口初建至交互层启动之间仍可能短暂呈现系统偏好。
+- Base64：新增现有工具导航入口，Rust 本地严格标准字母表解码，允许 ASCII 空白，要求必要补位与合法尾部位；原始输入 96 KiB、输出 64 KiB。有 UTF-8 文本或二进制 hex 两种展示及统一复制，不联网、不记 Operation；输入变化清空旧结果并拒绝迟到回复。
+- 链数据沿用双栏框架，以“网络 / 交易 / 交易池”切换。交易查询复用 Finite Operation，保留 tx/receipt 原始证据与一致性校验；未找到、待打包、已入块区分，回执成功/失败/未知独立展示，整数保留十进制字符串。
+- 交易池使用 HTTP eth_newPendingTransactionFilter / eth_getFilterChanges / eth_uninstallFilter，仅代表当前节点新增可见哈希，不是全网完整交易池。默认 60 秒 / 200 条 / 3 秒轮询，Native 上限 1 小时 / 1000 条 / 1–30 秒间隔，响应最多 4096 个哈希、checkpoint 256 KiB；显式启动、停止、预算结束，去重后分页展示。创建 filter 前及每轮读取前核验网络，变化后保留已提交哈希并停止。节点不支持明确失败，不静默切换协议；释放未确认保留 cleanup_error 与 filter_cleanup=uncertain。
+- 监听退出页面后仍按预算运行；重启休眠，继续创建关联 Operation/新 filter，继承已记录哈希和剩余预算并显示间隔。filter handle 不作为恢复状态保存。链数据页可从某条哈希跳转交易查询后返回停止；任务中心支持 typed snapshot、停止/继续和历史交易结果。切链/改 RPC/编辑哈希清空相关旧结果，订阅与迟到回复按视图生命周期隔离，sequence 拒绝旧状态。
+- IPC/schema 13：新增 evm-transaction-inspection、evm-pending-transactions、local-base64-decode；12→13 迁移测试覆盖记录、Trace、Artifact、request claim 与 7702 双 nonce ownership 保留。
+- 定向验收：新能力 Rust 定向 23 项、Base64 4 项、UI 24 项通过；生产浏览器合成 IPC 已验证监听→明细→返回→停止、任务中心恢复、Base64 解码/复制/错误与主题两个同步调用，1440/900px 无横向溢出、0 console/page error。全量回归与桌面构建结论见下文。未连接真实链、未使用真实秘密或广播交易。
+
+- 集成阶段：Rust 全量 255 passed / 0 failed / 8 ignored；随后追加逐轮网络核验及中途切网测试，pending 定向 13 passed / 0 failed / 1 ignored（崩溃 fixture 由父测试执行）。engine/Tauri fmt、engine clippy(workspace/all-targets/all-features -D warnings)、前端 lint 与 diff --check 通过。Vite build 通过，主 JS 1121.89 kB，保留原有 chunk-size/Browserslist 提示；最终 custom-protocol 桌面调试构建通过，内嵌当前前端资源。前端全量在两 worker 的两次运行中停留于启动无测试结果，确认 worker 等待文件 I/O 后停止；构建结束改用一 worker，保留全部 47 个测试文件与原断言复验。
+
+- 最终前端完整 47 文件 / 167 passed（单 worker、119.37 秒）；无删减测试。当前所有必需检查均通过，两个执行者已冻结，停止在可运行版本供用户检查。`src-tauri/target/debug/blockchainkit` 为本机最新桌面调试版；未宣称 Windows/macOS packaged 验证，也未做真实 RPC 兼容性或鼠标/触控板人工验收。临时 9762 preview 与 9232 测试浏览器已关闭。
+- 证据日志：`/tmp/blockchainkit-chain-all-rust.log`、`/tmp/blockchainkit-chain-pending-final.log`、`/tmp/blockchainkit-chain-clippy.log`、`/tmp/blockchainkit-chain-all-ui-serial.log`、`/tmp/blockchainkit-chain-lint-final.log`、`/tmp/blockchainkit-chain-vite.log`、`/tmp/blockchainkit-chain-desktop.log`、`/tmp/blockchainkit-chain-browser-result.log`。WebKit 最终滚动对照 `/tmp/blockchainkit-scroll-final-built.log`；前两次完整前端运行原始日志保留为 `blockchainkit-chain-all-ui.log` 与 `blockchainkit-chain-all-ui-retry.log`。
+
+
+### 前端性能与工具生命周期底座（2026-11-28）
+
+- 目标保留 OKLCH 亮暗主题、AntD 控件、6px 控件圆角与清晰聚焦反馈；收敛为 44px Topbar、16px 卡片内边距和双栏间距，去掉滚动卡片阴影、背景模糊、页面位移动画及控件冗余动效。浮层使用边框；滚动条仅覆盖滚动面，颜色为静态主题变量。
+- `ToolLayout` 统一 `form/result/toolbar`，按主工作区宽度 56rem 切换双栏独立滚动，窄屏保留单列自然滚动。不使用 sticky 或强制合成层，不引入会裁切控件的 paint containment；DataList 保留有实际局部宽度语义的容器查询。Tauri 默认 1200×760，最小 900×540。
+- 工具路由及抽屉按需加载；已访问工具/子标签页保留挂载，仅持久化合法工具 ID 偏好。ToolActivityProvider/useToolActive 组合父页与子页可见性；非活跃页停止观察订阅和等待，拒绝旧回复，清空私钥/凭据/待校验 RPC URL 草稿，未执行确认失效。重新显示按原 Operation ID 读取状态，不自动重执行，不因页面隐藏取消已授权 Native 操作。
+- 技术详情在展开且页面活跃时才挂载子树，原始 JSON 使用函数 children 延迟序列化；大表保留现有分页。凭据去掉 5 秒轮询，采用初次显示/窗口聚焦/绑定或忘记后事件失效通知，通知只含连接标识，无秘密和权威状态。
+- 验收先红后绿覆盖页面草稿保留、懒详情、凭据跨实例同步、隐藏秘密清理、迟到响应、交易恢复与广播确认失效。浏览器独立滚动检查抓到 ABI 顶部工具栏导致高度不定，已通过统一 toolbar 插槽修复；审查修复设置抽屉关闭焦点恢复，保持 Drawer 正常关闭生命周期及内容销毁。
+- 测量口径：rAF 帧间隔受显示刷新周期约束，约 17ms 不等于 JavaScript 或绘制占用 17ms；不以“降到 8ms”作为本机 60Hz 的验收目标。加载资源大小、真实滚动溢出、丢帧和后台 IPC 分别验证，不承诺全场景零 CPU 或瞬时加载。
+
+- 后续独立阶段（用户确认）：维持 React + Tauri 技术路线，优先评估底层正式版本升级及 React 新特性。先核对 React/AntD/Tauri/WebKit 兼容性，再以本轮同一组生产页面和合成数据作版本前后对照；分别记录冷启动、切页、滚动、长结果、内存和隐藏页 IPC。版本升级与新特性启用分开测量，收益不足不扩大改造。本轮不混入依赖升级，Slint 全面迁移不作为当前方向。
+
+- 最终验收：前端 50 文件 / 201 测试全部通过；全站 ESLint 0 error / 0 warning、diff --check、Vite 生产构建与 Tauri custom-protocol 桌面调试构建通过。保留 Browserslist 数据陈旧与 Vite 插件耗时提示，无 chunk-size 超限提示。桌面程序于 2026-11-28 22:58:51（Asia/Shanghai）重建，内嵌本轮资源。
+- 生产首页实际加载 JS 从 1,121,895 bytes 降到 495,441 bytes（约 56%），工具/设置/任务中心文件首屏未请求；并非整个应用总包缩小到此值。首屏入口 gzip 167.62 kB，CSS 29.46 kB；未强制手动拆 vendor。
+- 合成 IPC 浏览器：1200×760 双栏、1000×600/900×600/650×600 单列，无全页横向溢出；左右独立滚动、ToolTabs 高度、Base64 结果保留/详情点击展开、隐藏 pending 5.5 秒无查询、返回按原记录刷新不重启/取消、签名和凭据草稿清理、抽屉恢复焦点均通过，0 console/page error，亮暗截图已检查。
+- 本机 GTK/WebKit 最终生产资源：总览程序化滚动 299 帧间隔，P95 17ms、最大 19ms、无 >33.4ms、React commits 0；另以实际 CSS 视口 1200×760 测 ABI 右栏长文本，滚动范围 3088px、左栏 scrollTop 保持 0，P95 17ms、最大 22ms、无 >33.4ms、React commits 0。本机缩放下 Gtk 请求尺寸与 CSS 视口不同，宽屏测试以实际视口为准；不把没有滚动的采样算作通过。仍未替代用户真实鼠标/触控板与各平台 packaged runtime 验收。
+- 版本对照基线：React/React DOM 18.3.1、AntD 6.4.3、Tauri API 2.11.1、CLI 2.9.4、Rust tauri 2.11.5、wry 0.55.1、Vite 8.0.14（本机安装/锁定版本，不代表最新正式版）。
+- 日志：`/tmp/blockchainkit-architecture-all-ui.log`、`/tmp/blockchainkit-architecture-lint-final.log`、`/tmp/blockchainkit-architecture-vite-final.log`、`/tmp/blockchainkit-architecture-browser.log`、`/tmp/blockchainkit-architecture-scroll.log`、`/tmp/blockchainkit-architecture-scroll-wide.log`、`/tmp/blockchainkit-architecture-desktop.log`。临时浏览器脚本与性能脚本保留于 /tmp，不进入生产包。
+
+
+### Tauri 与 React 分阶段版本对照（2026-11-28）
+
+- 用户确认先 Tauri、后 React，继续保持 React + Tauri；最多两名执行者。系统、驱动、SSH 和远程部署不在本轮范围；额外风险操作由用户执行。基线 manifest/lock、dist 和可运行桌面程序保存在 `/tmp/blockchainkit-version-comparison/baseline`，保留此前全部工作区改动，无 Git 写操作。
+- Tauri 官方发布聚合曾停留于 2.12；GitHub 正式 release 确认 2.13.0 于 2026-11-28 13:31:09 UTC 发布（非 prerelease）。采用 Rust/API/CLI 2.13.0，tauri-build/macros/codegen 2.8.0、runtime/runtime-wry 2.13.0、wry 0.58.2、tao 0.38.0；明确最低 Rust 1.92，本机 1.96 满足。
+- 锁审计：npm 仅 Tauri/API/CLI 平台包与根元信息变化；Cargo 移除 115、新增 100 个版本条目，均在 Tauri/build 闭包内。Engine 原有直接依赖及 408 个可达包版本保留；新增 const-oid 来自 codegen→sha2→digest 的共享 feature。系统 GTK3/WebKitGTK 4.1 未升级；WebKitGTK 实际仍为 2.52.6。Rust 绑定包升级不代表替换系统渲染引擎。GLib/GIO 2.70、GTK3 3.24、WebKitGTK 2.40 最低要求未新增提高，既有 Ubuntu 22.04 CI 无需仅因此变更。
+- Tauri-only 验收：Vite 生产构建、ESLint、Tauri custom-protocol debug build、Tauri clippy all-targets/all-features -D warnings、fmt 通过；前端 Native 边界 17 文件 / 50 测试通过。隔离 XDG 数据目录的真实桌面握手 protocol 13、本地 Base64、空记录查询及原生应用/窗口主题 IPC 通过；未使用真实链或秘密。
+- 同一合成 IPC 浏览器验证宽窄布局、双栏独立滚动、隐藏 pending 无 IPC、返回原任务、不取消/重执行、签名与凭据草稿清空、抽屉关闭恢复焦点，0 console/page error。滚动断言允许不足 1 CSS px 的设备像素取整，仍要求右栏实际位移、左栏严格为 0。
+- Tauri-only 首屏 JS 495,441→496,067 bytes；系统 WebKit 宽栏滚动基线/升级均 P95 17ms，均无 >33.4ms、0 React commit。当前桌面显示区域限制使两轮相同 CSS viewport 为 1200×659，不能混同此前 1200×760 的结果；滚动距离均 3189px。尚无框架升级导致滚动提速的证据。重复加载/切页/GC 后 JS 堆对照是生产 Chromium + 合成 IPC，本地 HTTP 禁缓存，浏览器进程和 OS 缓存保持暖态，不是操作系统冷启动或整个应用 RSS。
+- React 最新版核验：沙箱 registry 查询 EPERM，网页工具未提供可核验内容；用户亲自从官方 registry 查询 react/react-dom dist-tags，两者 latest 均 19.3.1。以用户提供的结果确定精确升级目标，待安装与整体验收。AntD6.4.3、RTL16.3.2、lucide0.468 的本地 peer 范围兼容19；不自动引入 Activity/Compiler。
+- Activity 暂不采用：隐藏时停止 Effect 但保留 state，与当前 inactive Effect 主体清秘密、失效确认、标记返回刷新存在语义冲突。保留 ToolActivityProvider/useToolActive；新特性应在纯版本对照之后，以独立可观察回归测试证明收益。
+- 证据目录 `/tmp/blockchainkit-version-comparison`：`tauri-vite.log`、`tauri-native-build.log`、`tauri-clippy.log`、`tauri-native-ui-tests.log`、`tauri-native.json`、`tauri-interactions.log`、`*-scroll-wide.log`、`*-measure.json`。测量脚本不进入生产源码。
+
+- React 依赖安装完成：React/React DOM 精确 19.3.1、scheduler 0.28.0。npm 曾顺带更新 AntD 间接依赖，已按 Tauri 完成时的锁文件收敛；最终只保留上述三个包及 loose-envify 从生产依赖退出后的 dev 元信息变化。所有已安装非可选包与 lock 一致，React peer 无冲突，`npm ls` 无 problems。版本-only 测试、生产资源对照与新 API 回归分别验收。
+- 用户授权存储调整：`/tmp` 清理 70 个已识别的旧 Go 测试/发布可执行文件，按 inode 去重约释放 2.0 GiB；保留源码、日志、profile、补丁及本轮版本快照。清理明细 `/tmp/blockchainkit-old-build-cleaned.json`。Cargo/Rustup 原本已指向 `/data/devtools/dev/cargo` 和 `/data/devtools/dev/rustup`，无需迁移下载缓存或工具链。
+- 全局 `/data/devtools/dev/cargo/config.toml` 新增 `build.build-dir = "/data/devtools/.rust-storage/build-cache/{workspace-path-hash}"`，与 `.go-storage` 并列；构建子进程的默认 TMPDIR 指向 `.rust-storage/build-tmp`，调用方显式 TMPDIR 优先。使用本机 Cargo 1.96 自带官方文档核对模板支持，并以无依赖临时程序实际 build/run 验证，最终输出仍是项目原有 target 路径。配置本身不会搬移旧缓存；普通项目后续构建填充新位置，本仓库采用下述 Tauri 兼容例外。
+- Tauri 兼容例外：审查 tauri-build 2.8.0 发现其仍从 OUT_DIR 推算 bundle resource/sidecar/platform helper 目的目录。新增项目 `.cargo/config.toml` 使用 `{workspace-root}/target` 保持中间与最终产物同目录；本项目已在大盘上，继续复用现有缓存。全局分离配置对其他项目生效，本项目 metadata 再次核验 build_directory=target_directory。若使用显式 `--target-dir`/CARGO_TARGET_DIR，需要同步覆盖 build-dir，使两者一致；不把该例外宣称为 Tauri 已完整支持分离缓存。
+- React 版本-only 单 worker 验收：原有 50 文件 / 201 测试通过，新增 useOperationRefresh 的两项 Suspense 回归按预期失败（成功/错误分支均收到未提交的 draft 回调）。原命令 --dir src 下 exclude 路径未排除该文件，故完整日志为 50 passed + 1 failed、201 passed + 2 expected failures；这不是宣称全套已绿。证据 `react-version-tests-src.log`，保留为新 API 修复前红灯；首次不限定 src 的运行未出结果后已停止。
+- React 纯版本资源对照：首屏 JS 575,244 bytes（Tauri-only 496,067），entry gzip 190.42 kB，重新出现 500 kB chunk 提示，未通过提高阈值掩盖。7 次暖进程、禁 HTTP 缓存中位 ready 169.2ms，首次 ABI/Base64/链数据 326.7/306.6/307.4ms，复访 10.3/8.0ms，GC 后 JS heap 5,116,960 bytes。合成 IPC 交互全部通过；WebKit 相同 1200×659 宽栏实际滚动 P95 17ms、最大 19ms、0 超过 33.4ms、0 React commit。不能宣称单纯升级提速。
+- 纯版本采样定位到新回退：每次首次路由都挂载新的 Suspense fallback，React19 retry 提交存在 300ms 节流。本地生产源码及独立资源时序共同支持：工具 JS 已在点击后 9.8–27.3ms 内完成，而 UI 稳定等到约 300ms。需要单独调整导航边界后复测，不放行该体验回退。证据 `react-measure.json`、`react-lazy-diagnostic-measure.json`、`react-interactions.log`、`react-scroll-wide.log`。
+- 新 API 独立验证：useOperationRefresh 使用 useEffectEvent，只读取最新已提交回调；保留 active/id 依赖、隐藏标记、AbortController 和迟到结果防护。Suspense 未提交回调回归由红转绿，完整 51 文件 / 203 测试通过（`react-effect-event-tests.log`）。此改动提升并发语义正确性，不作为滚动提速证据。
+- React19 导航兼容实现：main 使用稳定共享 Suspense，导航采用 transition；新模块加载期间旧页面保持已提交可见状态，实际切换后沿用 active=false 清秘密/停观察。ToolPage 与抽屉仅在成功提交后的 effect 标记 visited，放弃的 A 不会作为悬挂隐藏页阻塞 B。恢复上次工具时先提交普通 loading primary，再 transition 加载，无 dashboard 闪现；抽屉保持独立稳定边界，打开 transition、关闭即时。已访问工具不再自行抛出数据 Suspense，未来此类数据等待须由工具局部边界承接，约定已补入 code-constraints。
+- 壳层定向 2 文件 / 8 项通过，覆盖真实 deferred React.lazy、旧页等待期间仍活跃、新页提交后秘密清空/订阅停止、草稿保留不重挂、快速 A→B、放弃的冷启动目标、两个抽屉首次打开取消后不重开及后续任务选择。另一执行者完成只读交叉复核；实际消除 300ms 等待须由生产采样确认，不能由 act 环境单测推定。
+- 最终集成发现并继续处理两项 DOM commit→passive effect 间歇竞态：ArtifactViewer 首次初始化可能使已点击的证据请求失效；Pending 测试在新记录 DOM 可见后立刻访问尚未注册的 watcher。原样定向复测两文件 19/19 通过，不能据此忽略完整运行中的失败；需确定性 commit 边界回归证明并修复。另调整 App 的集成断言为等待目标页标题随 transition 提交，未删减功能断言。
+- 提交时序回归已确定性复现两处缺陷（`commit-race-red.log`，2 项失败）：证据按钮在 DOM 提交后、passive 初始化前点击会被重置；继续监听创建新记录后、旧订阅清理前的错误会污染新记录。ArtifactViewer 的小型失效/重置移到 layout effect，IPC 仍只由显式点击发起；Pending 在 snapshot/error 回调入口核对最新记录 ID，订阅注册仍保留 passive effect。修复后 5 文件 / 34 项通过（`commit-race-green.log`）；Pending 两项原测试等待公开订阅 API 注册后再注入回调，末次 11/11 通过。没有用延时、移除断言或迁移 IPC 到绘制前来规避问题。
+- React 适配后完整验证（2026-11-29）：52 文件 / 211 测试全部通过（单 worker，114.62 秒，`final-ui-verified.log`）；ESLint 通过（`final-lint-verified.log`），Vite 生产构建通过（`final-vite.log`）。保留 Browserslist 数据陈旧及入口超过 500 kB 提示。生产资源、manifest/lock 已保存为 `react-compatible` 快照，性能采样在测试/构建结束后独立执行。
+- 最终生产对照采用同机同存储的 7 次采样中位数，旧版复采用于检查时段漂移：ready 124.1→161.8ms，首屏 JS 495,441→575,739 bytes，GC 后 JS heap 4,878,596→5,365,980 bytes。首次 ABI/Base64/链数据为 92.5/19.2/41.1→96.9/24.5/47.9ms；复访 ABI/Base64 为 7.4/8.5→13.7/8.5ms。React19 纯版本的约 300ms 首次导航回退已消除，但首屏就绪约 +30%、JS 约 +16%、堆约 +10%，不能宣称升级本身提速。ready 不是 FCP，JS 堆不是进程 RSS；不是 OS 冷启动测量。证据 `baseline-repeat-measure.json`、`react-compatible-measure.json`。
+- 恢复上次 ABI / 首次设置抽屉 / 首次任务抽屉：纯版本补采 476.5/381.1/371.3ms，兼容版 245.5/109.5/108.1ms；无 dashboard 闪现，0 console error。原纯版本采样 457/376.9/371.4ms 也保留；曾有只读文件检索可能与诊断阶段相邻，补采独立完成，没有删除较慢结果。证据 `react-compatible-restore-drawers.json` 及对应纯版本文件。
+- 最终合成 IPC 交互验收通过：宽窄布局、独立滚动、隐藏页停止观察、返回原任务、草稿保留、秘密清空与抽屉焦点恢复，0 console/page error；亮暗截图已检查。WebKit 宽栏实际滚动 299 帧，P95 17ms、最大 22ms、无 >33.4ms、0 React commit、左栏不动；本次实际 CSS viewport 1200×760，与纯版本阶段 1200×659 不同，只判定各自滚动验收通过，不作严格等尺寸性能归因。证据 `react-compatible-interactions.log`、`react-compatible-scroll-wide.log`、`react-compatible-light.png` / `react-compatible-dark.png`。
+- 最终 Tauri custom-protocol 桌面调试构建通过（离线、锁定依赖，`final-native-build.log`），2026-11-29 00:32:09（Asia/Shanghai）生成 `src-tauri/target/debug/blockchainkit`，内嵌本轮 React19 适配资源。隔离 XDG 目录的真实桌面验收通过：protocol 13、Native 本地 Base64、真实懒加载 Base64 页面输入→点击解码→显示 Hello、执行前后 Operation 数均为 0、原生应用/窗口主题同步。证据 `final-native-runtime.log`、`react-compatible-native.json`。未使用真实 RPC/秘密或广播交易，未替代 Windows/macOS packaged runtime 及用户真实鼠标/触控板验收。
+- 阶段结论：保留 Tauri 2.13.0 + React/React DOM 19.3.1，以及有回归证明的 useEffectEvent 和导航兼容改动；不启用 Activity/Compiler，不把升级包装为性能提升。后续工具继续复用 ToolLayout 与 active 生命周期协议。临时 9762/9763 服务器、指定隔离 profile 的 9232 Chrome 和最终原生验收进程/9234 inspector 均已关闭；四阶段资源与日志保留，用户 9754 服务未操作。

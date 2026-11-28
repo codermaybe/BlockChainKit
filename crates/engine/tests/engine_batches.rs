@@ -69,6 +69,7 @@ impl TransactionPort for Transactions {
             fees: TransactionFees::Legacy {
                 gas_price: "2".into(),
             },
+            revocation: None,
         })
     }
     async fn validate_batch(

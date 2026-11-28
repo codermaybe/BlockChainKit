@@ -1,0 +1,29 @@
+{
+  "endpoint": "https://rpc.example/__bk_session_credential__",
+  "intent_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "intent": {
+    "kind": "revoke_delegation",
+    "account": "0x1111111111111111111111111111111111111111",
+    "expected_delegate": "0x2222222222222222222222222222222222222222"
+  },
+  "transaction": {
+    "chain_id": "1",
+    "from": "0x1111111111111111111111111111111111111111",
+    "to": "0x1111111111111111111111111111111111111111",
+    "value": "0",
+    "input": "0x",
+    "nonce": "9007199254740993",
+    "gas_limit": "46000",
+    "fees": {
+      "kind": "eip1559",
+      "max_fee_per_gas": "3000000000",
+      "max_priority_fee_per_gas": "1000000000"
+    },
+    "revocation": {
+      "previous_delegate": "0x2222222222222222222222222222222222222222",
+      "authorization_nonce": "9007199254740994",
+      "gas_basis": "eip7702_intrinsic_only"
+    }
+  },
+  "valid_until_ms": 2000
+}

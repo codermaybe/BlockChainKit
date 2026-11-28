@@ -1,21 +1,157 @@
-import React from "react";
-import {act,fireEvent,render,screen} from "@testing-library/react";
-import {beforeEach,expect,it,vi} from "vitest";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, expect, it, vi } from "vitest";
+import { I18nProvider } from "../../../../lib/i18n.jsx";
+import {
+  cancelOperation, getOperation, getPendingTransactions, resumePendingTransactions, startEvmDiagnostics,
+  startPendingTransactions, startTransactionInspection, waitForOperation, watchPendingTransactions,
+} from "../../../../native/client.js";
 import EthereumBasicData from "./EthereumBasicData.jsx";
-import {startEvmDiagnostics} from "../../../../native/client.js";
+
 let chain;
-vi.mock("../../../../hooks/useChainRpc.js",()=>({useChainRpc:()=>chain}));
-vi.mock("../../../../lib/i18n.jsx",()=>({useI18n:()=>({locale:"zh"})}));
-vi.mock("../../../../native/client.js",()=>({startEvmDiagnostics:vi.fn()}));
-vi.mock("../../../shared/ChainRpcSelector.jsx",()=>({default:()=>null}));
-vi.mock("../../../shared/ReadBatchOperationPanel.jsx",()=>({default:({batch})=><span>#{batch.operation.id}</span>}));
-vi.mock("antd",()=>({Card:({children})=><div>{children}</div>,Space:({children})=><div>{children}</div>,Alert:({title})=><div>{title}</div>,Button:({children,onClick,loading})=><button onClick={onClick} disabled={loading}>{children}</button>}));
-beforeEach(()=>{vi.clearAllMocks();chain={chainKey:"eth",chainId:1,rpc:"https://rpc.example"};});
-it("does not execute on mount; preserves Native failures and hides stale startup responses on RPC change",async()=>{
- let finish;startEvmDiagnostics.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));
- const view=render(<EthereumBasicData/>);expect(startEvmDiagnostics).not.toHaveBeenCalled();
- fireEvent.click(screen.getByText("创建网络查询"));chain={...chain,rpc:"https://new.example"};view.rerender(<EthereumBasicData/>);
- await act(async()=>finish({operation:{id:7}}));expect(screen.queryByText("#7")).toBeNull();
- startEvmDiagnostics.mockRejectedValueOnce(new Error("wrong network"));await act(async()=>fireEvent.click(screen.getByText("创建网络查询")));
- expect(screen.getByText("wrong network")).toBeTruthy();expect(startEvmDiagnostics).toHaveBeenLastCalledWith({endpoint:"https://new.example",expectedNetwork:1});
+vi.mock("../../../../hooks/useChainRpc.js", () => ({ useChainRpc: () => chain }));
+vi.mock("../../../../native/client.js", () => ({
+  startEvmDiagnostics: vi.fn(), startPendingTransactions: vi.fn(), startTransactionInspection: vi.fn(),
+  waitForOperation: vi.fn(), watchPendingTransactions: vi.fn(), cancelOperation: vi.fn(),
+  getOperation: vi.fn(), getPendingTransactions: vi.fn(), resumePendingTransactions: vi.fn(),
+}));
+vi.mock("../../../shared/ChainRpcSelector.jsx", () => ({ default: () => null }));
+vi.mock("../../../shared/ReadBatchOperationPanel.jsx", () => ({ default: ({ batch }) => <span>网络任务 #{batch.operation.id}</span> }));
+vi.mock("antd", () => ({
+  Alert: ({ title }) => <div role="alert">{title}</div>,
+  Button: ({ children, onClick, loading, disabled }) => <button disabled={loading || disabled} onClick={onClick}>{children}</button>,
+  Input: ({ onPressEnter, ...props }) => <input {...props} onKeyDown={(event) => { if (event.key === "Enter") onPressEnter?.(event); }} />,
+  InputNumber: ({ onChange, ...props }) => { const attributes = { ...props }; delete attributes.precision; return <input {...attributes} type="number" onChange={(event) => onChange(Number(event.target.value))} />; },
+  Segmented: ({ options, value, onChange, disabled }) => <div role="group" aria-label="查询类型">{options.map((option) => <button key={option.value} disabled={disabled} aria-pressed={value === option.value} onClick={() => onChange(option.value)}>{option.label}</button>)}</div>,
+  Select: ({ options, value, onChange, ...props }) => <select {...props} value={value} onChange={(event) => onChange(Number(event.target.value))}>{options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select>,
+  Table: ({ dataSource, columns, locale }) => <table><tbody>{dataSource.length ? dataSource.map((row) => <tr key={row.hash}>{columns.map((column, index) => <td key={column.key || column.dataIndex || index}>{column.render ? column.render(row[column.dataIndex], row) : row[column.dataIndex]}</td>)}</tr>) : <tr><td>{locale.emptyText}</td></tr>}</tbody></table>,
+}));
+
+const HASH = `0x${"ab".repeat(32)}`;
+const OTHER_HASH = `0x${"cd".repeat(32)}`;
+const transaction = { id: 31, state: "succeeded", result: { transaction_inspection: { hash: HASH, state: "not_found", transaction: null, receipt: null } } };
+function pending(overrides = {}) {
+  return {
+    operation: { id: 21, state: "running", last_event_seq: 2, plan_digest: "pending-plan", plan_snapshot: { max_duration_ms: 60000, max_hashes: 200 } },
+    checkpoint: { elapsed_ms: 1000, hashes: [{ hash: HASH, observed_at_ms: 1000 }], stop_reason: null, last_error: null, observation_gap: false, filter_cleanup: "not_needed" },
+    ...overrides,
+  };
+}
+const watchers = [];
+function deferred() { let resolve; const promise = new Promise((done) => { resolve = done; }); return { promise, resolve }; }
+function mount() { return render(<I18nProvider><EthereumBasicData /></I18nProvider>); }
+function mode(label) { fireEvent.click(screen.getByRole("button", { name: label, exact: true })); }
+function editHash(hash) { fireEvent.change(screen.getByLabelText("交易哈希"), { target: { value: hash } }); }
+beforeEach(() => {
+  vi.resetAllMocks(); watchers.length = 0; localStorage.setItem("chainkit-locale", "zh");
+  chain = { chainKey: "eth", chainId: 1, rpc: "https://rpc.example" };
+  startEvmDiagnostics.mockResolvedValue({ operation: { id: 11 } });
+  startTransactionInspection.mockResolvedValue({ id: 31, state: "running" });
+  waitForOperation.mockResolvedValue(transaction);
+  startPendingTransactions.mockResolvedValue(pending());
+  watchPendingTransactions.mockImplementation((callbacks) => { const watcher = { ...callbacks, stop: vi.fn() }; watchers.push(watcher); return watcher.stop; });
+});
+
+it("starts each query mode explicitly through its native boundary", async () => {
+  mount();
+  expect(startEvmDiagnostics).not.toHaveBeenCalled();
+  expect(startTransactionInspection).not.toHaveBeenCalled();
+  expect(startPendingTransactions).not.toHaveBeenCalled();
+  mode("创建网络查询"); await screen.findByText("网络任务 #11");
+  expect(startEvmDiagnostics).toHaveBeenCalledExactlyOnceWith({ endpoint: chain.rpc, expectedNetwork: 1 });
+  mode("交易"); editHash(HASH); mode("查询交易"); await screen.findByText("查看任务 #31");
+  expect(startTransactionInspection).toHaveBeenCalledExactlyOnceWith({ endpoint: chain.rpc, expectedNetwork: 1, hash: HASH });
+  expect(waitForOperation).toHaveBeenCalledWith({ id: 31, state: "running" }, { signal: expect.any(AbortSignal) });
+  mode("交易池");
+  fireEvent.change(screen.getByLabelText("监听时长"), { target: { value: "30000" } });
+  fireEvent.change(screen.getByLabelText("最多哈希数"), { target: { value: "50" } });
+  fireEvent.change(screen.getByLabelText("轮询间隔"), { target: { value: "1000" } });
+  mode("开始监听"); await screen.findByText("正在监听交易池");
+  expect(startPendingTransactions).toHaveBeenCalledExactlyOnceWith({ endpoint: chain.rpc, expectedNetwork: 1, pollIntervalMs: 1000, maxDurationMs: 30000, maxHashes: 50 });
+  expect(screen.getByRole("button", { name: "开始监听" })).toBeDisabled();
+});
+
+it.each([
+  ["网络", "创建网络查询", startEvmDiagnostics, { operation: { id: 11 } }],
+  ["交易", "查询交易", startTransactionInspection, { id: 31, state: "running" }],
+  ["交易池", "开始监听", startPendingTransactions, pending()],
+])("coalesces rapid double clicks in %s mode", async (tab, action, start, reply) => {
+  const request = deferred(); start.mockReturnValueOnce(request.promise); mount(); mode(tab);
+  if (tab === "交易") editHash(HASH);
+  const button = screen.getByRole("button", { name: action });
+  act(() => { button.click(); button.click(); });
+  expect(start).toHaveBeenCalledTimes(1);
+  await act(async () => request.resolve(reply));
+});
+
+it("discards a late network reply after changing the connection and shows current failures", async () => {
+  const request = deferred(); startEvmDiagnostics.mockReturnValueOnce(request.promise);
+  const view = mount(); mode("创建网络查询");
+  chain = { chainKey: "other", chainId: 56, rpc: "https://new.example" };
+  view.rerender(<I18nProvider><EthereumBasicData /></I18nProvider>);
+  await act(async () => request.resolve({ operation: { id: 99 } }));
+  expect(screen.queryByText("网络任务 #99")).toBeNull();
+  startEvmDiagnostics.mockRejectedValueOnce(new Error("wrong network")); mode("创建网络查询");
+  expect(await screen.findByRole("alert")).toHaveTextContent("wrong network");
+  expect(startEvmDiagnostics).toHaveBeenLastCalledWith({ endpoint: chain.rpc, expectedNetwork: 56 });
+});
+
+it("aborts a transaction wait on connection change and hides its late result", async () => {
+  const request = deferred(); waitForOperation.mockReturnValueOnce(request.promise);
+  const view = mount(); mode("交易"); editHash(HASH); mode("查询交易");
+  await waitFor(() => expect(waitForOperation).toHaveBeenCalledTimes(1));
+  const signal = waitForOperation.mock.calls[0][1].signal;
+  chain = { ...chain, rpc: "https://new.example" };
+  view.rerender(<I18nProvider><EthereumBasicData /></I18nProvider>);
+  expect(signal.aborted).toBe(true);
+  await act(async () => request.resolve(transaction));
+  expect(screen.queryByText("查看任务 #31")).toBeNull();
+});
+
+it("ignores transaction creation and completion replies after the hash draft changes", async () => {
+  const creation = deferred(); startTransactionInspection.mockReturnValueOnce(creation.promise);
+  mount(); mode("交易"); editHash(HASH); mode("查询交易"); editHash(OTHER_HASH);
+  await act(async () => creation.resolve({ id: 31, state: "running" }));
+  expect(waitForOperation).not.toHaveBeenCalled();
+  const completion = deferred(); waitForOperation.mockReturnValueOnce(completion.promise);
+  mode("查询交易"); await waitFor(() => expect(waitForOperation).toHaveBeenCalledTimes(1));
+  editHash(HASH);
+  expect(waitForOperation.mock.calls[0][1].signal.aborted).toBe(true);
+  await act(async () => completion.resolve(transaction));
+  expect(screen.queryByText("查看任务 #31")).toBeNull();
+});
+
+it("inspects a pending row and restores its latest observation when returning", async () => {
+  mount(); mode("交易池"); mode("开始监听"); await screen.findByText("正在监听交易池");
+  const initial = pending();
+  const updated = { ...initial, operation: { ...initial.operation, last_event_seq: 4 }, checkpoint: { ...initial.checkpoint, elapsed_ms: 2000, hashes: [...initial.checkpoint.hashes, { hash: OTHER_HASH, observed_at_ms: 2000 }] } };
+  act(() => watchers[0].onSnapshot(updated));
+  fireEvent.click(screen.getAllByRole("button", { name: "查交易" })[1]);
+  expect(screen.getByLabelText("交易哈希")).toHaveValue(OTHER_HASH);
+  await screen.findByText("查看任务 #31");
+  expect(startTransactionInspection).toHaveBeenLastCalledWith({ endpoint: chain.rpc, expectedNetwork: 1, hash: OTHER_HASH });
+  expect(watchers[0].stop).toHaveBeenCalledTimes(1);
+  mode("交易池");
+  expect(screen.getAllByRole("button", { name: "查交易" })).toHaveLength(2);
+  expect(screen.getByText(/2 \/ 200 条/)).toBeInTheDocument();
+  expect(startPendingTransactions).toHaveBeenCalledTimes(1);
+  expect(watchPendingTransactions).toHaveBeenCalledTimes(2);
+  expect(cancelOperation).not.toHaveBeenCalled();
+  expect(getPendingTransactions).not.toHaveBeenCalled();
+  expect(resumePendingTransactions).not.toHaveBeenCalled();
+});
+
+it("restores an in-flight transaction after hiding without starting a second query", async () => {
+  const request = deferred(); waitForOperation.mockReturnValueOnce(request.promise);
+  const view = mount(); mode("交易"); editHash(HASH); mode("查询交易");
+  await waitFor(() => expect(waitForOperation).toHaveBeenCalledTimes(1));
+  const signal = waitForOperation.mock.calls[0][1].signal;
+  view.rerender(<I18nProvider><EthereumBasicData active={false} /></I18nProvider>);
+  expect(signal.aborted).toBe(true);
+  await act(async () => request.resolve({ ...transaction, result: undefined }));
+  getOperation.mockResolvedValueOnce(transaction);
+  view.rerender(<I18nProvider><EthereumBasicData active /></I18nProvider>);
+  await screen.findByText("未找到");
+  expect(getOperation).toHaveBeenCalledExactlyOnceWith(31);
+  expect(startTransactionInspection).toHaveBeenCalledTimes(1);
+  expect(screen.getByLabelText("交易哈希")).toHaveValue(HASH);
 });

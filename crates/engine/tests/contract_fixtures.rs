@@ -34,6 +34,10 @@ fn assert_matches_fixture(name: &str, produced: Value) {
     );
 }
 
+fn read_fixture(name: &str) -> Value {
+    serde_json::from_str(&std::fs::read_to_string(fixtures_dir().join(name)).unwrap()).unwrap()
+}
+
 #[test]
 fn handshake_fixture_matches_dto() {
     assert_matches_fixture(
@@ -347,4 +351,308 @@ fn diagnostic_fixture_freezes_one_network_and_a_typed_bounded_read_group() {
             .len(),
         3
     );
+}
+
+const DELEGATION_ACCOUNT: &str = "0x1111111111111111111111111111111111111111";
+const DELEGATION_TARGET: &str = "0x2222222222222222222222222222222222222222";
+
+fn delegation_observation(
+    state: engine::domain::delegation::DelegationState,
+) -> engine::domain::delegation::DelegationObservation {
+    engine::domain::delegation::DelegationObservation {
+        account: Address::parse(DELEGATION_ACCOUNT).unwrap(),
+        block: engine::domain::delegation::DelegationBlock {
+            number: "0x20000000000001".into(),
+            hash: format!("0x{}", "ab".repeat(32)),
+        },
+        state,
+    }
+}
+
+fn result_dto(result: ReadResult) -> interface::ReadResultDto {
+    interface::operation_dto(&OperationRecord {
+        id: OperationId(23),
+        request_id: "delegation-result".into(),
+        plan_digest: "a".repeat(64),
+        plan_snapshot: json!({}),
+        state: OperationState::Succeeded,
+        effect_class: EffectClass::Read,
+        adapter_kind: AdapterKind::JsonRpc,
+        observed_chain_id: Some("0x1".into()),
+        result: Some(result),
+        error: None,
+        source_operation_id: None,
+        last_event_seq: 1,
+        created_at_ms: 1000,
+        updated_at_ms: 2000,
+    })
+    .result
+    .unwrap()
+}
+
+#[test]
+fn delegation_start_fixture_uses_the_typed_finite_read_without_signing_inputs() {
+    let wire = read_fixture("delegation-start.json");
+    let dto: interface::StartDto = serde_json::from_value(wire.clone()).unwrap();
+    assert_matches_fixture("delegation-start.json", serde_json::to_value(&dto).unwrap());
+    assert_eq!(
+        wire["method"],
+        json!({"kind":"delegation","address":DELEGATION_ACCOUNT})
+    );
+    assert_eq!(wire.as_object().unwrap().len(), 5);
+    let request = interface::start_request_from_dto(dto);
+    assert_eq!(request.expected_network.as_deref(), Some("0x1"));
+    assert_eq!(
+        request.method.validate().unwrap(),
+        engine::domain::plan::InspectionMethod::Delegation(
+            Address::parse(DELEGATION_ACCOUNT).unwrap()
+        )
+    );
+    let mut malformed = wire;
+    malformed["method"]["address"] = json!("0x123");
+    let dto: interface::StartDto = serde_json::from_value(malformed).unwrap();
+    assert_eq!(
+        interface::start_request_from_dto(dto)
+            .method
+            .validate()
+            .unwrap_err()
+            .code,
+        ErrorCode::InvalidAddress
+    );
+}
+
+#[test]
+fn delegation_revocation_request_fixture_contains_reviewed_account_delegate_and_opaque_refs() {
+    use engine::domain::write::{PrepareWriteRequest, WriteIntent};
+    let wire = read_fixture("delegation-revoke-prepare.json");
+    let request: PrepareWriteRequest = serde_json::from_value(wire.clone()).unwrap();
+    assert_eq!(
+        request.intent,
+        WriteIntent::RevokeDelegation {
+            account: DELEGATION_ACCOUNT.into(),
+            expected_delegate: DELEGATION_TARGET.into()
+        }
+    );
+    assert_eq!(request.identity_ref, "session-identity-reference");
+    assert_eq!(
+        request.credential_ref.as_deref(),
+        Some("session-credential-reference")
+    );
+    assert_matches_fixture(
+        "delegation-revoke-prepare.json",
+        json!({
+            "request_id":request.request_id,"endpoint":request.endpoint,"credential_ref":request.credential_ref,
+            "identity_ref":request.identity_ref,"expected_network":request.expected_network,"intent":request.intent,
+        }),
+    );
+    for extra in ["private_key", "authorization_list", "confirmed", "payer"] {
+        let mut invalid = wire.clone();
+        invalid[extra] = json!("unexpected");
+        assert!(serde_json::from_value::<PrepareWriteRequest>(invalid).is_err());
+        let mut invalid = wire.clone();
+        invalid["intent"][extra] = json!("unexpected");
+        assert!(serde_json::from_value::<PrepareWriteRequest>(invalid).is_err());
+    }
+    for required in ["account", "expected_delegate"] {
+        let mut invalid = wire.clone();
+        invalid["intent"].as_object_mut().unwrap().remove(required);
+        assert!(serde_json::from_value::<PrepareWriteRequest>(invalid).is_err());
+    }
+}
+
+#[test]
+fn delegation_plan_fixture_preserves_both_nonce_values_as_decimal_strings() {
+    use engine::domain::write::{
+        DelegationRevocation, RevocationGasBasis, TransactionFees, TransactionPlan, WriteIntent,
+        WritePlan,
+    };
+    let plan = WritePlan {
+        batch_request_id: None,
+        endpoint: "https://rpc.example/__bk_session_credential__".into(),
+        intent_digest: "a".repeat(64),
+        intent: WriteIntent::RevokeDelegation {
+            account: DELEGATION_ACCOUNT.into(),
+            expected_delegate: DELEGATION_TARGET.into(),
+        },
+        transaction: TransactionPlan {
+            chain_id: 1,
+            from: DELEGATION_ACCOUNT.into(),
+            to: DELEGATION_ACCOUNT.into(),
+            value: "0".into(),
+            input: "0x".into(),
+            nonce: 9_007_199_254_740_993,
+            gas_limit: 46_000,
+            fees: TransactionFees::Eip1559 {
+                max_fee_per_gas: "3000000000".into(),
+                max_priority_fee_per_gas: "1000000000".into(),
+            },
+            revocation: Some(DelegationRevocation {
+                previous_delegate: DELEGATION_TARGET.into(),
+                authorization_nonce: 9_007_199_254_740_994,
+                gas_basis: RevocationGasBasis::Eip7702IntrinsicOnly,
+            }),
+        },
+        valid_until_ms: 2000,
+    };
+    let wire = serde_json::to_value(&plan).unwrap();
+    assert_matches_fixture("delegation-plan.json", wire.clone());
+    let parsed: WritePlan = serde_json::from_value(read_fixture("delegation-plan.json")).unwrap();
+    assert_eq!(parsed, plan);
+    for path in ["nonce", "chain_id", "gas_limit"] {
+        let mut invalid = wire.clone();
+        invalid["transaction"][path] = json!(9_007_199_254_740_993u64);
+        assert!(serde_json::from_value::<WritePlan>(invalid).is_err());
+    }
+    let mut invalid = wire;
+    invalid["transaction"]["revocation"]["authorization_nonce"] = json!(9_007_199_254_740_994u64);
+    assert!(serde_json::from_value::<WritePlan>(invalid).is_err());
+}
+
+#[test]
+fn delegation_results_fixture_keeps_exact_blocks_and_separate_execution_and_account_state() {
+    use engine::domain::delegation::DelegationState;
+    use engine::domain::write::RevocationOutcome;
+    let observed = delegation_observation(DelegationState::Delegated {
+        delegate: Address::parse(DELEGATION_TARGET).unwrap(),
+    });
+    let read = result_dto(ReadResult {
+        kind: ReadKind::Delegation,
+        value: serde_json::to_string(&observed).unwrap(),
+        raw_size: 82,
+        artifact: None,
+    });
+    let cleared = delegation_observation(DelegationState::Empty);
+    let outcome = RevocationOutcome {
+        transaction_hash: format!("0x{}", "cd".repeat(32)),
+        execution_success: false,
+        receipt_block_number: cleared.block.number.clone(),
+        receipt_block_hash: cleared.block.hash.clone(),
+        delegation: Some(cleared),
+        verification_error: None,
+    };
+    let value = serde_json::to_string(&outcome).unwrap();
+    let revoke = result_dto(ReadResult {
+        kind: ReadKind::DelegationRevocation,
+        raw_size: value.len() as u64,
+        value,
+        artifact: None,
+    });
+    assert_matches_fixture(
+        "delegation-results.json",
+        json!({"delegation":read,"revocation":revoke}),
+    );
+    for key in ["delegation", "revocation"] {
+        let wire = read_fixture("delegation-results.json")[key].clone();
+        let parsed: interface::ReadResultDto = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(serde_json::to_value(parsed).unwrap(), wire);
+    }
+    assert_eq!(
+        read.delegation.as_ref().unwrap().block.number,
+        "0x20000000000001"
+    );
+    let revocation = revoke.revocation.unwrap();
+    assert!(!revocation.execution_success);
+    assert_eq!(revocation.receipt_block_number, "0x20000000000001");
+    assert_eq!(revocation.delegation.unwrap().state, DelegationState::Empty);
+}
+
+#[test]
+fn revocation_projection_does_not_infer_account_state_from_receipt_execution() {
+    use engine::domain::delegation::DelegationState;
+    use engine::domain::write::RevocationOutcome;
+    for execution_success in [false, true] {
+        for state in [
+            DelegationState::Empty,
+            DelegationState::Delegated {
+                delegate: Address::parse(DELEGATION_TARGET).unwrap(),
+            },
+            DelegationState::OtherCode { code_size: 46 },
+        ] {
+            let observation = delegation_observation(state.clone());
+            let outcome = RevocationOutcome {
+                transaction_hash: format!("0x{}", "cd".repeat(32)),
+                execution_success,
+                receipt_block_number: observation.block.number.clone(),
+                receipt_block_hash: observation.block.hash.clone(),
+                delegation: Some(observation),
+                verification_error: None,
+            };
+            let dto = result_dto(ReadResult {
+                kind: ReadKind::DelegationRevocation,
+                value: serde_json::to_string(&outcome).unwrap(),
+                raw_size: 0,
+                artifact: None,
+            });
+            assert!(dto.delegation.is_none());
+            let projected = dto.revocation.unwrap();
+            assert_eq!(projected.execution_success, execution_success);
+            assert_eq!(projected.delegation.unwrap().state, state);
+        }
+    }
+}
+
+#[test]
+fn missing_revocation_state_preserves_receipt_and_structured_verification_error() {
+    use engine::domain::write::RevocationOutcome;
+    let verification = StructuredError::new(
+        ErrorCode::RequestTimeout,
+        "account state could not be established",
+    )
+    .with_detail(json!({"after_ms":1000}))
+    .with_source("chain_adapter", "timeout after 1000ms");
+    let outcome = RevocationOutcome {
+        transaction_hash: format!("0x{}", "cd".repeat(32)),
+        execution_success: true,
+        receipt_block_number: "0x20000000000001".into(),
+        receipt_block_hash: format!("0x{}", "ab".repeat(32)),
+        delegation: None,
+        verification_error: Some(verification.clone()),
+    };
+    let dto = result_dto(ReadResult {
+        kind: ReadKind::DelegationRevocation,
+        value: serde_json::to_string(&outcome).unwrap(),
+        raw_size: 0,
+        artifact: None,
+    });
+    let projected = dto.revocation.unwrap();
+    assert!(projected.execution_success);
+    assert!(projected.delegation.is_none());
+    assert_eq!(projected.transaction_hash, outcome.transaction_hash);
+    assert_eq!(
+        projected.verification_error,
+        Some(interface::ErrorDto::from_structured(&verification))
+    );
+}
+
+#[test]
+fn legacy_result_shapes_omit_new_projection_fields_and_roundtrip_without_them() {
+    for kind in [
+        ReadKind::Diagnostic,
+        ReadKind::ChainId,
+        ReadKind::Balance,
+        ReadKind::TransactionCount,
+        ReadKind::ContractCall,
+        ReadKind::Transaction,
+        ReadKind::RpcRead,
+        ReadKind::Observation,
+        ReadKind::WritePreparation,
+        ReadKind::Explorer,
+        ReadKind::Solana,
+    ] {
+        let label = kind.as_str().to_string();
+        let dto = result_dto(ReadResult {
+            kind,
+            value: "legacy-public-value".into(),
+            raw_size: 19,
+            artifact: None,
+        });
+        let wire = serde_json::to_value(&dto).unwrap();
+        assert_eq!(
+            wire,
+            json!({"kind":label,"value":"legacy-public-value","raw_size":19,"artifact":null})
+        );
+        let parsed: interface::ReadResultDto = serde_json::from_value(wire.clone()).unwrap();
+        assert!(parsed.delegation.is_none() && parsed.revocation.is_none());
+        assert_eq!(serde_json::to_value(parsed).unwrap(), wire);
+    }
 }

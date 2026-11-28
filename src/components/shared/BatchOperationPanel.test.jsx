@@ -25,7 +25,7 @@ it("keeps submitted children pending and exposes receipt checks after stopping o
   getEvmWriteBatch.mockResolvedValue(recordAt("submitted", "submitted", 3));
   render(<BatchOperationPanel batch={prepared} />);
   expect(executeEvmWriteBatch).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("button", { name: "确认整个固定批次并广播" }));
+  fireEvent.click(screen.getByRole("button", { name: /确认并广播/ }));
   await screen.findByText("已提交子任务，回执待核对");
   expect(executeEvmWriteBatch).toHaveBeenCalledWith(prepared.operation);
   expect(screen.queryByText("全部子任务已有成功回执")).not.toBeInTheDocument();
@@ -47,7 +47,7 @@ it("rejects stale child snapshots and releases subscriptions when the view close
 it("keeps native authorization errors visible without an automatic retry", async () => {
   executeEvmWriteBatch.mockRejectedValue(new Error("batch quote expired"));
   render(<BatchOperationPanel batch={prepared} />);
-  fireEvent.click(screen.getByRole("button", { name: "确认整个固定批次并广播" }));
+  fireEvent.click(screen.getByRole("button", { name: /确认并广播/ }));
   await screen.findByText("batch quote expired");
   expect(executeEvmWriteBatch).toHaveBeenCalledTimes(1);
 });
@@ -56,10 +56,10 @@ it("does not hydrate a closed view with a late authorization response", async ()
   let finish;
   executeEvmWriteBatch.mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
   const view = render(<BatchOperationPanel batch={prepared} />);
-  fireEvent.click(screen.getByRole("button", { name: "确认整个固定批次并广播" }));
+  fireEvent.click(screen.getByRole("button", { name: /确认并广播/ }));
   view.rerender(<BatchOperationPanel batch={prepared} active={false} />);
   view.rerender(<BatchOperationPanel batch={prepared} active />);
   await act(async () => finish({}));
   expect(getEvmWriteBatch).not.toHaveBeenCalled();
-  expect(screen.getByText("固定批次待确认")).toBeInTheDocument();
+  expect(screen.getByText("批次待确认")).toBeInTheDocument();
 });

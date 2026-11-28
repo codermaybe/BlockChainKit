@@ -46,8 +46,8 @@ impl NewEntry {
 }
 
 /// Snapshot fields that may be set while transitioning. `None` means "leave
-/// unchanged". Finite/Write results settle once; Observation checkpoints
-/// replace their result atomically with the corresponding journal entries.
+/// unchanged". Finite results settle once; Write reconciliation and Observation
+/// checkpoints replace their result atomically with the corresponding journal.
 #[derive(Debug, Clone, Default)]
 pub struct RecordPatchFields {
     pub observed_chain_id: Option<String>,
@@ -61,6 +61,8 @@ pub struct NonceClaim {
     pub chain_id: u64,
     pub address: String,
     pub nonce: u64,
+    /// Consecutive nonces consumed by this submission (1, or 2 for self-funded 7702).
+    pub count: u8,
 }
 
 /// Input to the atomic claim-and-create transaction.
@@ -175,6 +177,15 @@ pub trait RecordsPort: Send + Sync {
     /// Read an artifact and verify its integrity hash. A mismatch is a
     /// `Corrupt` error, never a silent pass.
     async fn read_artifact(&self, id: i64) -> Result<Option<(ArtifactRef, Vec<u8>)>, StorageError>;
+
+    /// Read only an artifact owned by this Operation. Ownership must be checked
+    /// before opening the file; an absent or foreign artifact returns `None`.
+    /// The returned bytes have passed the same complete integrity check.
+    async fn read_owned_artifact(
+        &self,
+        owner: OperationId,
+        id: i64,
+    ) -> Result<Option<(ArtifactRef, Vec<u8>)>, StorageError>;
 
     /// Startup recovery candidates. The store reports durable facts; the
     /// Engine applies the domain transition and commits it through the same

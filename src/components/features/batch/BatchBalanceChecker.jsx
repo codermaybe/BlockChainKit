@@ -1,5 +1,6 @@
+import { useToolActive } from "../../../state/ToolLifecycleContext.jsx";
 import { useEffect, useRef, useState } from "react";
-import { Alert, Button, Input, InputNumber, Radio } from "antd";
+import { Alert, Button, Input, InputNumber, Segmented } from "antd";
 import { startEvmReadBatch } from "../../../native/client.js";
 import { useChainRpc } from "../../../hooks/useChainRpc.js";
 import { useI18n } from "../../../lib/i18n.jsx";
@@ -8,7 +9,8 @@ import ChainRpcSelector from "../../shared/ChainRpcSelector.jsx";
 import ReadBatchOperationPanel from "../../shared/ReadBatchOperationPanel.jsx";
 import { AdvancedOptions, Field, FormPanel, FormSection, ResultPanel, ToolLayout } from "../../kit/workspace.jsx";
 
-export default function BatchBalanceChecker() {
+export default function BatchBalanceChecker({ active: requestedActive = true }) {
+  const active = useToolActive(requestedActive);
   const { locale } = useI18n();
   const zh = locale === "zh";
   const chain = useChainRpc();
@@ -20,31 +22,39 @@ export default function BatchBalanceChecker() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const view=useRef(null);
-  useEffect(()=>{const controller=new AbortController();view.current=controller;setBatch(null);setError("");setBusy(false);return()=>controller.abort();},[chain.chainKey,chain.rpc]);
+  const pending = useRef(false);
+  useEffect(() => {
+    const controller = new AbortController(); view.current = controller; pending.current = false; setBusy(false);
+    if (!active) controller.abort();
+    return () => controller.abort();
+  }, [chain.chainKey, chain.rpc, mode, token, addresses, active]);
+  useEffect(() => { setBatch(null); setError(""); }, [chain.chainKey, chain.rpc, mode, token, addresses]);
   const start = async () => {
     const signal=view.current.signal;
+    if (!active || signal.aborted || pending.current) return;
+    pending.current = true;
     setBusy(true); setError("");
     try {
       const result = await startEvmReadBatch({ endpoint:chain.rpc,expectedNetwork:chain.chainId,addresses:parseLineItems(addresses),asset:mode === "native" ? {kind:"native"} : {kind:"erc20",token},concurrency });
       if(!signal.aborted)setBatch(result);
     } catch (cause) { if(!signal.aborted)setError(cause.message); }
-    finally { if(!signal.aborted)setBusy(false); }
+    finally { if(!signal.aborted) { pending.current = false; setBusy(false); } }
   };
   const count = parseLineItems(addresses).length;
   return <ToolLayout
     form={<FormPanel footer={<>
       {error && <Alert type="error" showIcon title={error} />}
-      <Button type="primary" block loading={busy} onClick={start}>{zh ? "固定列表并开始查询" : "Freeze list and start reads"}</Button>
+      <Button type="primary" block loading={busy} onClick={start}>{zh ? "开始查询" : "Start query"}</Button>
     </>}>
       <FormSection title={zh ? "网络" : "Network"}>
         <ChainRpcSelector {...chain} disabled={busy} />
       </FormSection>
       <FormSection title={zh ? "资产" : "Asset"}>
-        <Radio.Group value={mode} onChange={(event) => setMode(event.target.value)} disabled={busy} optionType="button" buttonStyle="solid" options={[{label:zh ? `原生币 ${chain.symbol || ""}`.trim() : `Native ${chain.symbol || ""}`.trim(),value:"native"},{label:"ERC20",value:"erc20"}]} />
+        <Segmented block value={mode} onChange={setMode} disabled={busy} options={[{label:zh ? `原生币 ${chain.symbol || ""}`.trim() : `Native ${chain.symbol || ""}`.trim(),value:"native"},{label:"ERC20",value:"erc20"}]} />
         {mode === "erc20" && <Field label={zh ? "代币合约" : "Token contract"}><Input aria-label={zh ? "代币合约" : "Token contract"} value={token} onChange={(event) => setToken(event.target.value)} disabled={busy} placeholder="0x..." className="font-mono" /></Field>}
       </FormSection>
       <FormSection title={zh ? "地址列表" : "Addresses"}>
-        <Field extra={`${count} / 50`} hint={zh ? "每行一个地址。启动后列表被固定，编辑草稿不影响已启动的任务。" : "One address per line. The list is frozen at start; later edits do not change active tasks."}>
+        <Field extra={`${count} / 50`} hint={zh ? "每行一个地址。" : "One address per line."}>
           <Input.TextArea aria-label={zh ? "地址列表" : "Address list"} rows={8} value={addresses} onChange={(event) => setAddresses(event.target.value)} disabled={busy} placeholder={"0x...\n0x..."} className="font-mono !text-xs" />
         </Field>
       </FormSection>
@@ -56,8 +66,8 @@ export default function BatchBalanceChecker() {
         </AdvancedOptions>
       </FormSection>
     </FormPanel>}
-    result={<ResultPanel title={zh ? "查询结果" : "Results"} empty={!batch} emptyText={zh ? "启动后逐个地址显示余额与状态，可导出 CSV，也可在任务中心重新查看。" : "Balances and states appear per address once started. Export CSV or reopen from the task center."}>
-      {batch && <ReadBatchOperationPanel key={batch.operation.id} batch={batch} />}
+    result={<ResultPanel title={zh ? "查询结果" : "Results"} empty={!batch} emptyText={zh ? "暂无查询结果" : "No results yet"}>
+      {batch && <ReadBatchOperationPanel active={active} key={batch.operation.id} batch={batch} />}
     </ResultPanel>}
   />;
 }

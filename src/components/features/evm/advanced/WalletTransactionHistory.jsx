@@ -1,23 +1,22 @@
+import { useToolActive } from "../../../../state/ToolLifecycleContext.jsx";
+import { useOperationRefresh } from "../../../../hooks/useOperationRefresh.js";
+import { OperationLink } from "../../../../state/TaskCenterContext.jsx";
 import { useEffect, useRef, useMemo, useState } from "react";
 import {
   Alert,
   Input,
   Select,
   Table,
-  Typography,
-  message,
 } from "antd";
 import { formatNativeUnits } from "../../../../native/client.js";
 import { fetchTxList } from "../../../../services/explorer/explorerApiService.js";
-import { LOG_CATEGORY } from "../../../../config/categories.js";
 import { useChainRpc } from "../../../../hooks/useChainRpc.js";
-import { useTaskLog } from "../../../../state/TaskLogContext";
 import { useI18n } from "../../../../lib/i18n.jsx";
 import ConnectionCredentialControl from "../../../shared/ConnectionCredentialControl.jsx";
 import { getEvmChainByKey } from "../../../../config/chainRegistry.js";
 import ChainRpcSelector from "../../../shared/ChainRpcSelector.jsx";
 import { shortHash } from "../../../../utils/presentation.js";
-import { Field, ResultPanel } from "../../../kit/workspace.jsx";
+import { Field, Mono, ResultPanel } from "../../../kit/workspace.jsx";
 
 const LIMIT_OPTIONS = {
   all: { value: Infinity },
@@ -103,12 +102,14 @@ function formatDate(timestamp, unknownText, locale) {
   }
 }
 
-export default function WalletTransactionHistory() {
+export default function WalletTransactionHistory({ active: requestedActive = true }) {
+  const active = useToolActive(requestedActive);
   const { locale } = useI18n();
   const text = TEXT[locale] || TEXT.zh;
   const chain = useChainRpc();
-  const { addLog } = useTaskLog();
   const view = useRef(null);
+  const pending = useRef(false);
+  const queryLimit = useRef(10);
   const [errorMessage, setErrorMessage] = useState("");
   const [operation, setOperation] = useState(null);
   const [address, setAddress] = useState("");
@@ -117,14 +118,26 @@ export default function WalletTransactionHistory() {
   const [transactionLimit, setTransactionLimit] = useState("ten");
   const [customLimit, setCustomLimit] = useState("");
   useEffect(() => {
-    const controller = new AbortController(); view.current = controller;
-    setTransactions([]); setErrorMessage(""); setOperation(null); setIsLoading(false);
+    const controller = new AbortController(); view.current = controller; pending.current = false;
+    setIsLoading(false);
+    if (!active) controller.abort();
     return () => controller.abort();
-  }, [chain.chainKey, chain.rpc]);
+  }, [chain.chainKey, chain.rpc, address, active]);
+  useEffect(() => { setTransactions([]); setErrorMessage(""); setOperation(null); }, [chain.chainKey, chain.rpc, address]);
+
+  useOperationRefresh(operation, active, (next) => {
+    setOperation(next);
+    if (next.state === "succeeded" && next.result?.kind === "explorer") {
+      const value = JSON.parse(next.result.value);
+      if (value.kind !== "transactions") throw new Error("Explorer transaction result missing");
+      setTransactions(value.rows.slice(0, queryLimit.current).map(tx => ({ ...tx, timestamp: formatDate(tx.time_stamp, text.unknown, locale) })));
+      setErrorMessage("");
+    } else if (next.error) setErrorMessage(next.error.message);
+  }, cause => setErrorMessage(cause.message));
 
   const columns = useMemo(
     () => {
-      const mono = (value) => <span title={value} className="font-mono text-xs">{shortHash(value, 6, 6)}</span>;
+      const mono = (value) => <Mono copyable title={value}>{shortHash(value, 6, 6)}</Mono>;
       return [
         { title: text.columns.hash, dataIndex: "hash", key: "hash", render: mono },
         { title: text.columns.time, dataIndex: "timestamp", key: "timestamp", render: (value) => <span className="whitespace-nowrap text-xs">{value}</span> },
@@ -157,7 +170,6 @@ export default function WalletTransactionHistory() {
   const validateInputs = () => {
     if (transactionLimit === "selfdefine" && (!Number.isInteger(resolveLimit()) || resolveLimit() <= 0 || resolveLimit() > 500)) {
       setErrorMessage(text.invalidCustomLimit);
-      message.error(text.invalidCustomLimit);
       return false;
     }
     return true;
@@ -165,22 +177,19 @@ export default function WalletTransactionHistory() {
 
   const fetchTransactions = async () => {
     const signal = view.current.signal;
+    if (!active || pending.current || signal.aborted) return;
     if (!validateInputs()) return;
-    setIsLoading(true);
+    pending.current = true; queryLimit.current = resolveLimit(); setIsLoading(true);
     setTransactions([]); setErrorMessage(""); setOperation(null);
-    addLog({
-      level: "info",
-      category: LOG_CATEGORY.TX_HISTORY,
-      message: text.startLog,
-      meta: { chainKey: chain.chainKey },
-    });
 
     try {
-      const records = (await fetchTxList({
-        chainKey: chain.chainKey, address, onOperation: setOperation, signal, offset: resolveLimit(),
-      })).result.map((tx) => ({ ...tx, timestamp: formatDate(tx.time_stamp, text.unknown, locale) }));
+      const data = await fetchTxList({
+        chainKey: chain.chainKey, address, onOperation: (next) => { if (!signal.aborted) setOperation(next); }, signal, offset: resolveLimit(),
+      });
+      const records = data.result.map((tx) => ({ ...tx, timestamp: formatDate(tx.time_stamp, text.unknown, locale) }));
 
       if (signal.aborted) return;
+      if (data.operation) setOperation(data.operation);
       const nextRecords =
         transactionLimit === "ten"
           ? records.slice(0, 10)
@@ -189,32 +198,18 @@ export default function WalletTransactionHistory() {
             : records;
 
       setTransactions(nextRecords);
-      addLog({
-        level: "success",
-        category: LOG_CATEGORY.TX_HISTORY,
-        message: text.successLog,
-        meta: { chainKey: chain.chainKey, count: nextRecords.length },
-      });
-      message.success(text.successMessage(nextRecords.length));
     } catch (error) {
       if (signal.aborted) return;
       setErrorMessage(error?.message || "Query failed");
       setTransactions([]);
-      addLog({
-        level: "error",
-        category: LOG_CATEGORY.TX_HISTORY,
-        message: text.failedLog,
-        meta: { chainKey: chain.chainKey, error: error?.message || "unknown" },
-      });
-      message.error(error?.message || text.failedMessage);
     } finally {
-      if (!signal.aborted) setIsLoading(false);
+      if (!signal.aborted) { pending.current = false; setIsLoading(false); }
     }
   };
 
   return (
     <div className="flex flex-col gap-5">
-      <section className="rounded-lg border border-border bg-card shadow-sm">
+      <section className="rounded-lg border border-border bg-card">
         <div className="grid gap-4 px-5 py-4 @3xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
           {/* Explorer reads never touch the RPC endpoint, so only the chain is selectable. */}
           <ChainRpcSelector {...chain} disabled={isLoading} showRpc={false} />
@@ -267,7 +262,7 @@ export default function WalletTransactionHistory() {
 
       <ResultPanel
         title={transactions.length ? `${text.resultTitle} · ${transactions.length}` : text.resultTitle}
-        extra={operation && <Typography.Text type="secondary" className="!text-xs">{locale === "zh" ? "任务中心可查看" : "View in task center"}: #{operation.id}</Typography.Text>}
+        extra={operation && <OperationLink id={operation.id} />}
       >
         <Table
           columns={columns}

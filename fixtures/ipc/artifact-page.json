@@ -1,0 +1,21 @@
+{
+  "request": {
+    "operation_id": 1,
+    "artifact_id": 1,
+    "offset": 0,
+    "limit": 5
+  },
+  "page": {
+    "operation_id": 1,
+    "artifact": {
+      "id": 1,
+      "sha256": "711bc6b86bd94b3ac04552ea5aef123528d620ddd2b3da80fb76173a5192f371",
+      "size": 9,
+      "kind": "rpc-response"
+    },
+    "offset": 0,
+    "next_offset": 4,
+    "encoding": "utf8",
+    "content": "a中"
+  }
+}

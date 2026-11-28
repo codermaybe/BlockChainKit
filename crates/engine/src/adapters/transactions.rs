@@ -22,6 +22,7 @@ use crate::ports::transactions::{
 
 use super::evm_abi::{decode_contract_result, encode_contract_call};
 use super::rpc::JsonRpcChain;
+mod delegation;
 
 const TOKEN_ABI: &str = r#"["function decimals() view returns (uint8)","function transfer(address,uint256) returns (bool)","function balanceOf(address) view returns (uint256)"]"#;
 
@@ -213,6 +214,15 @@ impl TransactionPort for EvmTransactions {
         if plans.len() != intents.len() {
             return Err(invalid("batch plans do not match their intents"));
         }
+        if plans.iter().any(|plan| plan.revocation.is_some())
+            || intents
+                .iter()
+                .any(|intent| matches!(intent, WriteIntent::RevokeDelegation { .. }))
+        {
+            return Err(invalid(
+                "delegation revocation cannot be included in a batch",
+            ));
+        }
         self.validate(connection, first).await?;
         let chain = self.chain(connection)?;
         let mut cost = U256::ZERO;
@@ -403,6 +413,21 @@ impl TransactionPort for EvmTransactions {
                     encode_contract_call(abi, function, args)?,
                 )
             }
+            WriteIntent::RevokeDelegation {
+                account,
+                expected_delegate,
+            } => {
+                return self
+                    .prepare_revocation(
+                        connection,
+                        &chain,
+                        identity,
+                        chain_id,
+                        account,
+                        expected_delegate,
+                    )
+                    .await;
+            }
         };
         let nonce: u64 = quantity(
             &chain,
@@ -452,6 +477,7 @@ impl TransactionPort for EvmTransactions {
             nonce,
             gas_limit: 0,
             fees,
+            revocation: None,
         };
         let estimated: u64 = quantity(
             &chain,
@@ -474,6 +500,9 @@ impl TransactionPort for EvmTransactions {
         connection: &WriteConnection,
         plan: &TransactionPlan,
     ) -> Result<(), StructuredError> {
+        if plan.revocation.is_some() {
+            return self.validate_revocation(connection, plan).await;
+        }
         let chain = self.chain(connection)?;
         let observed = chain.probe_identity().await?;
         if observed.chain_id != format!("0x{:x}", plan.chain_id) {
@@ -598,6 +627,26 @@ impl TransactionPort for EvmTransactions {
             Some("0x0") => Ok(Some(false)),
             _ => Err(invalid("receipt does not establish execution status")),
         }
+    }
+
+    async fn receipt_details(
+        &self,
+        connection: &WriteConnection,
+        plan: &TransactionPlan,
+        hash: &str,
+    ) -> Result<Option<crate::domain::write::TransactionReceipt>, StructuredError> {
+        if plan.revocation.is_some() {
+            return self.revocation_receipt(connection, plan, hash).await;
+        }
+        Ok(self
+            .receipt(connection, plan, hash)
+            .await?
+            .map(
+                |execution_success| crate::domain::write::TransactionReceipt {
+                    execution_success,
+                    revocation: None,
+                },
+            ))
     }
 }
 

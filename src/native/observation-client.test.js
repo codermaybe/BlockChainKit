@@ -5,7 +5,7 @@ import { getEvmObservation, resumeEvmObservation, startEvmObservation } from "./
 import fixture from "../../fixtures/ipc/observation-start.json";
 vi.mock("@tauri-apps/api/core", () => ({ invoke:vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({ listen:vi.fn() }));
-beforeEach(() => { vi.resetAllMocks(); invoke.mockImplementation(async (command) => command === "handshake" ? {protocol: 11,core:"blockchainkit-native-core"} : {}); });
+beforeEach(() => { vi.resetAllMocks(); invoke.mockImplementation(async (command) => command === "handshake" ? {protocol: 13,core:"blockchainkit-native-core"} : {}); });
 it("matches the Rust observation fixture without rounding its block cursor", async () => {
   await startEvmObservation({endpoint:fixture.endpoint,expectedNetwork:1,address:fixture.address,abi:fixture.abi,events:fixture.events,fromBlock:fixture.from_block,requestId:fixture.request_id});
   expect(invoke).toHaveBeenLastCalledWith("start_evm_observation",{request:fixture});

@@ -1,0 +1,4 @@
+# tauri-build derives the resource destination from OUT_DIR. Keep intermediate
+# and final artifacts together even when a user globally separates build-dir.
+[build]
+build-dir = "{workspace-root}/target"

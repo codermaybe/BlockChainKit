@@ -37,3 +37,19 @@ it("shows Native precision errors persistently and clears conversions instead of
   expect(screen.queryByRole("alert")).toBeNull();
   expect(screen.getByLabelText("Wei（整数）").value).toBe("");
 });
+
+it("pauses conversion while hidden and rejects a reply from the previous activation", async () => {
+  let finish; convertEvmUnits.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  const view = render(<UnitConverter />);
+  fireEvent.change(screen.getByLabelText("Ether"), { target: { value: "1" } }); await tick();
+  view.rerender(<UnitConverter active={false} />);
+  await act(async () => finish({ wei: "1000000000000000000", gwei: "1000000000", ether: "1" }));
+  await tick();
+  expect(screen.getByLabelText("Wei（整数）")).toHaveValue("");
+  expect(convertEvmUnits).toHaveBeenCalledTimes(1);
+  convertEvmUnits.mockResolvedValueOnce({ wei: "1000000000000000000", gwei: "1000000000", ether: "1" });
+  view.rerender(<UnitConverter active />); await tick();
+  expect(screen.getByLabelText("Ether")).toHaveValue("1");
+  expect(screen.getByLabelText("Wei（整数）")).toHaveValue("1000000000000000000");
+  expect(convertEvmUnits).toHaveBeenCalledTimes(2);
+});

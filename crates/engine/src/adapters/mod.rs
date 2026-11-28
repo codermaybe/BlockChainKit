@@ -2,6 +2,7 @@
 
 pub mod credentials;
 pub mod evm_abi;
+pub(crate) mod evm_codec;
 pub mod evmjson;
 pub mod factory;
 pub mod fake;
@@ -14,6 +15,7 @@ pub mod evm_events;
 mod credential_guard;
 pub mod explorer;
 mod http;
+pub(crate) mod local_base64;
 
 pub mod solana;
 

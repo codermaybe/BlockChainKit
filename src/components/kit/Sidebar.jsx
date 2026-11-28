@@ -13,18 +13,18 @@ export default function Sidebar({ active, onSelect, open, onClose }) {
         <button
           aria-label={t("top.sidebarToggle")}
           onClick={onClose}
-          className="fixed inset-0 z-30 bg-background/70 backdrop-blur-sm md:hidden"
+          className="fixed inset-0 z-30 bg-background/75 md:hidden"
         />
       ) : null}
 
       <aside
         className={cn(
           "fixed inset-y-0 left-0 z-40 flex w-56 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground",
-          "transition-transform duration-200 md:static md:translate-x-0",
+          "md:static md:translate-x-0",
           open ? "translate-x-0" : "-translate-x-full"
         )}
       >
-        <div className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-sidebar-border px-4">
+        <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-sidebar-border px-4">
           <div className="flex min-w-0 items-center gap-2.5">
             <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-primary text-primary-foreground">
               <Hexagon className="size-4" />
@@ -40,7 +40,7 @@ export default function Sidebar({ active, onSelect, open, onClose }) {
         </div>
 
         <nav className="flex-1 overflow-y-auto px-2.5 py-3" aria-label="Main">
-          {shellGroups.map((group) => (
+          {shellGroups.filter((group) => group.id !== "system").map((group) => (
             <div key={group.id} className="mb-4 last:mb-0">
               <p className="m-0 px-2.5 pb-1 text-[11px] font-medium text-muted-foreground/80">
                 {t(group.labelKey)}

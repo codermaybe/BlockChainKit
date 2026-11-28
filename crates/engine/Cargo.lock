@@ -873,6 +873,7 @@ dependencies = [
  "alloy-signer",
  "alloy-signer-local",
  "async-trait",
+ "base64 0.22.1",
  "bs58",
  "hex",
  "reqwest",

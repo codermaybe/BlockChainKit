@@ -1,5 +1,6 @@
 import React from "react";
-import { Alert, Input, message } from "antd";
+import { Alert, Input } from "antd";
+import { CopyButton } from "../kit/workspace.jsx";
 import { useI18n } from "../../lib/i18n.jsx";
 
 function maskValue(value) {
@@ -26,18 +27,6 @@ export default function SensitiveField({
   const { t } = useI18n();
   const displayValue = revealed ? value : maskValue(value);
 
-  const handleCopy = async () => {
-    if (!value) {
-      message.warning(t("sensitive.noContent"));
-      return;
-    }
-    try {
-      await navigator.clipboard.writeText(value);
-      message.success(t("sensitive.copySuccess"));
-    } catch {
-      message.error(t("sensitive.copyFailed"));
-    }
-  };
 
   const inputProps = {
     value: readOnly ? displayValue : value,
@@ -61,9 +50,7 @@ export default function SensitiveField({
           <button type="button" className={action} onClick={toggleReveal} disabled={actionsDisabled}>
             {revealed ? t("action.hide") : t("action.show")}
           </button>
-          <button type="button" className={action} onClick={handleCopy} disabled={actionsDisabled}>
-            {t("action.copy")}
-          </button>
+          <CopyButton value={value} disabled={actionsDisabled} />
           <button type="button" className={`${action} hover:!text-destructive`} onClick={clear} disabled={actionsDisabled}>
             {t("action.clear")}
           </button>

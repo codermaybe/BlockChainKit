@@ -1,19 +1,21 @@
-import React from "react";
+import React, { lazy } from "react";
 import {
-  AppstoreOutlined,
-  MailOutlined,
-  ThunderboltOutlined,
-} from "@ant-design/icons";
+  Boxes,
+  Network,
+  Zap,
+} from "lucide-react";
 
-import EthersTab from "../container/EvmContain/EthersTab.jsx";
-import EtherTokenTab from "../container/EvmContain/EtherTokenTab.jsx";
-import SolanaTab from "../container/SolanaContain/SolanaTab.jsx";
-import BatchToolTab from "../container/BatchContain/BatchToolTab.jsx";
-import WalletTransfer from "../components/features/evm/wallet/WalletTransfer.jsx";
-import EthereumBasicData from "../components/features/evm/wallet/EthereumBasicData.jsx";
-import ContractEventListener from "../components/features/evm/advanced/ContractEventListener.jsx";
-import WalletTransactionHistory from "../components/features/evm/advanced/WalletTransactionHistory.jsx";
-import UnitConverter from "../components/features/evm/tools/UnitConverter.jsx";
+const EthersTab = lazy(() => import("../container/EvmContain/EthersTab.jsx"));
+const EtherTokenTab = lazy(() => import("../container/EvmContain/EtherTokenTab.jsx"));
+const SolanaTab = lazy(() => import("../container/SolanaContain/SolanaTab.jsx"));
+const BatchToolTab = lazy(() => import("../container/BatchContain/BatchToolTab.jsx"));
+const WalletTransfer = lazy(() => import("../components/features/evm/wallet/WalletTransfer.jsx"));
+const EthereumBasicData = lazy(() => import("../components/features/evm/wallet/EthereumBasicData.jsx"));
+const ContractEventListener = lazy(() => import("../components/features/evm/advanced/ContractEventListener.jsx"));
+const WalletTransactionHistory = lazy(() => import("../components/features/evm/advanced/WalletTransactionHistory.jsx"));
+const UnitConverter = lazy(() => import("../components/features/evm/tools/UnitConverter.jsx"));
+const AbiCodec = lazy(() => import("../components/features/evm/tools/AbiCodec.jsx"));
+const Base64Decoder = lazy(() => import("../components/features/tools/Base64Decoder.jsx"));
 
 export const DEFAULT_ACTIVE_KEY = "eth-balance";
 export const DEFAULT_OPEN_KEYS = ["ethereum", "efficiency"];
@@ -22,7 +24,7 @@ const TOOL_SECTIONS = [
   {
     key: "ethereum",
     label: "以太坊",
-    icon: MailOutlined,
+    icon: Network,
     children: [
       {
         key: "group1",
@@ -47,16 +49,18 @@ const TOOL_SECTIONS = [
   {
     key: "solana",
     label: "Solana",
-    icon: AppstoreOutlined,
+    icon: Boxes,
     tools: [{ key: "sol-balance", label: "余额查询", component: SolanaTab }],
   },
   {
     key: "efficiency",
     label: "效率工具",
-    icon: ThunderboltOutlined,
+    icon: Zap,
     tools: [
       { key: "batch-suite", label: "批量任务工作台", component: BatchToolTab },
       { key: "unit-converter", label: "单位换算", component: UnitConverter },
+      { key: "abi-codec", label: "ABI 编解码", component: AbiCodec },
+      { key: "base64-decode", label: "Base64 解码", component: Base64Decoder },
     ],
   },
 ];

@@ -6,6 +6,11 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+mod artifacts;
+mod local_tools;
+pub use artifacts::{ArtifactEncodingDto, ArtifactPageDto, ArtifactPageRequest, artifact_page_dto};
+pub use local_tools::{Base64Content, Base64DecodeDto, Base64DecodeRequest, decode_base64};
+
 use crate::domain::error::StructuredError;
 use crate::domain::operation::{
     AdapterKind, OperationRecord, OperationState, ReadKind, ReadResult,
@@ -17,7 +22,7 @@ use crate::engine::{CancelOutcome, EngineEvent, StartRequest};
 /// Exact protocol handshake between bundled Interaction Layer and Native
 /// Core (architecture-plan B14): versions must match exactly; there is no
 /// compatibility matrix.
-pub const PROTOCOL_VERSION: u32 = 11;
+pub const PROTOCOL_VERSION: u32 = 13;
 pub const CORE_IDENTITY: &str = "blockchainkit-native-core";
 pub const CAPABILITY_ACCOUNT_INSPECTION: &str = "account-inspection";
 
@@ -45,6 +50,13 @@ pub fn handshake() -> HandshakeDto {
             "solana-read-batch".into(),
             "evm-draft-tools".into(),
             "evm-diagnostics".into(),
+            "evm-abi-codec".into(),
+            "managed-artifact-read".into(),
+            "evm-delegation".into(),
+            "evm-delegation-revocation".into(),
+            "evm-transaction-inspection".into(),
+            "evm-pending-transactions".into(),
+            "local-base64-decode".into(),
         ],
     }
 }
@@ -54,14 +66,20 @@ pub fn handshake() -> HandshakeDto {
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum MethodDto {
+    TransactionInspection {
+        hash: String,
+    },
     RpcRead {
         method: String,
         params: Value,
     },
     ChainId,
     Balance {
+        address: String,
+    },
+    Delegation {
         address: String,
     },
     TransactionCount {
@@ -213,6 +231,8 @@ pub fn start_request_from_dto(dto: StartDto) -> StartRequest {
         MethodDto::RpcRead { method, params } => RawMethod::RpcRead { method, params },
         MethodDto::ChainId => RawMethod::ChainId,
         MethodDto::Balance { address } => RawMethod::Balance { address },
+        MethodDto::Delegation { address } => RawMethod::Delegation { address },
+        MethodDto::TransactionInspection { hash } => RawMethod::TransactionInspection { hash },
         MethodDto::TransactionCount { address } => RawMethod::TransactionCount { address },
         MethodDto::ContractCall {
             to,
@@ -251,10 +271,28 @@ pub struct ArtifactDto {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ReadResultDto {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transaction_inspection:
+        Option<crate::domain::transaction_inspection::TransactionInspection>,
     pub kind: String,
     pub value: String,
     pub raw_size: u64,
     pub artifact: Option<ArtifactDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delegation: Option<crate::domain::delegation::DelegationObservation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revocation: Option<RevocationOutcomeDto>,
+}
+
+/// Receipt execution and receipt-block account state are independent facts.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RevocationOutcomeDto {
+    pub transaction_hash: String,
+    pub execution_success: bool,
+    pub receipt_block_number: String,
+    pub receipt_block_hash: String,
+    pub delegation: Option<crate::domain::delegation::DelegationObservation>,
+    pub verification_error: Option<ErrorDto>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -524,7 +562,14 @@ pub fn operation_dto(record: &OperationRecord) -> OperationDto {
 
 fn read_result_dto(result: &ReadResult) -> ReadResultDto {
     ReadResultDto {
+        transaction_inspection: if result.kind == ReadKind::TransactionInspection {
+            serde_json::from_str(&result.value).ok()
+        } else {
+            None
+        },
         kind: match result.kind {
+            ReadKind::TransactionInspection => "transaction_inspection",
+            ReadKind::PendingObservation => "pending_observation",
             ReadKind::Diagnostic => "diagnostic",
             ReadKind::ChainId => "chain_id",
             ReadKind::Balance => "balance",
@@ -536,6 +581,8 @@ fn read_result_dto(result: &ReadResult) -> ReadResultDto {
             ReadKind::WritePreparation => "write_preparation",
             ReadKind::Explorer => "explorer",
             ReadKind::Solana => "solana",
+            ReadKind::Delegation => "delegation",
+            ReadKind::DelegationRevocation => "delegation_revocation",
         }
         .to_string(),
         value: result.value.clone(),
@@ -546,6 +593,28 @@ fn read_result_dto(result: &ReadResult) -> ReadResultDto {
             size: artifact.size,
             kind: artifact.kind.clone(),
         }),
+        delegation: if result.kind == ReadKind::Delegation {
+            serde_json::from_str(&result.value).ok()
+        } else {
+            None
+        },
+        revocation: if result.kind == ReadKind::DelegationRevocation {
+            serde_json::from_str::<crate::domain::write::RevocationOutcome>(&result.value)
+                .ok()
+                .map(|outcome| RevocationOutcomeDto {
+                    transaction_hash: outcome.transaction_hash,
+                    execution_success: outcome.execution_success,
+                    receipt_block_number: outcome.receipt_block_number,
+                    receipt_block_hash: outcome.receipt_block_hash,
+                    delegation: outcome.delegation,
+                    verification_error: outcome
+                        .verification_error
+                        .as_ref()
+                        .map(ErrorDto::from_structured),
+                })
+        } else {
+            None
+        },
     }
 }
 
@@ -637,6 +706,33 @@ pub fn state_label(state: OperationState) -> &'static str {
 // TraceKind string is needed by contract fixtures; expose it for tests.
 pub fn trace_kind_label(kind: TraceKind) -> &'static str {
     kind.as_str()
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PendingObservationDto {
+    pub operation: OperationDto,
+    pub checkpoint: crate::domain::pending::PendingCheckpoint,
+}
+pub fn pending_observation_dto(
+    record: &OperationRecord,
+) -> Result<PendingObservationDto, StructuredError> {
+    let checkpoint = match &record.result {
+        Some(result) if result.kind == ReadKind::PendingObservation => {
+            serde_json::from_str(&result.value).map_err(|_| {
+                crate::domain::error::invalid_request("pending observation checkpoint is invalid")
+            })?
+        }
+        None => crate::domain::pending::PendingCheckpoint::default(),
+        _ => {
+            return Err(crate::domain::error::invalid_request(
+                "operation is not a pending observation",
+            ));
+        }
+    };
+    Ok(PendingObservationDto {
+        operation: operation_dto(record),
+        checkpoint,
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -784,4 +880,21 @@ pub fn convert_evm_units(
     request: crate::domain::evm_tools::ConvertUnitsRequest,
 ) -> Result<crate::domain::evm_tools::EvmUnits, StructuredError> {
     crate::adapters::evm_units::convert_units(request)
+}
+
+/// Local ABI codecs have bounded input/output and never access a connection or create Operations.
+pub fn describe_evm_codec_signature(
+    request: crate::domain::evm_tools::DescribeCodecRequest,
+) -> Result<crate::domain::evm_tools::AbiCodecSchema, StructuredError> {
+    crate::adapters::evm_codec::describe(request)
+}
+pub fn encode_evm_abi(
+    request: crate::domain::evm_tools::EncodeAbiRequest,
+) -> Result<crate::domain::evm_tools::AbiCodecResult, StructuredError> {
+    crate::adapters::evm_codec::encode(request)
+}
+pub fn decode_evm_abi(
+    request: crate::domain::evm_tools::DecodeAbiRequest,
+) -> Result<crate::domain::evm_tools::AbiCodecResult, StructuredError> {
+    crate::adapters::evm_codec::decode(request)
 }

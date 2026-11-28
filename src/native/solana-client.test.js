@@ -5,7 +5,7 @@ import fixture from "../../fixtures/ipc/solana-batch-start.json";
 import { startSolanaReadBatch, getSolanaReadBatch, watchSolanaReadBatch } from "./client.js";
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => vi.fn()) }));
-beforeEach(() => { vi.resetAllMocks(); invoke.mockImplementation(async (command) => command === "handshake" ? { protocol: 11, core: "blockchainkit-native-core" } : { operation: { id: 7 }, rows: [] }); });
+beforeEach(() => { vi.resetAllMocks(); invoke.mockImplementation(async (command) => command === "handshake" ? { protocol: 13, core: "blockchainkit-native-core" } : { operation: { id: 7 }, rows: [] }); });
 it("matches the reviewed Solana request without EVM chain-id coercion or secret fields", async () => {
   await startSolanaReadBatch({ requestId: fixture.request_id, endpoint: fixture.endpoint, expectedGenesisHash: fixture.expected_genesis_hash, addresses: fixture.addresses, asset: fixture.asset, concurrency: fixture.concurrency });
   expect(invoke.mock.calls.at(-1)).toEqual(["start_solana_read_batch", { request: fixture }]);

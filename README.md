@@ -12,6 +12,7 @@ Repository / 代码仓库：https://github.com/codermaybe/BlockChainKit
 - EVM transactions: session signing identities, reviewed transfers, chain data
 - EVM advanced tools: transaction history, contract event listener
 - Generic contract interaction from ABI presets or imported ABI
+- Local ABI codec: Cast-style signatures, custom parameter rows, calldata/parameters/return values, bidirectional editing
 - Batch workflows: frozen balance checks, token transfer, selected-chain network/Gas queries
 - Solana tools: genesis-verified SOL/SPL/Token-2022 balance batches
 - Shared capabilities: RPC settings, Explorer API key, durable task center, masked sensitive inputs
@@ -20,13 +21,14 @@ Repository / 代码仓库：https://github.com/codermaybe/BlockChainKit
 - EVM 交易：会话签名身份、固定计划转账、基础链数据
 - EVM 进阶工具：交易历史、合约事件监听
 - 通用合约交互：基于 ABI 预设或导入 ABI 生成读写面板
+- 本地 ABI 编解码：Cast 风格签名、自定义参数行、调用数据/纯参数/返回值、双向编辑转换
 - 批量任务：固定批量余额检查、批量转账、所选链网络/Gas 查询
 - Solana 工具：genesis 核验后的 SOL/SPL/Token-2022 余额批次
 - 全局能力：RPC 配置、Explorer API Key、持久化任务中心、敏感输入脱敏
 
 ## Tech Stack / 技术栈
 
-- React 18
+- React 19.3
 - Vite
 - Tauri 2
 - Rust Native Core with Alloy (RPC, operation execution, signing and transaction broadcast)
@@ -91,7 +93,7 @@ Native Core 迁移正在进行。账户/ABI 与通用 RPC 查询已进入 Rust O
 
 - Node.js >= 20.19.0
 - npm >= 9
-- Rust stable toolchain
+- Rust stable toolchain (1.92 or newer)
 - Tauri platform dependencies
 
 Linux packaging requires GTK/WebKit dependencies. The GitHub Actions Tauri workflows install the required Ubuntu packages.

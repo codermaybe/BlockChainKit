@@ -1,20 +1,50 @@
+import { useToolActive } from "../../state/ToolLifecycleContext.jsx";
 import { useEffect, useRef, useState } from "react";
-import { Alert, Button, Typography } from "antd";
+import { Alert, Button } from "antd";
 import { executeEvmWrite, formatNativeUnits, getOperation, reconcileEvmWrite, waitForOperation } from "../../native/client.js";
 import { useI18n } from "../../lib/i18n.jsx";
 import { operationStateTone } from "../../utils/presentation.js";
 import { DataList, Hint, Mono, StatusBanner, TechDetails } from "../kit/workspace.jsx";
 
-export default function WriteOperationPanel({ operation, onChange, active = true }) {
+export default function WriteOperationPanel({ operation, onChange, active: requestedActive = true }) {
+  const active = useToolActive(requestedActive);
   const { locale } = useI18n();
   const zh = locale === "zh";
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const view = useRef(null);
+  const pendingAction = useRef(false);
+  const [invalidatedId, setInvalidatedId] = useState(null);
+  const hiddenId = useRef(null);
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
   useEffect(() => {
     const controller = new AbortController();
     view.current = controller;
-    if (!active) controller.abort();
+    pendingAction.current = false;
+    if (!active) {
+      controller.abort();
+      hiddenId.current = operation?.id;
+      setInvalidatedId(operation?.id);
+    } else if (operation?.id && hiddenId.current === operation.id) {
+      hiddenId.current = null;
+      // Reopening reads the durable record; it never repeats authorization.
+      (async () => {
+        try {
+          let current = await getOperation(operation.id);
+          if (controller.signal.aborted || !current) return;
+          onChangeRef.current?.(current);
+          if (["running", "broadcasting", "cancel_requested"].includes(current.state)) {
+            current = await waitForOperation(current, { signal: controller.signal });
+            if (!controller.signal.aborted) onChangeRef.current?.(current);
+          }
+        } catch (cause) {
+          if (controller.signal.aborted) return;
+          if (cause.operation) onChangeRef.current?.(cause.operation);
+          setError(cause?.message || "Native Core request failed");
+        }
+      })();
+    }
     setBusy(false);
     return () => controller.abort();
   }, [active, operation?.id]);
@@ -22,12 +52,16 @@ export default function WriteOperationPanel({ operation, onChange, active = true
   const plan = operation.plan_snapshot;
   const tx = plan.transaction;
   const intent = plan.intent;
+  const isRevocation = intent.kind === "revoke_delegation";
+  const revocation = operation.result?.revocation;
+  const transactionHash = revocation?.transaction_hash || (operation.result?.kind !== "delegation_revocation" ? operation.result?.value : null);
   const labels = zh
-    ? { prepared: "待确认的固定交易计划", running: "正在核验并签名", broadcasting: "正在提交交易", submitted: "已提交，回执待核对", indeterminate: "结果不确定，请核对回执", succeeded: "链上执行成功", failed: "执行失败", cancelled: "已取消", interrupted: "已中断，请重新准备" }
-    : { prepared: "Frozen transaction plan awaiting authorization", running: "Validating and signing", broadcasting: "Submitting transaction", submitted: "Submitted; check the receipt", indeterminate: "Outcome indeterminate; check the receipt", succeeded: "Execution succeeded", failed: "Execution failed", cancelled: "Cancelled", interrupted: "Interrupted; prepare a new operation" };
+    ? { prepared: "交易待确认", running: "正在核验并签名", broadcasting: "正在提交交易", submitted: "已提交，回执待核对", indeterminate: "结果不确定，请核对回执", succeeded: "链上执行成功", failed: "执行失败", cancelled: "已取消", interrupted: "已中断，请重新准备" }
+    : { prepared: "Transaction awaiting confirmation", running: "Validating and signing", broadcasting: "Submitting transaction", submitted: "Submitted; check the receipt", indeterminate: "Outcome indeterminate; check the receipt", succeeded: "Execution succeeded", failed: "Execution failed", cancelled: "Cancelled", interrupted: "Interrupted; prepare a new operation" };
   const run = async (action) => {
     const signal = view.current.signal;
-    if (signal.aborted) return;
+    if (signal.aborted || pendingAction.current) return;
+    pendingAction.current = true;
     setBusy(true); setError("");
     try {
       const record = await action();
@@ -46,14 +80,14 @@ export default function WriteOperationPanel({ operation, onChange, active = true
         }
       }
     } catch (cause) { if (!signal.aborted) setError(cause?.message || "Native Core request failed"); }
-    finally { if (!signal.aborted) setBusy(false); }
+    finally { if (!signal.aborted) { pendingAction.current = false; setBusy(false); } }
   };
   const gasPrice = tx.fees.max_fee_per_gas || tx.fees.gas_price;
-  const canAuthorize = operation.state === "prepared" && !plan.batch_request_id;
+  const canAuthorize = active && invalidatedId !== operation.id && operation.state === "prepared" && !plan.batch_request_id;
   const canReconcile = ["submitted", "indeterminate"].includes(operation.state);
   const items = [
-    { key: "from", label: zh ? "发送地址" : "Sender", children: <Mono>{tx.from}</Mono> },
-    { key: "to", label: zh ? "目标地址" : "Target", children: <Mono>{tx.to}</Mono> },
+    { key: "from", label: zh ? "发送地址" : "Sender", children: <Mono copyable>{tx.from}</Mono> },
+    { key: "to", label: zh ? "目标地址" : "Target", children: <Mono copyable>{tx.to}</Mono> },
     { key: "value", label: zh ? "原生币数量" : "Native value", children: formatNativeUnits(tx.value) },
     { key: "maximumFee", label: zh ? "手续费上限（原生币）" : "Maximum fee (native units)", children: formatNativeUnits((BigInt(tx.gas_limit) * BigInt(gasPrice)).toString()) },
     { key: "fee", label: zh ? "最高单价" : "Maximum gas price", children: `${formatNativeUnits(gasPrice, 9)} Gwei` },
@@ -64,22 +98,35 @@ export default function WriteOperationPanel({ operation, onChange, active = true
   return <div className="flex flex-col gap-4">
     <StatusBanner
       tone={operationStateTone(operation.state)}
-      title={labels[operation.state] || operation.state}
+      title={isRevocation && operation.state === "succeeded" ? (zh ? "回执区块委托已清除" : "Delegation cleared at receipt block") : labels[operation.state] || operation.state}
       meta={`#${operation.id}`}
       actions={<>
-        {canAuthorize && <Button danger type="primary" loading={busy} onClick={() => run(() => executeEvmWrite(operation))}>{zh ? "确认此计划并广播" : "Authorize this plan and broadcast"}</Button>}
+        {canAuthorize && <Button danger type="primary" loading={busy} onClick={() => run(() => executeEvmWrite(operation))}>{zh ? "确认并广播" : "Confirm and broadcast"}</Button>}
         {canReconcile && <Button loading={busy} onClick={() => run(() => reconcileEvmWrite(operation.id))}>{zh ? "核对链上回执" : "Check on-chain receipt"}</Button>}
       </>}
     />
+    {operation.state === "prepared" && invalidatedId === operation.id && <Hint>{zh ? "页面已切换，请重新准备交易计划。" : "This confirmation expired when the view was hidden. Prepare a new plan."}</Hint>}
     {canAuthorize && <Hint tone="warning">{zh ? "确认后交易会签名并广播到链上，已广播的交易无法撤回。" : "Authorizing signs and broadcasts on-chain. Broadcast transactions cannot be recalled."}</Hint>}
-    {operation.state === "prepared" && plan.batch_request_id && <Hint>{zh ? "此子任务由固定批次统一授权，请查看父批次。" : "This child requires authorization through its frozen parent batch."}</Hint>}
+    {operation.state === "prepared" && plan.batch_request_id && <Hint>{zh ? "此子任务由批次统一授权，请查看父批次。" : "This child requires authorization through its parent batch."}</Hint>}
     {(error || operation.error?.message) && <Alert type="error" showIcon title={error || operation.error.message} />}
-    {operation.result?.value && <div className="flex min-w-0 items-center gap-2 rounded-md bg-muted px-3 py-2 text-xs">
+    {transactionHash && <div className="flex min-w-0 items-center gap-2 rounded-md bg-muted px-3 py-2 text-xs">
       <span className="shrink-0 text-muted-foreground">{zh ? "交易哈希" : "Tx hash"}</span>
-      <Typography.Text copyable className="min-w-0 break-all !font-mono !text-xs">{operation.result.value}</Typography.Text>
+      <Mono copyable>{transactionHash}</Mono>
     </div>}
+    {isRevocation && <DataList items={[
+      { key: "action", label: zh ? "操作" : "Action", children: zh ? "撤销账户委托（账户自付 Gas）" : "Revoke delegation (self-funded)" },
+      { key: "delegate", label: zh ? "原委托目标" : "Previous delegate", children: <Mono copyable>{tx.revocation?.previous_delegate}</Mono> },
+      { key: "authorizationNonce", label: zh ? "授权 Nonce" : "Authorization nonce", children: tx.revocation?.authorization_nonce },
+    ]} />}
+    {revocation && <DataList items={[
+      { key: "execution", label: zh ? "交易执行" : "Transaction execution", children: revocation.execution_success ? (zh ? "成功" : "Succeeded") : (zh ? "回滚" : "Reverted") },
+      { key: "block", label: zh ? "核对区块" : "Receipt block", children: <Mono>{revocation.receipt_block_number}</Mono> },
+      { key: "delegation", label: zh ? "区块结束时委托" : "Delegation at block end", children: revocation.verification_error || !revocation.delegation ? (zh ? "待核对" : "Unverified") : revocation.delegation.state.kind === "empty" ? (zh ? "已清除" : "Cleared") : (zh ? "代码仍非空" : "Code remains") },
+    ]} />}
+    {revocation?.verification_error && <Alert type="error" showIcon title={revocation.verification_error.message} />}
     <DataList items={items} />
     <TechDetails summary={zh ? "连接信息" : "Connection"}>
+      {isRevocation && <p className="mb-3 text-xs text-muted-foreground">{zh ? "Gas 仅按协议固有消耗计算，未模拟执行或确认链支持。委托核对反映回执区块结束时的状态。" : "Gas uses protocol intrinsic cost only; execution and chain support are not simulated. Delegation reflects state at the end of the receipt block."}</p>}
       <DataList items={[
         { key: "rpc", label: "RPC", wide: true, children: <Mono>{plan.endpoint?.replace("__bk_session_credential__", "{credential}")}</Mono> },
         { key: "chain", label: zh ? "网络 ID" : "Network ID", children: String(tx.chain_id) },

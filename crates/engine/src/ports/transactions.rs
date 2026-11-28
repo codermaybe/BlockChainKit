@@ -4,6 +4,7 @@ use serde_json::Value;
 use std::sync::Arc;
 
 use crate::domain::error::StructuredError;
+pub use crate::domain::write::{RevocationCheck, TransactionReceipt};
 use crate::domain::write::{SessionIdentity, TransactionPlan, WriteIntent};
 
 // Operation-scoped connection material; never serialize or debug-print it.
@@ -21,6 +22,8 @@ pub struct SignedTransaction {
 }
 
 #[async_trait]
+/// All returned errors and emitted evidence are non-secret. Adapters scrub
+/// connection credentials before returning protocol failure details.
 pub trait TransactionPort: Send + Sync {
     async fn import_identity(&self, secret: String) -> Result<SessionIdentity, StructuredError>;
     async fn revoke_identity(&self, reference: &str) -> Result<(), StructuredError>;
@@ -39,6 +42,14 @@ pub trait TransactionPort: Send + Sync {
         expected_network: &str,
         intents: &[WriteIntent],
     ) -> Result<Vec<TransactionPlan>, StructuredError> {
+        if intents
+            .iter()
+            .any(|intent| matches!(intent, WriteIntent::RevokeDelegation { .. }))
+        {
+            return Err(crate::domain::error::invalid_request(
+                "delegation revocation requires an independently authorized operation",
+            ));
+        }
         let mut plans: Vec<TransactionPlan> = Vec::new();
         for (index, intent) in intents.iter().enumerate() {
             let mut plan = self
@@ -89,6 +100,20 @@ pub trait TransactionPort: Send + Sync {
         plan: &TransactionPlan,
         hash: &str,
     ) -> Result<Option<bool>, StructuredError>;
+    async fn receipt_details(
+        &self,
+        connection: &WriteConnection,
+        plan: &TransactionPlan,
+        hash: &str,
+    ) -> Result<Option<TransactionReceipt>, StructuredError> {
+        Ok(self
+            .receipt(connection, plan, hash)
+            .await?
+            .map(|execution_success| TransactionReceipt {
+                execution_success,
+                revocation: None,
+            }))
+    }
 }
 
 /// Operation-scoped, already sanitized RPC evidence. Signing secrets never enter it.

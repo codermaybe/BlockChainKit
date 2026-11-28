@@ -1,5 +1,5 @@
 {
-  "protocol": 11,
+  "protocol": 13,
   "core": "blockchainkit-native-core",
   "capabilities": [
     "account-inspection",
@@ -13,6 +13,13 @@
     "explorer-read",
     "solana-read-batch",
     "evm-draft-tools",
-    "evm-diagnostics"
+    "evm-diagnostics",
+    "evm-abi-codec",
+    "managed-artifact-read",
+    "evm-delegation",
+    "evm-delegation-revocation",
+    "evm-transaction-inspection",
+    "evm-pending-transactions",
+    "local-base64-decode"
   ]
 }

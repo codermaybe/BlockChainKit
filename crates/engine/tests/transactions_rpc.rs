@@ -15,11 +15,17 @@ use engine::domain::write::{ExecuteWriteRequest, PrepareWriteRequest, WriteInten
 use engine::engine::Engine;
 use serde_json::{Value, json};
 
+struct EstimatePause {
+    entered: tokio::sync::oneshot::Sender<()>,
+    release: std::sync::mpsc::Receiver<()>,
+}
+
 struct RpcStub {
     url: String,
     stopped: Arc<AtomicBool>,
     broadcasts: Arc<AtomicUsize>,
     requests: Arc<std::sync::Mutex<Vec<Value>>>,
+    estimate_pause: Arc<std::sync::Mutex<Option<EstimatePause>>>,
     worker: Option<std::thread::JoinHandle<()>>,
 }
 
@@ -45,6 +51,8 @@ impl RpcStub {
         let stopped = Arc::new(AtomicBool::new(false));
         let broadcasts = Arc::new(AtomicUsize::new(0));
         let requests = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let estimate_pause = Arc::new(std::sync::Mutex::new(None::<EstimatePause>));
+        let pause = estimate_pause.clone();
         let (stop, sent, seen) = (stopped.clone(), broadcasts.clone(), requests.clone());
         let worker = std::thread::spawn(move || {
             while !stop.load(Ordering::SeqCst) {
@@ -123,6 +131,11 @@ impl RpcStub {
                     method => panic!("unexpected RPC method {method}"),
                 };
                 if request["method"] == "eth_estimateGas" {
+                    let next = pause.lock().unwrap().take();
+                    if let Some(next) = next {
+                        let _ = next.entered.send(());
+                        let _ = next.release.recv_timeout(Duration::from_secs(2));
+                    }
                     std::thread::sleep(Duration::from_millis(estimate_delay_ms));
                 }
                 let response = if revert_estimate && request["method"] == "eth_estimateGas" {
@@ -143,8 +156,21 @@ impl RpcStub {
             stopped,
             broadcasts,
             requests,
+            estimate_pause,
             worker: Some(worker),
         }
+    }
+
+    fn pause_next_estimate(
+        &self,
+    ) -> (
+        tokio::sync::oneshot::Receiver<()>,
+        std::sync::mpsc::Sender<()>,
+    ) {
+        let (entered, waiting) = tokio::sync::oneshot::channel();
+        let (resume, release) = std::sync::mpsc::channel();
+        *self.estimate_pause.lock().unwrap() = Some(EstimatePause { entered, release });
+        (waiting, resume)
     }
 }
 
@@ -468,6 +494,175 @@ async fn native_quote_sign_broadcast_and_receipt_keep_secret_out_of_every_record
         .revoke_session_identity(&identity.reference)
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn forgetting_a_shared_identity_invalidates_existing_plans_without_broadcasting() {
+    let stub = RpcStub::new();
+    let dir = TempDir::new("forget-before-signing");
+    let engine = core(&dir).await;
+    let secret = format!("{:064x}", 1);
+    let identity = engine
+        .import_session_identity(secret.clone())
+        .await
+        .unwrap();
+    let shared = engine
+        .import_session_identity(secret.clone())
+        .await
+        .unwrap();
+    assert_eq!(identity.reference, shared.reference);
+    let prepared = engine
+        .prepare_write(PrepareWriteRequest {
+            request_id: "forget-existing-plan".into(),
+            endpoint: stub.url.clone(),
+            credential_ref: None,
+            identity_ref: shared.reference.clone(),
+            expected_network: "0x1".into(),
+            intent: WriteIntent::Transfer {
+                to: format!("0x{}", "2".repeat(40)),
+                amount: "1".into(),
+            },
+        })
+        .await
+        .unwrap();
+
+    engine
+        .revoke_session_identity(&identity.reference)
+        .await
+        .unwrap();
+    let stored = engine.get_operation(prepared.id).await.unwrap().unwrap();
+    assert_eq!(stored.state, OperationState::Prepared);
+    assert_eq!(stored.plan_digest, prepared.plan_digest);
+    // Re-importing the same public address must not resurrect an old plan's
+    // revoked reference, including when another view still displays the plan.
+    let replacement = engine.import_session_identity(secret).await.unwrap();
+    assert_eq!(replacement.address, identity.address);
+    assert_ne!(replacement.reference, identity.reference);
+    let authorization = ExecuteWriteRequest {
+        operation_id: prepared.id.0,
+        plan_digest: prepared.plan_digest.clone(),
+        confirmed: true,
+    };
+    engine.execute_write(authorization.clone()).await.unwrap();
+    let failed = until(&engine, prepared.id, |record| {
+        record.state == OperationState::Failed
+    })
+    .await;
+    assert_eq!(
+        failed.error.unwrap().code,
+        engine::domain::error::ErrorCode::InvalidRequest
+    );
+    assert_eq!(stub.broadcasts.load(Ordering::SeqCst), 0);
+    let repeated = engine.execute_write(authorization).await.unwrap();
+    assert_eq!(repeated.state, OperationState::Failed);
+    assert_eq!(stub.broadcasts.load(Ordering::SeqCst), 0);
+    engine.wait_for_idle().await.unwrap();
+}
+
+#[tokio::test]
+async fn forgetting_during_authorized_validation_prevents_signing_and_broadcasting() {
+    let stub = RpcStub::new();
+    let dir = TempDir::new("forget-during-validation");
+    let engine = core(&dir).await;
+    let identity = engine
+        .import_session_identity(format!("{:064x}", 1))
+        .await
+        .unwrap();
+    let prepared = engine
+        .prepare_write(PrepareWriteRequest {
+            request_id: "forget-validating-plan".into(),
+            endpoint: stub.url.clone(),
+            credential_ref: None,
+            identity_ref: identity.reference.clone(),
+            expected_network: "0x1".into(),
+            intent: WriteIntent::Transfer {
+                to: format!("0x{}", "2".repeat(40)),
+                amount: "1".into(),
+            },
+        })
+        .await
+        .unwrap();
+    let (validating, resume) = stub.pause_next_estimate();
+    engine
+        .execute_write(ExecuteWriteRequest {
+            operation_id: prepared.id.0,
+            plan_digest: prepared.plan_digest,
+            confirmed: true,
+        })
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(2), validating)
+        .await
+        .unwrap()
+        .unwrap();
+    engine
+        .revoke_session_identity(&identity.reference)
+        .await
+        .unwrap();
+    resume.send(()).unwrap();
+    let failed = until(&engine, prepared.id, |record| {
+        record.state == OperationState::Failed
+    })
+    .await;
+    assert_eq!(
+        failed.error.unwrap().code,
+        engine::domain::error::ErrorCode::InvalidRequest
+    );
+    assert_eq!(stub.broadcasts.load(Ordering::SeqCst), 0);
+    engine.wait_for_idle().await.unwrap();
+}
+
+#[tokio::test]
+async fn forgetting_after_submission_preserves_receipt_reconciliation_and_does_not_rebroadcast() {
+    let stub = RpcStub::new();
+    let dir = TempDir::new("forget-after-submission");
+    let engine = core(&dir).await;
+    let identity = engine
+        .import_session_identity(format!("{:064x}", 1))
+        .await
+        .unwrap();
+    let prepared = engine
+        .prepare_write(PrepareWriteRequest {
+            request_id: "forget-submitted-plan".into(),
+            endpoint: stub.url.clone(),
+            credential_ref: None,
+            identity_ref: identity.reference.clone(),
+            expected_network: "0x1".into(),
+            intent: WriteIntent::Transfer {
+                to: format!("0x{}", "2".repeat(40)),
+                amount: "1".into(),
+            },
+        })
+        .await
+        .unwrap();
+    let authorization = ExecuteWriteRequest {
+        operation_id: prepared.id.0,
+        plan_digest: prepared.plan_digest.clone(),
+        confirmed: true,
+    };
+    engine.execute_write(authorization.clone()).await.unwrap();
+    let submitted = until(&engine, prepared.id, |record| {
+        record.state == OperationState::Submitted
+    })
+    .await;
+    engine
+        .revoke_session_identity(&identity.reference)
+        .await
+        .unwrap();
+    engine
+        .revoke_session_identity(&identity.reference)
+        .await
+        .unwrap();
+    let kept = engine.get_operation(prepared.id).await.unwrap().unwrap();
+    assert_eq!(kept.state, OperationState::Submitted);
+    assert_eq!(kept.result, submitted.result);
+    let confirmed = engine.reconcile_write(prepared.id, None).await.unwrap();
+    assert_eq!(confirmed.state, OperationState::Succeeded);
+    assert_eq!(confirmed.result, submitted.result);
+    let repeated = engine.execute_write(authorization).await.unwrap();
+    assert_eq!(repeated.state, OperationState::Succeeded);
+    assert_eq!(stub.broadcasts.load(Ordering::SeqCst), 1);
+    engine.wait_for_idle().await.unwrap();
 }
 
 #[tokio::test]

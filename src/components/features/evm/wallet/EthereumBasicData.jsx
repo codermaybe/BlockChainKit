@@ -1,36 +1,118 @@
+import { useToolActive } from "../../../../state/ToolLifecycleContext.jsx";
+import { useOperationRefresh } from "../../../../hooks/useOperationRefresh.js";
 import { useEffect, useRef, useState } from "react";
-import { Alert, Button } from "antd";
-import { startEvmDiagnostics } from "../../../../native/client.js";
+import { Alert, Button, Input, InputNumber, Segmented, Select } from "antd";
+import { startEvmDiagnostics, startPendingTransactions, startTransactionInspection, waitForOperation } from "../../../../native/client.js";
 import { useChainRpc } from "../../../../hooks/useChainRpc.js";
 import { useI18n } from "../../../../lib/i18n.jsx";
 import ChainRpcSelector from "../../../shared/ChainRpcSelector.jsx";
 import ReadBatchOperationPanel from "../../../shared/ReadBatchOperationPanel.jsx";
-import { FormPanel, FormSection, Hint, ResultPanel, ToolLayout } from "../../../kit/workspace.jsx";
+import PendingTransactionsPanel from "../../../shared/PendingTransactionsPanel.jsx";
+import TransactionInspectionPanel from "../../../shared/TransactionInspectionPanel.jsx";
+import { AdvancedOptions, Field, FormPanel, FormSection, ResultPanel, ToolLayout } from "../../../kit/workspace.jsx";
 
-export default function EthereumBasicData() {
-  const { locale }=useI18n(); const zh=locale==="zh";
-  const chain=useChainRpc();
-  const [batch,setBatch]=useState(null); const [busy,setBusy]=useState(false); const [error,setError]=useState("");
-  const view=useRef(null);
-  useEffect(()=>{const controller=new AbortController();view.current=controller;setBatch(null);setError("");setBusy(false);return()=>controller.abort();},[chain.chainKey,chain.rpc]);
-  const start=async()=>{
-    const signal=view.current.signal; setBusy(true);setError("");setBatch(null);
-    try {const next=await startEvmDiagnostics({endpoint:chain.rpc,expectedNetwork:chain.chainId});if(!signal.aborted)setBatch(next);}
-    catch(cause){if(!signal.aborted)setError(cause.message);}
-    finally{if(!signal.aborted)setBusy(false);}
+const TEXT = {
+  zh: { network: "网络", transaction: "交易", pending: "交易池", mode: "查询类型", queryNetwork: "创建网络查询", queryTransaction: "查询交易", start: "开始监听", hash: "交易哈希", duration: "监听时长", limit: "最多哈希数", interval: "轮询间隔", options: "监听选项", scope: "仅观察当前 RPC 节点；需要节点支持待处理交易过滤器。", networkResult: "网络数据", transactionResult: "交易与回执", pendingResult: "待处理交易", empty: "暂无结果", seconds: "秒", existing: "已有监听任务，可在结果区停止。" },
+  en: { network: "Network", transaction: "Transaction", pending: "Pending pool", mode: "Query type", queryNetwork: "Start network queries", queryTransaction: "Inspect transaction", start: "Start observation", hash: "Transaction hash", duration: "Duration", limit: "Maximum hashes", interval: "Poll interval", options: "Observation options", scope: "Observes the current RPC node; pending transaction filters must be supported.", networkResult: "Network data", transactionResult: "Transaction and receipt", pendingResult: "Pending transactions", empty: "No results yet", seconds: "s", existing: "An observation is active. Stop it in the results panel." },
+};
+const ACTIVE = new Set(["prepared", "running", "cancel_requested"]);
+
+export default function EthereumBasicData({ active: requestedActive = true }) {
+  const active = useToolActive(requestedActive);
+  const { locale } = useI18n();
+  const text = TEXT[locale] || TEXT.en;
+  const chain = useChainRpc();
+  const [mode, setMode] = useState("network");
+  const [hash, setHash] = useState("");
+  const [duration, setDuration] = useState(60000);
+  const [maxHashes, setMaxHashes] = useState(200);
+  const [interval, setIntervalMs] = useState(3000);
+  const [batch, setBatch] = useState(null);
+  const [transaction, setTransaction] = useState(null);
+  const [observation, setObservation] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const view = useRef(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    view.current = { controller, pending: false };
+    setBusy(false);
+    if (!active) controller.abort();
+    return () => { controller.abort(); view.current?.controller.abort(); };
+  }, [chain.chainKey, chain.rpc, active]);
+  useEffect(() => { setBatch(null); setTransaction(null); setObservation(null); setError(""); }, [chain.chainKey, chain.rpc]);
+  useOperationRefresh(transaction, active && mode === "transaction", setTransaction, cause => setError(cause.message));
+  const invalidate = () => {
+    view.current?.controller.abort();
+    view.current = { controller: new AbortController(), pending: false };
+    setBusy(false); setError("");
   };
+  const activeObservation = observation && ACTIVE.has(observation.operation.state);
+  const start = async (nextMode = mode, nextHash = hash) => {
+    const current = view.current;
+    if (!active || !current || current.controller.signal.aborted || current.pending || (nextMode === "pending" && activeObservation)) return;
+    current.pending = true;
+    const { signal } = current.controller;
+    setBusy(true); setError("");
+    if (nextMode === "network") setBatch(null);
+    if (nextMode === "transaction") setTransaction(null);
+    try {
+      const connection = { endpoint: chain.rpc, expectedNetwork: chain.chainId };
+      if (nextMode === "network") {
+        const next = await startEvmDiagnostics(connection);
+        if (!signal.aborted) setBatch(next);
+      } else if (nextMode === "transaction") {
+        const operation = await startTransactionInspection({ ...connection, hash: nextHash.trim() });
+        if (signal.aborted) return;
+        setTransaction(operation);
+        const next = await waitForOperation(operation, { signal });
+        if (!signal.aborted) setTransaction(next);
+      } else {
+        const next = await startPendingTransactions({ ...connection, pollIntervalMs: interval, maxDurationMs: duration, maxHashes });
+        if (!signal.aborted) setObservation(next);
+      }
+    } catch (cause) {
+      if (!signal.aborted) {
+        setError(cause.message);
+        if (nextMode === "transaction" && cause.operation) setTransaction(cause.operation);
+      }
+    } finally { current.pending = false; if (!signal.aborted) setBusy(false); }
+  };
+  const inspect = (value) => {
+    invalidate(); setMode("transaction"); setHash(value); setTransaction(null);
+    void start("transaction", value);
+  };
+  const empty = mode === "network" ? !batch : mode === "transaction" ? !transaction : !observation;
   return <ToolLayout
     form={<FormPanel footer={<>
-      {error&&<Alert type="error" showIcon title={error} />}
-      <Button type="primary" block loading={busy} onClick={start}>{zh?"创建网络查询":"Start network queries"}</Button>
+      {error && !(mode === "transaction" && transaction?.error) && <Alert type="error" showIcon title={error} />}
+      <Button type="primary" block loading={busy} disabled={mode === "pending" && !!activeObservation} onClick={() => start()}>
+        {mode === "network" ? text.queryNetwork : mode === "transaction" ? text.queryTransaction : text.start}
+      </Button>
+      {mode === "pending" && activeObservation && <p className="m-0 text-xs text-muted-foreground">{text.existing}</p>}
     </>}>
-      <FormSection title={zh?"网络":"Network"}>
-        <ChainRpcSelector {...chain} disabled={busy} />
-        <Hint>{zh?"各项读取独立执行，不保证来自同一区块；费用建议不等于交易报价。":"Reads run independently and may come from different blocks. Fee suggestions are not quotes."}</Hint>
+      <FormSection title={text.network}><ChainRpcSelector {...chain} disabled={busy} /></FormSection>
+      <FormSection title={text.mode}>
+        <Segmented block disabled={busy} value={mode} options={["network", "transaction", "pending"].map(value => ({ value, label: text[value] }))} onChange={(value) => { invalidate(); setMode(value); }} />
+        {mode === "transaction" && <Field label={text.hash} htmlFor="transaction-hash">
+          <Input id="transaction-hash" className="font-mono" value={hash} placeholder="0x…" maxLength={66} onChange={(event) => { invalidate(); setHash(event.target.value); setTransaction(null); }} onPressEnter={(event) => { if (!event.nativeEvent?.isComposing) void start(); }} />
+        </Field>}
+        {mode === "pending" && <>
+          <p className="m-0 text-xs text-muted-foreground">{text.scope}</p>
+          <AdvancedOptions title={text.options} summary={`${duration / 1000} ${text.seconds} · ${maxHashes}`}>
+            <div className="flex flex-col gap-3">
+              <Field label={text.duration}><Select aria-label={text.duration} className="w-full" value={duration} disabled={busy || !!activeObservation} options={[30000, 60000, 300000].map(value => ({ value, label: `${value / 1000} ${text.seconds}` }))} onChange={setDuration} /></Field>
+              <Field label={text.limit}><InputNumber aria-label={text.limit} className="!w-full" min={1} max={1000} precision={0} value={maxHashes} disabled={busy || !!activeObservation} onChange={(value) => setMaxHashes(value ?? 200)} /></Field>
+              <Field label={text.interval}><Select aria-label={text.interval} className="w-full" value={interval} disabled={busy || !!activeObservation} options={[1000, 3000, 5000, 10000].map(value => ({ value, label: `${value / 1000} ${text.seconds}` }))} onChange={setIntervalMs} /></Field>
+            </div>
+          </AdvancedOptions>
+        </>}
       </FormSection>
     </FormPanel>}
-    result={<ResultPanel title={zh?"网络数据":"Network data"} empty={!batch} emptyText={zh?"选择网络后创建查询，结果包含最新区块、Gas 价格与优先费建议。":"Pick a network and start a query for the latest block, gas price, and priority fee."}>
-      {batch&&<ReadBatchOperationPanel key={batch.operation.id} batch={batch} />}
+    result={<ResultPanel title={text[`${mode}Result`]} empty={empty} emptyText={text.empty}>
+      {mode === "network" && batch && <ReadBatchOperationPanel active={active} key={batch.operation.id} batch={batch} />}
+      {mode === "transaction" && transaction && <TransactionInspectionPanel operation={transaction} />}
+      {mode === "pending" && observation && <PendingTransactionsPanel active={active} key={observation.operation.id} observation={observation} onChange={setObservation} onInspect={inspect} />}
     </ResultPanel>}
   />;
 }

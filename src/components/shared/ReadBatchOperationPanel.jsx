@@ -1,3 +1,4 @@
+import { useToolActive } from "../../state/ToolLifecycleContext.jsx";
 import { useEffect, useRef, useState } from "react";
 import { Alert, Button, Table } from "antd";
 import { cancelOperation, getEvmReadBatch, watchEvmReadBatch } from "../../native/client.js";
@@ -6,7 +7,8 @@ import DiagnosticRows from "./DiagnosticRows.jsx";
 import { downloadCsv, operationStateLabel, operationStateTone } from "../../utils/presentation.js";
 import { DataList, Hint, Mono, StateTag, StatusBanner, TechDetails } from "../kit/workspace.jsx";
 
-export default function ReadBatchOperationPanel({ batch, active = true }) {
+export default function ReadBatchOperationPanel({ batch, active: requestedActive = true }) {
+  const active = useToolActive(requestedActive);
   const { locale } = useI18n();
   const zh = locale === "zh";
   const [snapshot, setSnapshot] = useState(batch);
@@ -28,6 +30,7 @@ export default function ReadBatchOperationPanel({ batch, active = true }) {
   }, [active, id]);
   const cancel = async () => {
     const signal = view.current.signal;
+    if (!active || signal.aborted || busy) return;
     setBusy(true); setError("");
     try {
       await cancelOperation(id);
@@ -39,8 +42,8 @@ export default function ReadBatchOperationPanel({ batch, active = true }) {
   };
   const { operation, rows, children, decimals, symbol, diagnostics } = snapshot;
   const plan = operation.plan_snapshot;
-  const labels = zh ? { prepared:"固定查询已记录",running:"Rust 正在执行查询",cancel_requested:"正在停止查询",succeeded:"全部查询完成",failed:"部分任务未成功，请查看详情",cancelled:"查询已停止，完成结果已保留",interrupted:"查询已中断，不会自动重跑" }
-    : { prepared:"Frozen reads recorded",running:"Native Core is executing reads",cancel_requested:"Stopping reads",succeeded:"All reads completed",failed:"Some tasks failed; inspect details",cancelled:"Stopped; completed results preserved",interrupted:"Interrupted; no automatic rerun" };
+  const labels = zh ? { prepared:"查询待执行",running:"查询中",cancel_requested:"正在停止查询",succeeded:"全部查询完成",failed:"部分任务未成功，请查看详情",cancelled:"查询已停止，完成结果已保留",interrupted:"查询已中断，不会自动重跑" }
+    : { prepared:"Query prepared",running:"Reading",cancel_requested:"Stopping reads",succeeded:"All reads completed",failed:"Some tasks failed; inspect details",cancelled:"Stopped; completed results preserved",interrupted:"Interrupted; no automatic rerun" };
   const metadataErrors = plan.asset.kind === "erc20" ? children.slice(0,2).filter((child) => child.error) : [];
   const asset = diagnostics ? (plan.asset.kind === "network_data" ? (zh ? "网络 / Gas" : "Network / gas") : (zh ? "账户" : "Account")) : plan.asset.kind === "native" ? (zh ? "原生币" : "Native asset") : plan.asset.token;
   const meta = diagnostics ? `#${operation.id} · ${asset}` : (zh ? `#${operation.id} · 共 ${rows.length} 项；成功 ${rows.filter((row) => row.state === "succeeded").length}` : `#${operation.id} · ${rows.length} rows; ${rows.filter((row) => row.state === "succeeded").length} succeeded`);
@@ -61,18 +64,19 @@ export default function ReadBatchOperationPanel({ batch, active = true }) {
     {(error || operation.error?.message) && <Alert type="error" showIcon title={error || operation.error.message} />}
     {diagnostics ? <DiagnosticRows rows={diagnostics} /> : <Table rowKey="operation_id" dataSource={rows} size="small" pagination={{pageSize:10,hideOnSinglePage:true,size:"small"}} scroll={{x:"max-content"}} columns={[
       {title:"ID",dataIndex:"operation_id"},
-      {title:zh ? "地址" : "Address",dataIndex:"address",render:(value) => <Mono>{value}</Mono>},
+      {title:zh ? "地址" : "Address",dataIndex:"address",render:(value) => <Mono copyable>{value}</Mono>},
       {title:zh ? "状态" : "State",dataIndex:"state",render:(state) => <StateTag tone={operationStateTone(state)}>{operationStateLabel(state, locale)}</StateTag>},
       {title:zh ? "余额" : "Balance",align:"right",render:(_,row) => row.display_value == null ? "—" : <Mono className="font-medium">{`${row.display_value} ${symbol || ""}`.trim()}</Mono>},
       {title:zh ? "原始数值" : "Raw value",dataIndex:"raw_value",render:(value) => value == null ? "—" : <Mono className="text-muted-foreground">{value}</Mono>},
       {title:zh ? "错误" : "Error",render:(_,row) => row.error?.message ? <span className="text-xs text-destructive">{row.error.message}</span> : "—"},
     ]} />}
-    <TechDetails summary={zh ? "连接信息" : "Connection"}>
+    <TechDetails summary={zh ? "数据与连接" : "Data and connection"}>
+      <p className="mb-3 text-xs text-muted-foreground">{zh ? "各项读取独立执行，不代表同一区块快照；费用建议不等于交易报价。" : "Reads are independent and may come from different blocks. Fee suggestions are not transaction quotes."}</p>
       <DataList items={[
         { key:"id",label:zh ? "批次 ID" : "Batch ID",children:operation.id },
         { key:"network",label:zh ? "预期网络 ID" : "Expected network",children:plan.expected_network },
         { key:"asset",label:zh ? "资产" : "Asset",children:asset },
-        { key:"concurrency",label:zh ? "Native 并发上限" : "Native concurrency limit",children:plan.concurrency },
+        { key:"concurrency",label:zh ? "并发上限" : "Concurrency limit",children:plan.concurrency },
         { key:"rpc",label:"RPC",wide:true,children:<Mono>{plan.endpoint.replace("__bk_session_credential__","{credential}")}</Mono> },
       ]} />
     </TechDetails>

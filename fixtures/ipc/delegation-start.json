@@ -1,0 +1,14 @@
+{
+  "request_id": "delegation-fixture",
+  "adapter": {
+    "kind": "json_rpc",
+    "endpoint": "https://rpc.example/{credential}",
+    "credential_ref": "session-credential-reference"
+  },
+  "method": {
+    "kind": "delegation",
+    "address": "0x1111111111111111111111111111111111111111"
+  },
+  "expected_network": "0x1",
+  "source_operation_id": null
+}

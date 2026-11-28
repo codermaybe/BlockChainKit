@@ -1,3 +1,4 @@
+import { useToolActive } from "../../../../state/ToolLifecycleContext.jsx";
 import { useEffect, useRef, useState } from "react";
 import { Alert, Button, Checkbox, Input, InputNumber } from "antd";
 import { useAbiDescription } from "../../../../hooks/useAbiDescription.js";
@@ -8,7 +9,8 @@ import ChainRpcSelector from "../../../shared/ChainRpcSelector.jsx";
 import ObservationOperationPanel from "../../../shared/ObservationOperationPanel.jsx";
 import { AdvancedOptions, Field, FormPanel, FormSection, ResultPanel, ToolLayout } from "../../../kit/workspace.jsx";
 
-export default function ContractEventListener() {
+export default function ContractEventListener({ active: requestedActive = true }) {
+  const active = useToolActive(requestedActive);
   const { locale } = useI18n();
   const zh = locale === "zh";
   const chain = useChainRpc();
@@ -22,23 +24,28 @@ export default function ContractEventListener() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const view = useRef(null);
+  const pending = useRef(false);
   useEffect(() => {
     const controller=new AbortController();view.current=controller;
+    pending.current = false; setBusy(false);
+    if (!active) controller.abort();
     return () => controller.abort();
-  }, [chain.chainKey, chain.rpc]);
-  useEffect(() => {setBusy(false);setError("");setObservation(null);}, [chain.chainKey, chain.rpc]);
-  const { description, error: abiError, loading: abiLoading } = useAbiDescription(abi);
+  }, [chain.chainKey, chain.rpc, address, active]);
+  useEffect(() => {setBusy(false);setError("");setObservation(null);}, [chain.chainKey, chain.rpc, address]);
+  const { description, error: abiError, loading: abiLoading } = useAbiDescription(abi, active);
   const rows = description.events.map((event) => ({ key: event.signature, name: event.name, anonymous: event.anonymous, inputs: event.inputs.map((p) => `${p.type} ${p.name || ""}`.trim()).join(", ") }));
   const selectable = rows.filter((row) => !row.anonymous).map((row) => row.key);
   const toggle = (key, checked) => setEvents((current) => checked ? [...current, key] : current.filter((item) => item !== key));
   const start = async () => {
     const signal=view.current.signal;
+    if (!active || signal.aborted || pending.current) return;
+    pending.current = true;
     setBusy(true); setError("");
     try {
       const next=await startEvmObservation({endpoint:chain.rpc,expectedNetwork:chain.chainId,address,abi,events,fromBlock,pollIntervalMs,maxPolls});
       if (!signal.aborted) setObservation(next);
     } catch (cause) { if (!signal.aborted) setError(cause.message); }
-    finally { if (!signal.aborted) setBusy(false); }
+    finally { if (!signal.aborted) { pending.current = false; setBusy(false); } }
   };
   return <ToolLayout
     form={<FormPanel footer={<>
@@ -88,8 +95,8 @@ export default function ContractEventListener() {
         </AdvancedOptions>
       </FormSection>
     </FormPanel>}
-    result={<ResultPanel title={zh ? "观察结果" : "Observation"} empty={!observation} emptyText={zh ? "创建观察后，事件会实时出现在这里。关闭页面不会停止任务，历史观察可从任务中心恢复。" : "Events appear here once the observation starts. Leaving the page keeps it running; saved observations resume from the task center."}>
-      {observation && <ObservationOperationPanel key={observation.operation.id} observation={observation} onContinuation={setObservation} />}
+    result={<ResultPanel title={zh ? "观察结果" : "Observation"} empty={!observation} emptyText={zh ? "启动后在此查看事件" : "Start an observation to see events here."}>
+      {observation && <ObservationOperationPanel active={active} key={observation.operation.id} observation={observation} onContinuation={setObservation} />}
     </ResultPanel>}
   />;
 }

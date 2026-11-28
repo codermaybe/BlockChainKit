@@ -183,6 +183,7 @@ pub fn advance_write(
         (S::Broadcasting | S::Submitted, T::Unknown) => Ok(S::Indeterminate),
         (S::Submitted | S::Indeterminate, T::Succeed) => Ok(S::Succeeded),
         (S::Submitted | S::Indeterminate, T::Fail) => Ok(S::Failed),
+        (state @ (S::Submitted | S::Indeterminate), T::Checkpoint) => Ok(state),
         (S::Broadcasting | S::Submitted | S::Indeterminate, _) => Err(StructuredError::new(
             ErrorCode::InvalidTransition,
             "submitted write permits only receipt reconciliation",
@@ -195,6 +196,10 @@ pub fn advance_write(
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ReadKind {
+    TransactionInspection,
+    PendingObservation,
+    Delegation,
+    DelegationRevocation,
     Diagnostic,
     ChainId,
     Balance,
@@ -211,6 +216,10 @@ pub enum ReadKind {
 impl ReadKind {
     pub fn as_str(&self) -> &'static str {
         match self {
+            ReadKind::TransactionInspection => "transaction_inspection",
+            ReadKind::PendingObservation => "pending_observation",
+            ReadKind::Delegation => "delegation",
+            ReadKind::DelegationRevocation => "delegation_revocation",
             ReadKind::Diagnostic => "diagnostic",
             ReadKind::ChainId => "chain_id",
             ReadKind::Balance => "balance",

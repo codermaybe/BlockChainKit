@@ -663,7 +663,7 @@ impl Engine {
             Err(error) => Err(self.observation_failure(op, label, error).await?),
         }
     }
-    async fn observation_failure(
+    pub(super) async fn observation_failure(
         &self,
         op: OperationId,
         stage: &str,
@@ -701,7 +701,7 @@ impl Engine {
         self.publish(op, receipt.last_seq, receipt.record.state);
         Ok(super::executor::chain_error_to_structured(&error))
     }
-    async fn observation_evidence(
+    pub(super) async fn observation_evidence(
         &self,
         op: OperationId,
         method: &str,
@@ -732,7 +732,7 @@ impl Engine {
         )
         .await
     }
-    async fn observation_trace(
+    pub(super) async fn observation_trace(
         &self,
         op: OperationId,
         kind: TraceKind,

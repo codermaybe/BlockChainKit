@@ -41,6 +41,10 @@ pub enum InspectionMethod {
     ChainId,
     Balance(Address),
     TransactionCount(Address),
+    Delegation(Address),
+    TransactionInspection {
+        hash: String,
+    },
     ContractCall {
         to: Address,
         abi: String,
@@ -60,6 +64,8 @@ impl InspectionMethod {
             InspectionMethod::ChainId => "eth_chainId",
             InspectionMethod::Balance(_) => "eth_getBalance",
             InspectionMethod::TransactionCount(_) => "eth_getTransactionCount",
+            InspectionMethod::Delegation(_) => "eth_getCode",
+            InspectionMethod::TransactionInspection { .. } => "eth_getTransactionByHash",
             InspectionMethod::ContractCall { .. } => "eth_call",
             InspectionMethod::RpcRead { method, .. } => method.as_str(),
         }
@@ -69,11 +75,17 @@ impl InspectionMethod {
 /// Unvalidated method input as it crosses the engine boundary.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RawMethod {
+    TransactionInspection {
+        hash: String,
+    },
     ChainId,
     Balance {
         address: String,
     },
     TransactionCount {
+        address: String,
+    },
+    Delegation {
         address: String,
     },
     ContractCall {
@@ -93,6 +105,15 @@ impl RawMethod {
     /// strings become trusted values.
     pub fn validate(self) -> Result<InspectionMethod, StructuredError> {
         match self {
+            RawMethod::TransactionInspection { hash } => {
+                Ok(InspectionMethod::TransactionInspection {
+                    hash: super::transaction_inspection::transaction_hash(&hash).map_err(|_| {
+                        super::error::invalid_request(
+                            "transaction hash must be 32 hexadecimal bytes",
+                        )
+                    })?,
+                })
+            }
             RawMethod::RpcRead { method, params } => {
                 let method = RpcReadMethod::parse(&method)?;
                 if !params.is_array() || params.to_string().len() > 1024 * 1024 {
@@ -110,6 +131,9 @@ impl RawMethod {
             RawMethod::TransactionCount { address } => Ok(InspectionMethod::TransactionCount(
                 Address::parse(&address)?,
             )),
+            RawMethod::Delegation { address } => {
+                Ok(InspectionMethod::Delegation(Address::parse(&address)?))
+            }
             RawMethod::ContractCall {
                 to,
                 abi,

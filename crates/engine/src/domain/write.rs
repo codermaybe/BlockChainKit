@@ -1,5 +1,34 @@
 //! Non-secret transaction intents and immutable Native Core quotes.
+use super::{delegation::DelegationObservation, error::StructuredError};
 use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct TransactionReceipt {
+    pub execution_success: bool,
+    pub revocation: Option<RevocationCheck>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RevocationCheck {
+    pub transaction_hash: String,
+    pub receipt_block_number: String,
+    pub receipt_block_hash: String,
+    pub delegation: Option<DelegationObservation>,
+    pub verification_error: Option<StructuredError>,
+}
+
+/// Receipt execution and end-of-block account state are independent evidence.
+/// A partial observation preserves the original hash for later reconciliation.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RevocationOutcome {
+    pub transaction_hash: String,
+    pub execution_success: bool,
+    pub receipt_block_number: String,
+    pub receipt_block_hash: String,
+    pub delegation: Option<DelegationObservation>,
+    pub verification_error: Option<StructuredError>,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionIdentity {
@@ -25,6 +54,28 @@ pub enum WriteIntent {
         function: String,
         args: Vec<String>,
     },
+    RevokeDelegation {
+        account: String,
+        expected_delegate: String,
+    },
+}
+
+pub const DELEGATION_REVOCATION_GAS_LIMIT: u64 = 46_000;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RevocationGasBasis {
+    /// Protocol intrinsic gas only; neither simulation nor chain support verification.
+    Eip7702IntrinsicOnly,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DelegationRevocation {
+    pub previous_delegate: String,
+    #[serde(with = "decimal_u64")]
+    pub authorization_nonce: u64,
+    pub gas_basis: RevocationGasBasis,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -53,6 +104,8 @@ pub struct TransactionPlan {
     #[serde(with = "decimal_u64")]
     pub gas_limit: u64,
     pub fees: TransactionFees,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revocation: Option<DelegationRevocation>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

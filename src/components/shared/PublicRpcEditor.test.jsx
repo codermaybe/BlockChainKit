@@ -1,39 +1,29 @@
-import React from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import PublicRpcEditor from "./PublicRpcEditor.jsx";
+import { ToolActivityProvider } from "../../state/ToolLifecycleContext.jsx";
 import { getConnectionStatus } from "../../native/client.js";
+
 vi.mock("../../native/client.js", () => ({ getConnectionStatus: vi.fn() }));
-vi.mock("../../lib/i18n.jsx", () => ({ useI18n: () => ({ locale: "zh" }) }));
-vi.mock("antd", () => {
-  const Space = ({ children }) => <div>{children}</div>; Space.Compact = Space;
-  return { Space, Alert: ({ title }) => <div role="alert">{title}</div>, Input: ({ value, onChange }) => <input aria-label="RPC" value={value} onChange={onChange} />, Button: ({ children, onClick, disabled }) => <button disabled={disabled} onClick={onClick}>{children}</button> };
-});
+vi.mock("../../lib/i18n.jsx", () => ({ useI18n: () => ({ locale: "en" }) }));
 beforeEach(() => vi.resetAllMocks());
-it("keeps URL edits local until Native validates the complete public profile", async () => {
-  const onSave = vi.fn();
-  getConnectionStatus.mockResolvedValue({ profile: { endpoint: "https://rpc.example/{credential}" } });
-  render(<PublicRpcEditor value="https://rpc.example" onSave={onSave} />);
-  fireEvent.change(screen.getByLabelText("RPC"), { target: { value: "https://rpc.example/{credential}" } });
-  expect(onSave).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByText("保存"));
-  await waitFor(() => expect(onSave).toHaveBeenCalledWith("https://rpc.example/{credential}"));
+
+it("drops an unvalidated URL draft when the tool becomes hidden", () => {
+  const view = render(<ToolActivityProvider active><PublicRpcEditor value="https://rpc.invalid" /></ToolActivityProvider>);
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "https://rpc.invalid/?token=synthetic-draft" } });
+  view.rerender(<ToolActivityProvider active={false}><PublicRpcEditor value="https://rpc.invalid" /></ToolActivityProvider>);
+  expect(screen.queryByRole("textbox", { hidden: true })).toBeNull();
+  view.rerender(<ToolActivityProvider active><PublicRpcEditor value="https://rpc.invalid" /></ToolActivityProvider>);
+  expect(screen.getByRole("textbox")).toHaveValue("https://rpc.invalid");
 });
-it("rejects and clears inline authentication before ordinary IPC or shared settings receive it", async () => {
+
+it("does not apply a delayed validation after hiding the editor", async () => {
+  let finish;
+  getConnectionStatus.mockReturnValue(new Promise(resolve => { finish = resolve; }));
   const onSave = vi.fn();
-  render(<PublicRpcEditor value="https://rpc.example" onSave={onSave} />);
-  fireEvent.change(screen.getByLabelText("RPC"), { target: { value: "https://rpc.example?apikey=session-draft-secret" } });
-  fireEvent.click(screen.getByText("保存"));
-  await screen.findByRole("alert");
-  expect(screen.getByLabelText("RPC").value).toBe("");
-  expect(getConnectionStatus).not.toHaveBeenCalled();
-  expect(onSave).not.toHaveBeenCalled();
-});
-it("preserves Native validation failures without saving an invalid profile", async () => {
-  const onSave = vi.fn();
-  getConnectionStatus.mockRejectedValue(new Error("Invalid public endpoint"));
-  render(<PublicRpcEditor value="partial public input" onSave={onSave} />);
-  fireEvent.click(screen.getByText("保存"));
-  await screen.findByText("Invalid public endpoint");
+  const view = render(<ToolActivityProvider active><PublicRpcEditor value="https://rpc.invalid" onSave={onSave} /></ToolActivityProvider>);
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  view.rerender(<ToolActivityProvider active={false}><PublicRpcEditor value="https://rpc.invalid" onSave={onSave} /></ToolActivityProvider>);
+  await act(async () => finish({ profile: { endpoint: "https://rpc.invalid" } }));
   expect(onSave).not.toHaveBeenCalled();
 });

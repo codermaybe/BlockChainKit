@@ -79,7 +79,7 @@ async fn newer_schema_is_refused_never_downgraded() {
     match refusal {
         Err(StorageError::SchemaTooNew { found, supported }) => {
             assert_eq!(found, 99);
-            assert_eq!(supported, 11);
+            assert_eq!(supported, 13);
         }
         other => panic!("expected SchemaTooNew, got {other:?}"),
     }
@@ -119,7 +119,7 @@ async fn version_two_records_survive_the_write_lifecycle_migration() {
             |row| row.get(0),
         )
         .unwrap();
-    assert_eq!(version, "11");
+    assert_eq!(version, "13");
 }
 
 #[tokio::test]
@@ -149,7 +149,7 @@ async fn version_three_migration_preserves_write_results_claims_and_nonce_owners
             |row| row.get::<_, String>(0)
         )
         .unwrap(),
-        "11"
+        "13"
     );
     assert_eq!(conn.query_row("SELECT operation_id FROM nonce_claim WHERE chain_id = '1' AND address = 'sender' AND nonce = '7'", [], |row| row.get::<_, i64>(0)).unwrap(), 7);
 }
@@ -328,7 +328,7 @@ async fn version_six_read_result_trace_and_request_claim_survive_observation_mig
             |r| r.get::<_, String>(0)
         )
         .unwrap(),
-        "11"
+        "13"
     );
 }
 
@@ -403,7 +403,7 @@ async fn version_seven_dormant_observation_and_checkpoint_survive_preparation_mi
             |r| r.get::<_, String>(0)
         )
         .unwrap(),
-        "11"
+        "13"
     );
 }
 
@@ -612,6 +612,390 @@ async fn version_ten_records_and_claims_survive_diagnostic_grammar_migration() {
             |row| row.get::<_, String>(0)
         )
         .unwrap(),
-        "11"
+        "13"
+    );
+}
+
+#[tokio::test]
+async fn version_eleven_preserves_records_artifacts_claims_and_nonce_ownership() {
+    assert_recent_schema_migration(11).await;
+}
+
+#[tokio::test]
+async fn version_twelve_preserves_records_artifacts_and_both_revocation_nonces() {
+    assert_recent_schema_migration(12).await;
+}
+
+async fn assert_recent_schema_migration(version: u32) {
+    use engine::domain::operation::{
+        AdapterKind, EffectClass, OperationState, ReadKind, ReadResult,
+    };
+    use engine::domain::trace::TraceKind;
+    use engine::ports::records::{ClaimRequest, NewEntry, NonceClaim, RecordPatchFields};
+    use serde_json::json;
+    let dir = TempDir::new("store-recent-schema");
+    let store = open_store(dir.path()).await;
+    let record = store
+        .claim_and_create(ClaimRequest {
+            now_ms: 1,
+            request_id: "v11-record".into(),
+            plan_digest: "v11-digest".into(),
+            plan_snapshot: json!({"legacy":"v11","transaction":{"nonce":"7"}}),
+            adapter_kind: AdapterKind::JsonRpc,
+            effect_class: EffectClass::Broadcast,
+            source_operation_id: None,
+            first_entries: vec![],
+        })
+        .await
+        .unwrap()
+        .record;
+    let bytes = b"legacy non-secret evidence";
+    let artifact = store
+        .store_artifact(record.id, "rpc-response".into(), bytes.to_vec())
+        .await
+        .unwrap();
+    let record = store
+        .commit_transition(
+            record.id,
+            OperationState::Prepared,
+            OperationState::Submitted,
+            RecordPatchFields {
+                observed_chain_id: Some("0x1".into()),
+                result: Some(ReadResult {
+                    kind: ReadKind::Transaction,
+                    value: "0xhash".into(),
+                    raw_size: bytes.len() as u64,
+                    artifact: Some(artifact.clone()),
+                }),
+                nonce_claim: Some(NonceClaim {
+                    chain_id: 1,
+                    address: "sender".into(),
+                    nonce: 7,
+                    count: if version == 12 { 2 } else { 1 },
+                }),
+                ..Default::default()
+            },
+            vec![NewEntry::new(
+                2,
+                TraceKind::BroadcastIntent,
+                json!({"hash":"0xhash","nonce":"7"}),
+            )],
+        )
+        .await
+        .unwrap()
+        .record;
+    let trace = store.trace_page(record.id, None, 100).await.unwrap();
+    drop(store);
+    let conn = rusqlite::Connection::open(dir.path().join("records.db")).unwrap();
+    conn.execute(
+        "UPDATE meta SET value=?1 WHERE key='schema_version'",
+        [version.to_string()],
+    )
+    .unwrap();
+    drop(conn);
+    let store = open_store(dir.path()).await;
+    assert_eq!(store.get_record(record.id).await.unwrap().unwrap(), record);
+    assert_eq!(
+        store
+            .get_by_request_id("v11-record")
+            .await
+            .unwrap()
+            .unwrap(),
+        record
+    );
+    assert_eq!(store.trace_page(record.id, None, 100).await.unwrap(), trace);
+    assert_eq!(
+        store
+            .read_owned_artifact(record.id, artifact.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .1,
+        bytes
+    );
+    drop(store);
+    let conn = rusqlite::Connection::open(dir.path().join("records.db")).unwrap();
+    assert_eq!(
+        conn.query_row(
+            "SELECT value FROM meta WHERE key='schema_version'",
+            [],
+            |row| row.get::<_, String>(0)
+        )
+        .unwrap(),
+        "13"
+    );
+    assert_eq!(conn.query_row("SELECT operation_id FROM nonce_claim WHERE chain_id='1' AND address='sender' AND nonce='7'", [], |row| row.get::<_, i64>(0)).unwrap(), record.id.0);
+    if version == 12 {
+        assert_eq!(conn.query_row("SELECT operation_id FROM nonce_claim WHERE chain_id='1' AND address='sender' AND nonce='8'", [], |row| row.get::<_, i64>(0)).unwrap(), record.id.0);
+    }
+}
+
+#[tokio::test]
+async fn two_nonce_claims_commit_with_intent_or_roll_back_completely() {
+    use engine::domain::operation::{
+        AdapterKind, EffectClass, OperationState, ReadKind, ReadResult,
+    };
+    use engine::domain::trace::TraceKind;
+    use engine::ports::records::{ClaimRequest, NewEntry, NonceClaim, RecordPatchFields};
+    use serde_json::json;
+    let dir = TempDir::new("store-two-nonces");
+    let store = open_store(dir.path()).await;
+    let claim_request = |id: &str| ClaimRequest {
+        now_ms: 1,
+        request_id: id.into(),
+        plan_digest: format!("digest-{id}"),
+        plan_snapshot: json!({"test":id}),
+        adapter_kind: AdapterKind::JsonRpc,
+        effect_class: EffectClass::Broadcast,
+        source_operation_id: None,
+        first_entries: vec![],
+    };
+    let fields = |nonce, count| RecordPatchFields {
+        nonce_claim: Some(NonceClaim {
+            chain_id: 1,
+            address: "sender".into(),
+            nonce,
+            count,
+        }),
+        result: Some(ReadResult {
+            kind: ReadKind::Transaction,
+            value: "known-hash".into(),
+            raw_size: 0,
+            artifact: None,
+        }),
+        ..Default::default()
+    };
+    let intent = || {
+        vec![NewEntry::new(
+            2,
+            TraceKind::BroadcastIntent,
+            json!({"hash":"known-hash"}),
+        )]
+    };
+    let existing = store
+        .claim_and_create(claim_request("existing"))
+        .await
+        .unwrap()
+        .record;
+    store
+        .commit_transition(
+            existing.id,
+            OperationState::Prepared,
+            OperationState::Broadcasting,
+            fields(8, 1),
+            intent(),
+        )
+        .await
+        .unwrap();
+    let candidate = store
+        .claim_and_create(claim_request("candidate"))
+        .await
+        .unwrap()
+        .record;
+    // The first insert (7) succeeds; the second (8) conflicts. No partial
+    // nonce, result, event, or state may survive the failed transaction.
+    assert_eq!(
+        store
+            .commit_transition(
+                candidate.id,
+                OperationState::Prepared,
+                OperationState::Broadcasting,
+                fields(7, 2),
+                intent()
+            )
+            .await
+            .unwrap_err(),
+        StorageError::NonceConflict
+    );
+    assert_eq!(
+        store.get_record(candidate.id).await.unwrap().unwrap(),
+        candidate
+    );
+    assert!(
+        store
+            .trace_page(candidate.id, None, 100)
+            .await
+            .unwrap()
+            .unwrap()
+            .entries
+            .is_empty()
+    );
+    let recovered = store
+        .claim_and_create(claim_request("recovered"))
+        .await
+        .unwrap()
+        .record;
+    assert!(
+        store
+            .commit_transition(
+                recovered.id,
+                OperationState::Prepared,
+                OperationState::Broadcasting,
+                fields(7, 1),
+                intent()
+            )
+            .await
+            .unwrap()
+            .applied
+    );
+    // A successful pair reserves both nonces and remains durable on reopen.
+    let pair = store
+        .claim_and_create(claim_request("pair"))
+        .await
+        .unwrap()
+        .record;
+    let committed = store
+        .commit_transition(
+            pair.id,
+            OperationState::Prepared,
+            OperationState::Broadcasting,
+            fields(10, 2),
+            intent(),
+        )
+        .await
+        .unwrap();
+    assert!(committed.applied);
+    assert_eq!(
+        committed.record.result.as_ref().unwrap().value,
+        "known-hash"
+    );
+    assert_eq!(
+        store
+            .trace_page(pair.id, None, 100)
+            .await
+            .unwrap()
+            .unwrap()
+            .entries
+            .len(),
+        1
+    );
+    // Repeated CAS cannot append a second intent or acquire another range.
+    assert!(
+        !store
+            .commit_transition(
+                pair.id,
+                OperationState::Prepared,
+                OperationState::Broadcasting,
+                fields(12, 2),
+                intent()
+            )
+            .await
+            .unwrap()
+            .applied
+    );
+    drop(store);
+    let store = open_store(dir.path()).await;
+    assert_eq!(
+        store.get_record(pair.id).await.unwrap().unwrap(),
+        committed.record
+    );
+    for nonce in [10, 11] {
+        let conflicting = store
+            .claim_and_create(claim_request(&format!("conflict-{nonce}")))
+            .await
+            .unwrap()
+            .record;
+        assert_eq!(
+            store
+                .commit_transition(
+                    conflicting.id,
+                    OperationState::Prepared,
+                    OperationState::Broadcasting,
+                    fields(nonce, 1),
+                    intent()
+                )
+                .await
+                .unwrap_err(),
+            StorageError::NonceConflict
+        );
+    }
+    let untouched = store
+        .claim_and_create(claim_request("cas-untouched"))
+        .await
+        .unwrap()
+        .record;
+    assert!(
+        store
+            .commit_transition(
+                untouched.id,
+                OperationState::Prepared,
+                OperationState::Broadcasting,
+                fields(12, 2),
+                intent()
+            )
+            .await
+            .unwrap()
+            .applied
+    );
+}
+
+#[tokio::test]
+async fn invalid_nonce_claim_count_and_overflow_leave_no_partial_claim() {
+    use engine::domain::operation::{AdapterKind, EffectClass, OperationState};
+    use engine::ports::records::{ClaimRequest, NonceClaim, RecordPatchFields};
+    use serde_json::json;
+    let dir = TempDir::new("store-nonce-bounds");
+    let store = open_store(dir.path()).await;
+    let request = |id: &str| ClaimRequest {
+        now_ms: 1,
+        request_id: id.into(),
+        plan_digest: id.into(),
+        plan_snapshot: json!({}),
+        adapter_kind: AdapterKind::JsonRpc,
+        effect_class: EffectClass::Broadcast,
+        source_operation_id: None,
+        first_entries: vec![],
+    };
+    for (nonce, count) in [(1, 0), (1, 3), (u64::MAX, 2)] {
+        let record = store
+            .claim_and_create(request(&format!("invalid-{nonce}-{count}")))
+            .await
+            .unwrap()
+            .record;
+        let result = store
+            .commit_transition(
+                record.id,
+                OperationState::Prepared,
+                OperationState::Broadcasting,
+                RecordPatchFields {
+                    nonce_claim: Some(NonceClaim {
+                        chain_id: 1,
+                        address: "sender".into(),
+                        nonce,
+                        count,
+                    }),
+                    ..Default::default()
+                },
+                vec![],
+            )
+            .await;
+        assert!(matches!(result, Err(StorageError::InvalidData { .. })));
+        assert_eq!(store.get_record(record.id).await.unwrap().unwrap(), record);
+    }
+    let record = store
+        .claim_and_create(request("max-single"))
+        .await
+        .unwrap()
+        .record;
+    assert!(
+        store
+            .commit_transition(
+                record.id,
+                OperationState::Prepared,
+                OperationState::Broadcasting,
+                RecordPatchFields {
+                    nonce_claim: Some(NonceClaim {
+                        chain_id: 1,
+                        address: "sender".into(),
+                        nonce: u64::MAX,
+                        count: 1
+                    }),
+                    ..Default::default()
+                },
+                vec![]
+            )
+            .await
+            .unwrap()
+            .applied
     );
 }

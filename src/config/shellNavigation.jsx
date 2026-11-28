@@ -2,6 +2,7 @@ import React from "react";
 import {
   Boxes,
   Calculator,
+  Binary,
   Coins,
   FileCode2,
   Gauge,
@@ -18,7 +19,7 @@ import { getToolComponent } from "./toolNavigation.jsx";
 
 export const DEFAULT_SHELL_KEY = "dashboard";
 
-// Each item opens exactly one tool; descKey doubles as the page intro and dashboard card text.
+// Each item opens exactly one tool; descKey is a short dashboard description; the top bar owns page titles.
 export const shellGroups = [
   {
     id: "overview",
@@ -50,6 +51,8 @@ export const shellGroups = [
     items: [
       { id: "batch-ops", labelKey: "nav.batch-ops", descKey: "page.batch-ops", icon: Boxes, toolKey: "batch-suite" },
       { id: "units", labelKey: "nav.units", descKey: "page.units", icon: Calculator, toolKey: "unit-converter" },
+      { id: "abi-codec", labelKey: "nav.abi-codec", descKey: "page.abi-codec", icon: Binary, toolKey: "abi-codec" },
+      { id: "base64-decode", labelKey: "nav.base64-decode", descKey: "page.base64-decode", icon: Binary, toolKey: "base64-decode" },
     ],
   },
   {
@@ -74,8 +77,8 @@ export function getShellGroup(id) {
   return shellGroups.find((group) => group.items.some((item) => item.id === id));
 }
 
-export function getShellContent(id) {
+export function getShellContent(id, props) {
   const item = getShellItem(id);
   const Component = item?.toolKey ? getToolComponent(item.toolKey) : null;
-  return Component ? <Component {...(item.props || {})} /> : null;
+  return Component ? <Component {...(item.props || {})} {...props} /> : null;
 }

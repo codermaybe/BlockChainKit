@@ -1,0 +1,68 @@
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { beforeEach, expect, it, vi } from "vitest";
+import { I18nProvider } from "../../lib/i18n.jsx";
+import { TaskCenterContext } from "../../state/TaskCenterContext.jsx";
+import TransactionInspectionPanel from "./TransactionInspectionPanel.jsx";
+
+vi.mock("antd", () => ({ Alert: ({ title }) => <div role="alert">{title}</div> }));
+const HASH = `0x${"abcdef01".repeat(8)}`;
+const base = {
+  id: 31, state: "succeeded", result: { transaction_inspection: {
+    hash: HASH, state: "mined", receipt: null,
+    transaction: { from: `0x${"11".repeat(20)}`, to: `0x${"22".repeat(20)}`, value: "9007199254740993", nonce: "42", block_number: "9007199254740993", gas: "21000" },
+  } },
+};
+function mount(operation = base, open = vi.fn()) { return render(<I18nProvider><TaskCenterContext.Provider value={open}><TransactionInspectionPanel operation={operation} /></TaskCenterContext.Provider></I18nProvider>); }
+function withReceipt(receipt) { return { ...base, result: { transaction_inspection: { ...base.result.transaction_inspection, receipt } } }; }
+beforeEach(() => { localStorage.setItem("chainkit-locale", "zh"); });
+
+it("keeps mined status distinct from an unavailable receipt", () => {
+  mount();
+  expect(screen.getByText("已入块", { exact: true })).toBeInTheDocument();
+  expect(screen.getByText("暂无回执")).toBeInTheDocument();
+  expect(screen.queryByText("失败", { exact: true })).toBeNull();
+  expect(screen.queryByText("成功", { exact: true })).toBeNull();
+  expect(screen.getAllByText("9007199254740993", { exact: true })).toHaveLength(2);
+});
+
+it.each([null, undefined])("does not label an absent execution status (%s) as failed", (executionSuccess) => {
+  mount(withReceipt({ execution_success: executionSuccess, gas_used: "21000", effective_gas_price: null }));
+  expect(screen.getByText("回执未提供执行状态")).toBeInTheDocument();
+  expect(screen.queryByText("失败", { exact: true })).toBeNull();
+  expect(screen.queryByText("成功", { exact: true })).toBeNull();
+});
+
+it.each([[true, "成功"], [false, "失败"]])("renders explicit receipt execution status %s", (executionSuccess, label) => {
+  mount(withReceipt({ execution_success: executionSuccess, gas_used: "21000", effective_gas_price: "1000000000" }));
+  expect(screen.getByText(label, { exact: true })).toBeInTheDocument();
+  expect(screen.queryByText("暂无回执")).toBeNull();
+});
+
+it("copies the complete transaction hash and opens its recorded operation", async () => {
+  const copy = vi.fn().mockResolvedValue(); Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: copy } });
+  const open = vi.fn(); mount(base, open);
+  const hashRow = screen.getByText("交易哈希", { exact: true }).parentElement;
+  expect(within(hashRow).getByText(HASH, { exact: true })).toBeInTheDocument();
+  fireEvent.click(within(hashRow).getByRole("button", { name: "复制" }));
+  await waitFor(() => expect(copy).toHaveBeenCalledExactlyOnceWith(HASH));
+  fireEvent.click(screen.getByRole("button", { name: "查看任务 #31" }));
+  expect(open).toHaveBeenCalledExactlyOnceWith(31);
+});
+
+it("shows not-found and operation failures as distinct outcomes", () => {
+  const missing = { ...base, result: { transaction_inspection: { hash: HASH, state: "not_found", transaction: null, receipt: null } } };
+  const view = mount(missing);
+  expect(screen.getByText("未找到", { exact: true })).toBeInTheDocument();
+  expect(screen.getByText("当前节点未返回该交易")).toBeInTheDocument();
+  expect(screen.queryByRole("alert")).toBeNull();
+  view.rerender(<I18nProvider><TransactionInspectionPanel operation={{ ...base, error: { message: "RPC rejected" } }} /></I18nProvider>);
+  expect(screen.getByRole("alert")).toHaveTextContent("RPC rejected");
+  expect(screen.queryByText("已入块", { exact: true })).toBeNull();
+});
+
+it("shows the retained running query as in progress while its result is still pending", () => {
+  mount({ id: 31, state: "running" });
+  expect(screen.getByText("正在查询交易与回执")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "查看任务 #31" })).toBeInTheDocument();
+  expect(screen.queryByRole("alert")).toBeNull();
+});

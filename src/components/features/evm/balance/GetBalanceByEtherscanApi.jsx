@@ -1,11 +1,12 @@
-import { Input, Button, Typography, message, Alert } from "antd";
+import { useToolActive } from "../../../../state/ToolLifecycleContext.jsx";
+import { useOperationRefresh } from "../../../../hooks/useOperationRefresh.js";
+import { OperationLink } from "../../../../state/TaskCenterContext.jsx";
+import { Input, Button, Alert } from "antd";
 import { useEffect, useRef, useState } from "react";
 import { formatNativeUnits } from "../../../../native/client.js";
-import { LOG_CATEGORY } from "../../../../config/categories.js";
 import { fetchNativeBalance } from "../../../../services/explorer/explorerApiService.js";
 import { useChainRpc } from "../../../../hooks/useChainRpc.js";
 import { useI18n } from "../../../../lib/i18n.jsx";
-import { useTaskLog } from "../../../../state/TaskLogContext";
 import ConnectionCredentialControl from "../../../shared/ConnectionCredentialControl.jsx";
 import { getEvmChainByKey } from "../../../../config/chainRegistry.js";
 import ChainRpcSelector from "../../../shared/ChainRpcSelector.jsx";
@@ -25,7 +26,7 @@ const TEXT = {
     startQuery: "开始查询",
     result: "查询结果",
     balance: "余额",
-    empty: "通过 Explorer API 读取余额，不使用 RPC 节点。需先在本次会话绑定 API 凭据。",
+    empty: "暂无查询结果",
   },
   en: {
     invalidWalletAddress: "Enter a valid wallet address",
@@ -40,72 +41,67 @@ const TEXT = {
     startQuery: "Start Query",
     result: "Query Result",
     balance: "Balance",
-    empty: "Reads balance through the explorer API without an RPC node. Bind an API credential for this session first.",
+    empty: "No results yet",
   },
 };
 
-export default function GetBalanceByEtherscanApi() {
+export default function GetBalanceByEtherscanApi({ active: requestedActive = true }) {
+  const active = useToolActive(requestedActive);
   const { locale } = useI18n();
   const text = TEXT[locale] ?? TEXT.zh;
   const chain = useChainRpc();
-  const { addLog } = useTaskLog();
   const view = useRef(null);
+  const pending = useRef(false);
   const [errorMessage, setErrorMessage] = useState("");
   const [operation, setOperation] = useState(null);
   const [walletAddress, setWalletAddress] = useState("");
   const [result, setResult] = useState(null);
   const [loading, setLoading] = useState(false);
   useEffect(() => {
-    const controller = new AbortController(); view.current = controller;
-    setResult(null); setErrorMessage(""); setOperation(null); setLoading(false);
+    const controller = new AbortController(); view.current = controller; pending.current = false;
+    setLoading(false);
+    if (!active) controller.abort();
     return () => controller.abort();
-  }, [chain.chainKey, chain.rpc]);
+  }, [chain.chainKey, chain.rpc, walletAddress, active]);
+  useEffect(() => { setResult(null); setErrorMessage(""); setOperation(null); }, [chain.chainKey, chain.rpc, walletAddress]);
 
+
+  useOperationRefresh(operation, active, (next) => {
+    setOperation(next);
+    if (next.state === "succeeded" && next.result?.kind === "explorer") {
+      const value = JSON.parse(next.result.value);
+      if (value.kind !== "balance") throw new Error("Explorer balance result missing");
+      setResult({ value: formatNativeUnits(value.amount, 18), symbol: getEvmChainByKey(chain.chainKey).symbol, address: walletAddress });
+      setErrorMessage("");
+    } else if (next.error) setErrorMessage(next.error.message);
+  }, cause => setErrorMessage(cause.message));
 
   const getResult = async () => {
     const signal = view.current.signal;
-    setLoading(true);
+    if (!active || pending.current || signal.aborted) return;
+    pending.current = true; setLoading(true);
     setResult(null); setErrorMessage(""); setOperation(null);
-    addLog({
-      level: "info",
-      category: LOG_CATEGORY.ETHERSCAN_BALANCE,
-      message: text.logStart,
-      meta: { chainKey: chain.chainKey },
-    });
 
     try {
       const data = await fetchNativeBalance({
         chainKey: chain.chainKey,
         address: walletAddress,
-        onOperation: setOperation,
+        onOperation: (next) => { if (!signal.aborted) setOperation(next); },
         signal,
       });
       if (signal.aborted) return;
+      if (data.operation) setOperation(data.operation);
       const value = formatNativeUnits(data.result, 18);
       setResult({ value, symbol: data.chain.symbol, address: walletAddress });
-      addLog({
-        level: "success",
-        category: LOG_CATEGORY.ETHERSCAN_BALANCE,
-        message: text.logSuccess,
-        meta: { chainKey: chain.chainKey, result: value },
-      });
-      message.success(text.getSuccess);
     } catch (error) {
       if (signal.aborted) return;
       setErrorMessage(error?.message || "Query failed");
-      addLog({
-        level: "error",
-        category: LOG_CATEGORY.ETHERSCAN_BALANCE,
-        message: text.logFailed,
-        meta: { chainKey: chain.chainKey, error: error?.message || "unknown" },
-      });
-      message.error(error?.message || text.getFailed);
     } finally {
-      if (!signal.aborted) setLoading(false);
+      if (!signal.aborted) { pending.current = false; setLoading(false); }
     }
   };
 
-  const taskRef = operation && <Typography.Text type="secondary" className="!text-xs">{locale === "zh" ? "任务中心可查看" : "View in task center"}: #{operation.id}</Typography.Text>;
+  const taskRef = operation && <OperationLink id={operation.id} />;
   return (
     <ToolLayout
       form={<FormPanel footer={<>

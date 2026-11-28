@@ -1,18 +1,19 @@
+import { useToolActive } from "../../state/ToolLifecycleContext.jsx";
+import { useOperationRefresh } from "../../hooks/useOperationRefresh.js";
 import React, { useEffect, useRef, useState } from "react";
-import { Alert, Button, Input, Select, Typography, message } from "antd";
+import { Alert, Button, Input, Select } from "antd";
 import { CONTRACT_PRESETS } from "../../config/abis.js";
-import { LOG_CATEGORY } from "../../config/categories.js";
 import { useAbiDescription } from "../../hooks/useAbiDescription.js";
 import { useChainRpc } from "../../hooks/useChainRpc.js";
 import { useSensitiveInput } from "../../hooks/useSensitiveInput.js";
+import { useSessionIdentity } from "../../hooks/useSessionIdentity.js";
 import { useI18n } from "../../lib/i18n.jsx";
-import { useTaskLog } from "../../state/TaskLogContext";
 import ChainRpcSelector from "./ChainRpcSelector.jsx";
-import SensitiveField from "./SensitiveField.jsx";
-import { importSessionIdentity, prepareEvmWrite, startAccountInspection, waitForOperation } from "../../native/client.js";
+import SessionIdentityControl from "./SessionIdentityControl.jsx";
+import { prepareEvmWrite, startAccountInspection, waitForOperation } from "../../native/client.js";
 
 import WriteOperationPanel from "./WriteOperationPanel.jsx";
-import { Field, FormPanel, FormSection, Hint, ResultPanel, StateTag, ToolLayout } from "../kit/workspace.jsx";
+import { Field, FormPanel, FormSection, Mono, ResultPanel, StateTag, ToolLayout } from "../kit/workspace.jsx";
 
 const TEXT = {
   zh: {
@@ -73,29 +74,47 @@ function stringifyResult(value) {
   return value === undefined ? "" : `${value}`;
 }
 
-export default function ContractInteractPanel({ presets = CONTRACT_PRESETS }) {
+export default function ContractInteractPanel({ presets = CONTRACT_PRESETS, active: requestedActive = true }) {
+  const active = useToolActive(requestedActive);
   const { locale } = useI18n();
   const text = TEXT[locale] || TEXT.zh;
   const isEn = locale === "en";
   const chain = useChainRpc();
-  const privateKey = useSensitiveInput();
+  const privateKey = useSensitiveInput("", active);
   const clearPrivateKey = privateKey.clear;
-  const { addLog } = useTaskLog();
   const [presetKey, setPresetKey] = useState(presets[0]?.key || "general");
   const [contractAddress, setContractAddress] = useState("");
   const [customAbi, setCustomAbi] = useState("");
   const [selectedSignature, setSelectedSignature] = useState("");
   const [params, setParams] = useState([]);
   const [result, setResult] = useState(null);
+  const [readOperation, setReadOperation] = useState(null);
+  const readContext = useRef(null);
   const [loading, setLoading] = useState(false);
   const view=useRef(null);
-  useEffect(() => {const controller=new AbortController();view.current=controller;return () => controller.abort();}, [chain.chainKey, chain.rpc]);
-  const [sessionIdentity, setSessionIdentity] = useState(null);
+  const pending = useRef(false);
+  useEffect(() => {
+    const controller = new AbortController(); view.current = controller; pending.current = false; setLoading(false);
+    if (!active) controller.abort();
+    return () => { controller.abort(); view.current?.abort(); };
+  }, [chain.chainKey, chain.rpc, contractAddress, active]);
+  const session = useSessionIdentity(active);
+  const { forgetting } = session;
+  const formBusy = loading || forgetting;
   const [writeOperation, setWriteOperation] = useState(null);
   const [writeContext, setWriteContext] = useState("");
   const [callError, setCallError] = useState("");
 
-  useEffect(() => {setLoading(false);setCallError("");setResult(null);setWriteOperation(null);clearPrivateKey();}, [chain.chainKey, chain.rpc, clearPrivateKey]);
+  useEffect(() => {
+    setCallError(""); setResult(null); setReadOperation(null); setWriteOperation(null); clearPrivateKey();
+  }, [chain.chainKey, chain.rpc, contractAddress, clearPrivateKey]);
+  useOperationRefresh(readOperation, active, (next) => {
+    setReadOperation(next);
+    if (next.state === "succeeded" && next.result?.kind === "contract_call" && readContext.current) {
+      setResult({ ...readContext.current, value: stringifyResult(next.result.value) || text.successResult });
+      setCallError("");
+    } else if (next.error) setCallError(next.error.message);
+  }, cause => setCallError(cause.message));
   const selectedPreset = presets.find((item) => item.key === presetKey) || presets[0];
   const abiInput = selectedPreset?.abi || customAbi;
   const draftContext = JSON.stringify([chain.rpc, chain.chainId, contractAddress, abiInput, selectedSignature, params]);
@@ -108,7 +127,7 @@ export default function ContractInteractPanel({ presets = CONTRACT_PRESETS }) {
     return isEn ? item.descriptionEn || item.description : item.descriptionZh || item.description;
   };
 
-  const { description: parsed, error: abiError, loading: abiLoading } = useAbiDescription(abiInput);
+  const { description: parsed, error: abiError, loading: abiLoading } = useAbiDescription(abiInput, active);
 
   const selectedFunction = parsed.functions.find(
     (item) => item.signature === selectedSignature
@@ -120,30 +139,38 @@ export default function ContractInteractPanel({ presets = CONTRACT_PRESETS }) {
     setParams((fn?.inputs || []).map(() => ""));
   };
 
+  const forget = async () => {
+    if (!active || view.current?.signal.aborted || pending.current || forgetting) return;
+    pending.current = true;
+    view.current.abort();
+    view.current = new AbortController();
+    const signal = view.current.signal;
+    clearPrivateKey(); setWriteOperation(null); setCallError("");
+    try { await session.forgetIdentity(); }
+    finally { if (!signal.aborted) pending.current = false; }
+  };
+
   const handleCall = async () => {
+    if (!active || view.current?.signal.aborted || pending.current || forgetting) return;
     const signal=view.current.signal;
     if (!contractAddress.trim()) {
-      message.error(text.addressRequired);
+      setCallError(text.addressRequired);
       return;
     }
     if (!selectedFunction) {
-      message.error(text.functionRequired);
+      setCallError(text.functionRequired);
       return;
     }
 
+    pending.current = true;
     setLoading(true);
     setCallError("");
-    setResult(null); setWriteOperation(null);
-    addLog({
-      level: "info",
-      category: LOG_CATEGORY.CONTRACT,
-      message: text.callStarted,
-      meta: { chainKey: chain.chainKey, fn: selectedFunction.name },
-    });
+    setResult(null); setReadOperation(null); setWriteOperation(null);
 
     try {
       let value;
       if (selectedFunction.isReadOnly) {
+        readContext.current = { fn: selectedFunction.signature, args: [...params] };
         const operation = await startAccountInspection({
           endpoint: chain.rpc,
           expectedNetwork: String(chain.chainId),
@@ -153,14 +180,17 @@ export default function ContractInteractPanel({ presets = CONTRACT_PRESETS }) {
           functionName: selectedFunction.signature,
           args: params,
         });
+        if (signal.aborted) return;
+        setReadOperation(operation);
         const completed = await waitForOperation(operation, {signal});
+        if (signal.aborted) return;
+        setReadOperation(completed);
         if (completed.result?.kind !== "contract_call") throw new Error(isEn ? "Contract read result missing" : "合约读取结果缺失");
         value = completed.result.value;
       } else {
-        const identity = privateKey.value ? await importSessionIdentity(privateKey.getOnce()) : sessionIdentity;
-        if (!identity) throw new Error(isEn ? "Import a session signing identity" : "请导入会话签名身份");
+        const identity = await session.getIdentity(privateKey.getOnce(), { signal });
         if (signal.aborted) return;
-        setSessionIdentity(identity);
+        if (!identity) throw new Error(isEn ? "Import a session signing identity" : "请导入会话签名身份");
         const prepared = await prepareEvmWrite({ endpoint: chain.rpc, expectedNetwork: chain.chainId, identityRef: identity.reference, intent: { kind: "contract_call", to: contractAddress, abi: abiInput, function: selectedFunction.signature, args: params } }, {signal});
         if (signal.aborted) return;
         setWriteContext(draftContext);
@@ -170,25 +200,12 @@ export default function ContractInteractPanel({ presets = CONTRACT_PRESETS }) {
       if (signal.aborted) return;
       const output = stringifyResult(value);
       setResult({ fn: selectedFunction.signature, args: [...params], value: output || text.successResult });
-      addLog({
-        level: "success",
-        category: LOG_CATEGORY.CONTRACT,
-        message: text.callSucceeded,
-        meta: { chainKey: chain.chainKey, fn: selectedFunction.name },
-      });
-      message.success(text.successResult);
     } catch (error) {
       if (signal.aborted) return;
+      if (error.operation) setReadOperation(error.operation);
       setCallError(error?.message || text.callFailed);
-      addLog({
-        level: "error",
-        category: LOG_CATEGORY.CONTRACT,
-        message: text.callFailed,
-        meta: { chainKey: chain.chainKey, error: error?.message || text.unknownError },
-      });
-      message.error(error?.message || text.callFailed);
     } finally {
-      if (!signal.aborted) setLoading(false);
+      if (!signal.aborted) { pending.current = false; setLoading(false); }
     }
   };
 
@@ -206,12 +223,12 @@ export default function ContractInteractPanel({ presets = CONTRACT_PRESETS }) {
     <ToolLayout
       form={<FormPanel footer={<>
         {callError && <Alert type="error" showIcon title={callError} />}
-        <Button type="primary" block danger={isWrite} loading={loading} disabled={abiLoading || !!abiError || !selectedFunction} onClick={handleCall}>
+        <Button type="primary" block danger={isWrite} loading={loading} disabled={forgetting || abiLoading || !!abiError || !selectedFunction} onClick={handleCall}>
           {isWrite ? (isEn ? "Prepare write plan" : "准备写入计划") : text.callButton}
         </Button>
       </>}>
         <FormSection title={isEn ? "Network" : "网络"}>
-          <ChainRpcSelector {...chain} disabled={loading} />
+          <ChainRpcSelector {...chain} disabled={formBusy} />
         </FormSection>
         <FormSection title={isEn ? "Contract" : "合约"}>
           <Field label={text.contractType} hint={getPresetDescription(selectedPreset)}>
@@ -221,11 +238,11 @@ export default function ContractInteractPanel({ presets = CONTRACT_PRESETS }) {
               options={presets.map((item) => ({ label: getPresetName(item), value: item.key }))}
               value={presetKey}
               onChange={(value) => { setPresetKey(value); setSelectedSignature(""); setParams([]); }}
-              disabled={loading}
+              disabled={formBusy}
             />
           </Field>
           <Field label={text.contractAddress}>
-            <Input aria-label={text.contractAddress} value={contractAddress} onChange={(event) => setContractAddress(event.target.value)} placeholder="0x..." disabled={loading} className="font-mono" />
+            <Input aria-label={text.contractAddress} value={contractAddress} onChange={(event) => setContractAddress(event.target.value)} placeholder="0x..." disabled={formBusy} className="font-mono" />
           </Field>
           {!selectedPreset?.abi && (
             <Field label={text.abi}>
@@ -235,7 +252,7 @@ export default function ContractInteractPanel({ presets = CONTRACT_PRESETS }) {
                 value={customAbi}
                 onChange={(event) => { setCustomAbi(event.target.value); setSelectedSignature(""); setParams([]); }}
                 placeholder={text.abiPlaceholder}
-                disabled={loading}
+                disabled={formBusy}
                 className="font-mono !text-xs"
               />
             </Field>
@@ -255,7 +272,7 @@ export default function ContractInteractPanel({ presets = CONTRACT_PRESETS }) {
             onChange={handleSelectFunction}
             placeholder={text.selectFunction}
             loading={abiLoading}
-            disabled={loading || abiLoading || !parsed.functions.length}
+            disabled={formBusy || abiLoading || !parsed.functions.length}
           />
           {selectedFunction?.inputs?.map((input, index) => (
             <Field key={`${input.name}-${index}`} label={input.name || `${text.paramPrefix} ${index + 1}`} extra={<span className="font-mono">{input.type}</span>}>
@@ -263,27 +280,27 @@ export default function ContractInteractPanel({ presets = CONTRACT_PRESETS }) {
                 aria-label={input.name || `${text.paramPrefix} ${index + 1}`}
                 value={params[index]}
                 onChange={(event) => { const next = [...params]; next[index] = event.target.value; setParams(next); }}
+                onPressEnter={(event) => { if (!event.nativeEvent?.isComposing) void handleCall(); }}
                 placeholder={input.type}
-                disabled={loading}
+                disabled={formBusy}
                 className="font-mono"
               />
             </Field>
           ))}
           {selectedFunction && !selectedFunction.inputs?.length && <p className="m-0 text-xs text-muted-foreground">{isEn ? "This function takes no parameters." : "该函数无需参数。"}</p>}
         </FormSection>
-        {isWrite && (
+        {(isWrite || session.identity || session.notice) && (
           <FormSection title={isEn ? "Signer" : "签名身份"}>
-            <Hint tone="warning">{text.writeWarning}</Hint>
-            <SensitiveField disabled={loading} {...privateKey} label={text.privateKeyLabel} showWarning={false} />
+            <SessionIdentityControl active={active} session={session} secret={isWrite ? privateKey : null} label={text.privateKeyLabel} disabled={loading} onForget={forget} onChangeIdentity={() => setWriteOperation(null)} />
           </FormSection>
         )}
       </FormPanel>}
       result={<ResultPanel title={showWrite ? (isEn ? "Transaction plan" : "交易计划") : text.resultLabel} empty={!showWrite && !result}
-        emptyText={isEn ? "Read functions return their value here. Write functions produce a frozen plan to review before broadcasting." : "读函数的返回值显示在这里；写函数会生成固定交易计划，核对后再确认广播。"}>
-        {showWrite ? <WriteOperationPanel key={writeOperation?.id} operation={writeOperation} onChange={(record) => setWriteOperation((current) => current?.id === record.id ? record : current)} />
+        emptyText={isEn ? "No results yet" : "暂无调用结果"}>
+        {showWrite ? <WriteOperationPanel active={active} key={writeOperation?.id} operation={writeOperation} onChange={(record) => setWriteOperation((current) => current?.id === record.id ? record : current)} />
           : result && <div className="flex flex-col gap-3">
             <p className="m-0 break-all font-mono text-xs text-muted-foreground">{result.fn}{result.args.length ? ` ← ${result.args.join(", ")}` : ""}</p>
-            <Typography.Paragraph copyable={{ text: result.value }} className="!mb-0 whitespace-pre-wrap break-all rounded-md bg-muted px-3 py-2.5 font-mono !text-[13px]">{result.value}</Typography.Paragraph>
+            <div className="whitespace-pre-wrap rounded-md bg-muted px-3 py-2.5"><Mono copyable>{result.value}</Mono></div>
           </div>}
       </ResultPanel>}
     />

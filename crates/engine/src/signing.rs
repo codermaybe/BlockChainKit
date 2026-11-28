@@ -1,12 +1,59 @@
 use crate::domain::error::{ErrorCode, StructuredError};
-use crate::domain::write::{TransactionFees, TransactionPlan};
+use crate::domain::write::{
+    DELEGATION_REVOCATION_GAS_LIMIT, DelegationRevocation, TransactionFees, TransactionPlan,
+};
 use crate::ports::transactions::SignedTransaction;
 use alloy_network::{
-    Ethereum, EthereumWallet, NetworkWallet, TransactionBuilder, eip2718::Encodable2718,
+    Ethereum, EthereumWallet, NetworkWallet, TransactionBuilder, TransactionBuilder7702,
+    eip2718::Encodable2718,
 };
 use alloy_primitives::{Address, Bytes, U256};
-use alloy_rpc_types_eth::TransactionRequest;
+use alloy_rpc_types_eth::{Authorization, TransactionRequest};
+use alloy_signer::Signer;
 use alloy_signer_local::PrivateKeySigner;
+
+pub(crate) fn validate_revocation_plan(
+    plan: &TransactionPlan,
+) -> Result<&DelegationRevocation, StructuredError> {
+    let invalid = || {
+        StructuredError::new(
+            ErrorCode::InvalidRequest,
+            "frozen revocation plan violates the self-funded clear-code constraints",
+        )
+    };
+    let revocation = plan.revocation.as_ref().ok_or_else(invalid)?;
+    let from = crate::domain::plan::Address::parse(&plan.from)?;
+    let to = crate::domain::plan::Address::parse(&plan.to)?;
+    let delegate = crate::domain::plan::Address::parse(&revocation.previous_delegate)?;
+    if from.as_str() != plan.from
+        || to.as_str() != plan.to
+        || delegate.as_str() != revocation.previous_delegate
+        || plan.from != plan.to
+        || plan.chain_id == 0
+        || plan.value != "0"
+        || plan.input != "0x"
+        || plan.gas_limit != DELEGATION_REVOCATION_GAS_LIMIT
+        || plan.nonce.checked_add(1) != Some(revocation.authorization_nonce)
+        || revocation.authorization_nonce == u64::MAX
+    {
+        return Err(invalid());
+    }
+    let TransactionFees::Eip1559 {
+        max_fee_per_gas,
+        max_priority_fee_per_gas,
+    } = &plan.fees
+    else {
+        return Err(invalid());
+    };
+    let maximum = max_fee_per_gas.parse::<u128>().map_err(|_| invalid())?;
+    let priority = max_priority_fee_per_gas
+        .parse::<u128>()
+        .map_err(|_| invalid())?;
+    if maximum == 0 || priority > maximum {
+        return Err(invalid());
+    }
+    Ok(revocation)
+}
 
 pub(crate) async fn sign_plan(
     private_key: &str,
@@ -23,6 +70,25 @@ pub(crate) async fn sign_plan(
         .trim_start_matches("0x")
         .parse()
         .map_err(|_| invalid())?;
+    let from: Address = plan.from.parse().map_err(|_| invalid())?;
+    if signer.address() != from {
+        return Err(invalid());
+    }
+    let authorization = if plan.revocation.is_some() {
+        let revocation = validate_revocation_plan(plan)?;
+        let authorization = Authorization {
+            chain_id: U256::from(plan.chain_id),
+            address: Address::ZERO,
+            nonce: revocation.authorization_nonce,
+        };
+        let signature = signer
+            .sign_hash(&authorization.signature_hash())
+            .await
+            .map_err(|_| invalid())?;
+        Some(authorization.into_signed(signature))
+    } else {
+        None
+    };
     let wallet = EthereumWallet::from(signer);
     let to: Address = plan.to.parse().map_err(|_| invalid())?;
     let value = U256::from_str_radix(&plan.value, 10).map_err(|_| invalid())?;
@@ -49,6 +115,10 @@ pub(crate) async fn sign_plan(
                     .parse::<u128>()
                     .map_err(|_| invalid())?,
             ),
+    };
+    let request = match authorization {
+        Some(authorization) => request.with_authorization_list(vec![authorization]),
+        None => request,
     };
     let unsigned = request.build_unsigned().map_err(|_| invalid())?;
     let signed = <EthereumWallet as NetworkWallet<Ethereum>>::sign_transaction(&wallet, unsigned)

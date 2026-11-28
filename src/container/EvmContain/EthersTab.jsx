@@ -4,12 +4,12 @@ import GetBalanceByEtherscanApi from "../../components/features/evm/balance/GetB
 import ToolTabs from "../../components/shared/ToolTabs";
 import { useI18n } from "../../lib/i18n.jsx";
 
-export default function EthersTab({ defaultActiveKey = "ethers-rpc" }) {
+export default function EthersTab({ active = true, defaultActiveKey = "ethers-rpc" }) {
   const { t } = useI18n();
   const items = [
     { key: "ethers-rpc", label: t("tabs.evm.rpc"), children: <GetBalanceByEther /> },
     { key: "explorer-api", label: t("tabs.evm.explorer"), children: <GetBalanceByEtherscanApi /> },
   ];
 
-  return <ToolTabs items={items} defaultActiveKey={defaultActiveKey} />;
+  return <ToolTabs active={active} items={items} defaultActiveKey={defaultActiveKey} />;
 }

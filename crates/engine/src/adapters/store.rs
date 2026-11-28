@@ -32,7 +32,7 @@ use crate::ports::records::{
 };
 
 /// Current schema version. Bump only with a migration step in [`migrate`].
-const SCHEMA_VERSION: i64 = 11;
+const SCHEMA_VERSION: i64 = 13;
 const MAX_MANAGED_ARTIFACT_BYTES: u64 = 16 * 1024 * 1024;
 
 const SCHEMA_V1: &str = "
@@ -227,6 +227,8 @@ fn migrate(conn: &mut Connection) -> Result<(), StorageError> {
     if found < 5 {
         tx.execute_batch("CREATE TABLE IF NOT EXISTS batch_child (parent_id INTEGER NOT NULL REFERENCES operation(id), child_index INTEGER NOT NULL, child_id INTEGER NOT NULL UNIQUE REFERENCES operation(id), PRIMARY KEY(parent_id, child_index))").map_err(sqlite_err)?;
     }
+    // V13 adds typed transaction inspection and bounded pending-hash observations.
+    // V12 adds delegation observations/revocation plans and atomic dual nonce claims.
     // V11 adds typed diagnostic children and network/account read group assets.
     // V8 adds linked, read-only Write Preparation records/results.
     // V7 adds resumable Observation plans, checkpoints, and Dormant state.
@@ -504,12 +506,26 @@ fn commit_transition_sync(
         });
     }
     if let Some(claim) = &fields.nonce_claim {
-        let inserted = tx.execute(
-            "INSERT OR IGNORE INTO nonce_claim (chain_id, address, nonce, operation_id) VALUES (?1, ?2, ?3, ?4)",
-            params![claim.chain_id.to_string(), claim.address, claim.nonce.to_string(), op.0],
-        ).map_err(sqlite_err)?;
-        if inserted == 0 {
-            return Err(StorageError::NonceConflict);
+        if !(1..=2).contains(&claim.count) {
+            return Err(StorageError::InvalidData {
+                reason: "nonce claim must consume one or two consecutive nonces".into(),
+            });
+        }
+        // The authorization consumes a second nonce for self-funded 7702.
+        // Both claims and the broadcast intent commit together, or none do.
+        for offset in 0..claim.count {
+            let nonce = claim.nonce.checked_add(u64::from(offset)).ok_or_else(|| {
+                StorageError::InvalidData {
+                    reason: "nonce claim overflows".into(),
+                }
+            })?;
+            let inserted = tx.execute(
+                "INSERT OR IGNORE INTO nonce_claim (chain_id, address, nonce, operation_id) VALUES (?1, ?2, ?3, ?4)",
+                params![claim.chain_id.to_string(), claim.address, nonce.to_string(), op.0],
+            ).map_err(sqlite_err)?;
+            if inserted == 0 {
+                return Err(StorageError::NonceConflict);
+            }
         }
     }
     let result_json = fields
@@ -673,13 +689,15 @@ fn read_artifact_sync(
     conn: &Arc<Mutex<Connection>>,
     root: &Path,
     id: i64,
+    owner: Option<OperationId>,
 ) -> Result<Option<(ArtifactRef, Vec<u8>)>, StorageError> {
     let row = {
         let guard = conn.blocking_lock();
         guard
             .query_row(
-                "SELECT id, kind, size, sha256, rel_path FROM managed_artifact WHERE id = ?1",
-                [id],
+                "SELECT id, kind, size, sha256, rel_path FROM managed_artifact
+                 WHERE id = ?1 AND (?2 IS NULL OR owner_op = ?2)",
+                params![id, owner.map(|operation| operation.0)],
                 |row| {
                     Ok((
                         row.get::<_, i64>(0)?,
@@ -989,7 +1007,17 @@ impl RecordsPort for SqliteStore {
     async fn read_artifact(&self, id: i64) -> Result<Option<(ArtifactRef, Vec<u8>)>, StorageError> {
         let conn = self.conn.clone();
         let root = self.root.clone();
-        run_blocking(move || read_artifact_sync(&conn, &root, id)).await
+        run_blocking(move || read_artifact_sync(&conn, &root, id, None)).await
+    }
+
+    async fn read_owned_artifact(
+        &self,
+        owner: OperationId,
+        id: i64,
+    ) -> Result<Option<(ArtifactRef, Vec<u8>)>, StorageError> {
+        let conn = self.conn.clone();
+        let root = self.root.clone();
+        run_blocking(move || read_artifact_sync(&conn, &root, id, Some(owner))).await
     }
 
     async fn nonterminal_records(&self) -> Result<Vec<OperationRecord>, StorageError> {

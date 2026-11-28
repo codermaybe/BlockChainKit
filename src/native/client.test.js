@@ -7,7 +7,7 @@ import { startAccountInspection, waitForOperation } from "./client.js";
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
 
-const mockReads = (value) => invoke.mockImplementation(async (command) => command === "handshake" ? { protocol: 11, core: "blockchainkit-native-core" } : { id: 7, state: "succeeded", result: { kind: "rpc_read", value: JSON.stringify(value) } });
+const mockReads = (value) => invoke.mockImplementation(async (command) => command === "handshake" ? { protocol: 13, core: "blockchainkit-native-core" } : { id: 7, state: "succeeded", result: { kind: "rpc_read", value: JSON.stringify(value) } });
 beforeEach(() => { vi.resetAllMocks(); mockReads(null); });
 
 describe("Native Core request boundary", () => {

@@ -1,28 +1,20 @@
-import React from "react";
+import { useState } from "react";
 import { Tabs } from "antd";
+import { ToolActivityProvider, useToolActive } from "../../state/ToolLifecycleContext.jsx";
 
-export default function ToolTabs({
-  description,
-  items,
-  defaultActiveKey,
-  activeKey,
-  onChange,
-  centered = false,
-}) {
-  return (
-    <div className="flex flex-col gap-1">
-      {description && (
-        <p className="m-0 text-sm text-muted-foreground">{description}</p>
-      )}
-      <Tabs
-        destroyOnHidden
-        activeKey={activeKey}
-        onChange={onChange}
-        defaultActiveKey={defaultActiveKey}
-        items={items || []}
-        centered={centered}
-        className="tool-tabs-shell"
-      />
-    </div>
-  );
+export default function ToolTabs({ description, items = [], defaultActiveKey, activeKey, onChange, centered = false, active: requestedActive = true }) {
+  const active = useToolActive(requestedActive);
+  const [selected, setSelected] = useState(() => defaultActiveKey ?? items[0]?.key);
+  const currentKey = activeKey ?? selected;
+  return <div className="tool-tabs flex min-h-0 flex-1 flex-col gap-1">
+    {description && <p className="m-0 text-sm text-muted-foreground">{description}</p>}
+    <Tabs
+      destroyOnHidden={false}
+      activeKey={currentKey}
+      onChange={(key) => { setSelected(key); onChange?.(key); }}
+      items={items.map(item => ({ ...item, children: <ToolActivityProvider active={active && item.key === currentKey}>{item.children}</ToolActivityProvider> }))}
+      centered={centered}
+      className="tool-tabs-shell"
+    />
+  </div>;
 }

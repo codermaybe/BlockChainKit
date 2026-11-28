@@ -7,7 +7,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
 beforeEach(() => {
   vi.resetAllMocks();
-  invoke.mockImplementation(async (command) => command === "handshake" ? { protocol: 11, core: "blockchainkit-native-core" } : command === "prepare_evm_write_batch" ? {id:8,state:"succeeded",plan_snapshot:{kind:"evm_write_preparation"},result:{kind:"write_preparation",value:JSON.stringify({operation_id:7,plan_digest:"frozen-parent"})}} : {operation:{id:7,source_operation_id:8,plan_digest:"frozen-parent"}});
+  invoke.mockImplementation(async (command) => command === "handshake" ? { protocol: 13, core: "blockchainkit-native-core" } : command === "prepare_evm_write_batch" ? {id:8,state:"succeeded",plan_snapshot:{kind:"evm_write_preparation"},result:{kind:"write_preparation",value:JSON.stringify({operation_id:7,plan_digest:"frozen-parent"})}} : {operation:{id:7,source_operation_id:8,plan_digest:"frozen-parent"}});
 });
 it("matches the Rust batch fixture and authorizes the immutable parent digest once", async () => {
   await prepareEvmWriteBatch({ endpoint: fixture.endpoint, identityRef: fixture.identity_ref, expectedNetwork: 1, requestId: fixture.request_id, intents: fixture.intents });

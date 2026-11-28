@@ -1,11 +1,13 @@
+import { useToolActive } from "../../state/ToolLifecycleContext.jsx";
 import { useEffect, useRef, useState } from "react";
 import { Alert, Button, Table } from "antd";
 import { cancelOperation, getEvmObservation, resumeEvmObservation, watchEvmObservation } from "../../native/client.js";
 import { useI18n } from "../../lib/i18n.jsx";
 import { operationStateTone, shortHash } from "../../utils/presentation.js";
-import { DataList, Hint, Mono, StatusBanner } from "../kit/workspace.jsx";
+import { DataList, TechDetails, Mono, StatusBanner } from "../kit/workspace.jsx";
 
-export default function ObservationOperationPanel({ observation, active = true, onContinuation }) {
+export default function ObservationOperationPanel({ observation, active: requestedActive = true, onContinuation }) {
+  const active = useToolActive(requestedActive);
   const { locale } = useI18n();
   const zh = locale === "zh";
   const [snapshot, setSnapshot] = useState(observation);
@@ -24,6 +26,7 @@ export default function ObservationOperationPanel({ observation, active = true, 
   }, [active, id]);
   const action = async (resume) => {
     const signal = view.current.signal;
+    if (!active || signal.aborted || busy) return;
     setBusy(true); setError("");
     try {
       if (resume) {
@@ -61,16 +64,16 @@ export default function ObservationOperationPanel({ observation, active = true, 
     />
     {(error || checkpoint.last_error) && <Alert type="error" showIcon title={error || checkpoint.last_error.message} description={checkpoint.last_error ? JSON.stringify(checkpoint.last_error) : null} />}
     <DataList items={[
-      {key:"address",label:zh ? "合约" : "Contract",wide:true,children:<Mono>{plan.address}</Mono>},
+      {key:"address",label:zh ? "合约" : "Contract",wide:true,children:<Mono copyable>{plan.address}</Mono>},
       {key:"cursor",label:zh ? "下次读取区块" : "Next block",children:checkpoint.next_block || (zh ? "首次读取时定位最新区块" : "Anchors at first observed tip")},
       {key:"reason",label:zh ? "停止原因" : "Stop reason",children:reasons[checkpoint.stop_reason] || checkpoint.stop_reason || "—"},
     ]} />
     <Table rowKey="id" size="small" dataSource={checkpoint.logs} pagination={{pageSize:10,hideOnSinglePage:true,size:"small"}} scroll={{x:"max-content"}} locale={{emptyText:zh ? "暂未观察到事件" : "No events observed yet"}} columns={[
       {title:zh ? "区块" : "Block",dataIndex:"block_number"},
-      {title:zh ? "事件" : "Event",dataIndex:"signature",render:(value) => <Mono>{value}</Mono>},
+      {title:zh ? "事件" : "Event",dataIndex:"signature",render:(value) => <Mono copyable>{value}</Mono>},
       {title:zh ? "参数" : "Arguments",dataIndex:"args",render:(args) => <Mono className="text-muted-foreground">{JSON.stringify(args)}</Mono>},
-      {title:zh ? "交易哈希" : "Transaction hash",dataIndex:"transaction_hash",render:(value) => <Mono title={value}>{shortHash(value)}</Mono>},
+      {title:zh ? "交易哈希" : "Transaction hash",dataIndex:"transaction_hash",render:(value) => <Mono copyable title={value}>{shortHash(value)}</Mono>},
     ]} />
-    <Hint>{zh ? "串行 HTTP 轮询，关闭页面不会暂停任务；重启后保持休眠，点击继续会创建关联的新任务并继承游标和剩余预算。事件可能受链重组影响。" : "Sequential HTTP polling. Closing this view keeps the bounded task running. After restart it stays dormant; continuing creates a linked task with its cursor and remaining budget. Events may be affected by chain reorganizations."}</Hint>
+    <TechDetails summary={zh ? "观察说明" : "Observation details"}><p className="m-0 text-xs text-muted-foreground">{zh ? "关闭页面后继续观察；重启后休眠。继续观察会创建关联任务，沿用剩余预算。事件可能受链重组影响。" : "Observation continues after closing this view and becomes dormant on restart. Resuming creates a linked task with the remaining budget. Events may change after a reorganization."}</p></TechDetails>
   </div>;
 }

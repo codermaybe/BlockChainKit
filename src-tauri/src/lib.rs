@@ -20,6 +20,7 @@ use engine::domain::error::StructuredError;
 use engine::domain::explorer::StartExplorerRequest;
 use engine::domain::observation::{ResumeObservationRequest, StartObservationRequest};
 use engine::domain::operation::OperationId;
+use engine::domain::pending::StartPendingRequest;
 use engine::domain::read_batch::StartReadBatchRequest;
 use engine::domain::solana::StartSolanaBatchRequest;
 use engine::domain::write::{ExecuteWriteRequest, PrepareWriteRequest, SessionIdentity};
@@ -94,7 +95,11 @@ pub fn run() -> tauri::Result<()> {
         })
         .invoke_handler(tauri::generate_handler![
             handshake,
+            decode_base64,
             describe_evm_abi,
+            describe_evm_codec_signature,
+            encode_evm_abi,
+            decode_evm_abi,
             convert_evm_units,
             get_connection_status,
             bind_connection_credential,
@@ -109,6 +114,7 @@ pub fn run() -> tauri::Result<()> {
             get_operation,
             list_operations,
             get_trace_page,
+            get_artifact_page,
             import_session_identity,
             revoke_session_identity,
             prepare_evm_write,
@@ -122,13 +128,23 @@ pub fn run() -> tauri::Result<()> {
             get_evm_read_batch,
             start_evm_observation,
             get_evm_observation,
-            resume_evm_observation
+            resume_evm_observation,
+            start_pending_transactions,
+            get_pending_transactions,
+            resume_pending_transactions
         ])
         .run(tauri::generate_context!())
 }
 
 fn structured_to_dto(error: StructuredError) -> ErrorDto {
     ErrorDto::from_structured(&error)
+}
+
+#[tauri::command]
+fn decode_base64(
+    request: interface::Base64DecodeRequest,
+) -> Result<interface::Base64DecodeDto, ErrorDto> {
+    interface::decode_base64(request).map_err(structured_to_dto)
 }
 
 #[tauri::command]
@@ -370,6 +386,24 @@ async fn get_trace_page(
 }
 
 #[tauri::command]
+async fn get_artifact_page(
+    state: tauri::State<'_, AppState>,
+    request: interface::ArtifactPageRequest,
+) -> Result<interface::ArtifactPageDto, ErrorDto> {
+    state
+        .engine
+        .artifact_page(
+            OperationId(request.operation_id),
+            request.artifact_id,
+            request.offset,
+            request.limit,
+        )
+        .await
+        .map(interface::artifact_page_dto)
+        .map_err(structured_to_dto)
+}
+
+#[tauri::command]
 async fn start_evm_observation(
     state: tauri::State<'_, AppState>,
     request: StartObservationRequest,
@@ -404,6 +438,43 @@ async fn resume_evm_observation(
         .await
         .map_err(structured_to_dto)?;
     interface::observation_dto(&record).map_err(structured_to_dto)
+}
+
+#[tauri::command]
+async fn start_pending_transactions(
+    state: tauri::State<'_, AppState>,
+    request: StartPendingRequest,
+) -> Result<interface::PendingObservationDto, ErrorDto> {
+    let record = state
+        .engine
+        .start_pending_transactions(request)
+        .await
+        .map_err(structured_to_dto)?;
+    interface::pending_observation_dto(&record).map_err(structured_to_dto)
+}
+#[tauri::command]
+async fn get_pending_transactions(
+    state: tauri::State<'_, AppState>,
+    operation_id: i64,
+) -> Result<interface::PendingObservationDto, ErrorDto> {
+    let record = state
+        .engine
+        .get_pending_transactions(OperationId(operation_id))
+        .await
+        .map_err(structured_to_dto)?;
+    interface::pending_observation_dto(&record).map_err(structured_to_dto)
+}
+#[tauri::command]
+async fn resume_pending_transactions(
+    state: tauri::State<'_, AppState>,
+    request: ResumeObservationRequest,
+) -> Result<interface::PendingObservationDto, ErrorDto> {
+    let record = state
+        .engine
+        .resume_pending_transactions(request)
+        .await
+        .map_err(structured_to_dto)?;
+    interface::pending_observation_dto(&record).map_err(structured_to_dto)
 }
 
 #[tauri::command]
@@ -488,4 +559,23 @@ fn convert_evm_units(
     request: engine::domain::evm_tools::ConvertUnitsRequest,
 ) -> Result<engine::domain::evm_tools::EvmUnits, ErrorDto> {
     interface::convert_evm_units(request).map_err(structured_to_dto)
+}
+
+#[tauri::command]
+fn describe_evm_codec_signature(
+    request: engine::domain::evm_tools::DescribeCodecRequest,
+) -> Result<engine::domain::evm_tools::AbiCodecSchema, ErrorDto> {
+    interface::describe_evm_codec_signature(request).map_err(structured_to_dto)
+}
+#[tauri::command]
+fn encode_evm_abi(
+    request: engine::domain::evm_tools::EncodeAbiRequest,
+) -> Result<engine::domain::evm_tools::AbiCodecResult, ErrorDto> {
+    interface::encode_evm_abi(request).map_err(structured_to_dto)
+}
+#[tauri::command]
+fn decode_evm_abi(
+    request: engine::domain::evm_tools::DecodeAbiRequest,
+) -> Result<engine::domain::evm_tools::AbiCodecResult, ErrorDto> {
+    interface::decode_evm_abi(request).map_err(structured_to_dto)
 }

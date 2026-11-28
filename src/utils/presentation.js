@@ -32,11 +32,11 @@ export function downloadCsv(filename, rows) {
 // Presentation labels only; Native states still drive every action and outcome.
 export function operationStateLabel(state, locale) {
   const labels = {
-    prepared: ["已记录，待执行", "Recorded; awaiting execution"], running: ["执行中", "Running"],
+    prepared: ["待确认", "Prepared"], running: ["执行中", "Running"],
     cancel_requested: ["正在停止", "Stopping"], succeeded: ["成功", "Succeeded"], failed: ["失败", "Failed"],
-    cancelled: ["已停止", "Cancelled"], interrupted: ["已中断，不会自动重跑", "Interrupted; no automatic rerun"],
-    broadcasting: ["正在提交", "Broadcasting"], submitted: ["已提交，回执待核对", "Submitted; receipt pending"],
-    indeterminate: ["结果不确定，需核对", "Indeterminate; reconcile explicitly"], dormant: ["已休眠", "Dormant"],
+    cancelled: ["已停止", "Cancelled"], interrupted: ["已中断", "Interrupted"],
+    broadcasting: ["正在提交", "Broadcasting"], submitted: ["已提交", "Submitted"],
+    indeterminate: ["待核对", "Indeterminate"], dormant: ["已休眠", "Dormant"],
   };
   return labels[state]?.[locale === "zh" ? 0 : 1] || state;
 }

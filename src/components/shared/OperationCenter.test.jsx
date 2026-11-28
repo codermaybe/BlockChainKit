@@ -1,15 +1,17 @@
 import React from "react";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
-import { cancelOperation, getTracePage, getEvmObservation, getOperation, watchOperationPage } from "../../native/client.js";
+import { cancelOperation, getArtifactPage, getTracePage, getEvmObservation, getOperation, getPendingTransactions, watchOperationPage } from "../../native/client.js";
 import OperationCenter from "./OperationCenter.jsx";
 
 vi.mock("../../lib/i18n.jsx", () => ({ useI18n: () => ({ locale: "zh" }) }));
-vi.mock("../../native/client.js", () => ({ cancelOperation: vi.fn(), getTracePage: vi.fn(), getEvmObservation:vi.fn(), getOperation:vi.fn(), watchOperationPage: vi.fn() }));
+vi.mock("../../native/client.js", () => ({ cancelOperation: vi.fn(), getArtifactPage: vi.fn(), getTracePage: vi.fn(), getEvmObservation:vi.fn(), getOperation:vi.fn(), getPendingTransactions:vi.fn(), watchOperationPage: vi.fn() }));
 vi.mock("./WriteOperationPanel.jsx", () => ({ default: ({ operation }) => <div>write-state: {operation.state}</div> }));
 vi.mock("./BatchOperationPanel.jsx", () => ({ default: () => <div>batch detail</div> }));
 vi.mock("./ReadBatchOperationPanel.jsx", () => ({ default: () => <div>read batch detail</div> }));
 vi.mock("./ObservationOperationPanel.jsx", () => ({ default: ({observation}) => <div>observation-state: {observation.operation.state}</div> }));
+vi.mock("./PendingTransactionsPanel.jsx", () => ({ default: ({observation}) => <div>pending-state: {observation.operation.state}</div> }));
+vi.mock("./TransactionInspectionPanel.jsx", () => ({ default: ({operation}) => <div>transaction-state: {operation.result.transaction_inspection.state}</div> }));
 vi.mock("antd", () => ({
   Alert: ({ title }) => <div role="status">{title}</div>,
   Button: ({ children, onClick, disabled, loading }) => <button onClick={onClick} disabled={disabled || loading}>{children}</button>,
@@ -69,7 +71,7 @@ it("restores dormant observation details from Native records without resuming", 
 it("opens a quoted write from its durable preparation without authorizing it", async () => {
   const prep={...record,state:"succeeded",plan_snapshot:{kind:"evm_write_preparation"},result:{kind:"write_preparation",value:JSON.stringify({operation_id:8,plan_digest:"frozen"})}};
   getOperation.mockResolvedValue({...record,id:8,state:"prepared",source_operation_id:7,plan_digest:"frozen",effect_class:"broadcast",plan_snapshot:{transaction:{}}});
-  render(<OperationCenter active />);act(() => snapshot([prep]));fireEvent.click(screen.getByRole("button",{name:"查看 #7"}));fireEvent.click(screen.getByRole("button",{name:"查看固定写计划 #8"}));await screen.findByText("write-state: prepared");expect(getOperation).toHaveBeenCalledWith(8);expect(cancelOperation).not.toHaveBeenCalled();
+  render(<OperationCenter active />);act(() => snapshot([prep]));fireEvent.click(screen.getByRole("button",{name:"查看 #7"}));fireEvent.click(screen.getByRole("button",{name:"查看交易计划 #8"}));await screen.findByText("write-state: prepared");expect(getOperation).toHaveBeenCalledWith(8);expect(cancelOperation).not.toHaveBeenCalled();
 });
 it("ignores a late cancellation reply after the task center closes",async()=>{
  let finish;cancelOperation.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));
@@ -78,4 +80,52 @@ it("ignores a late cancellation reply after the task center closes",async()=>{
  view.rerender(<OperationCenter active={false}/>);
  await act(async()=>finish({too_late:true,operation:{...record,state:"submitted",last_event_seq:12}}));
  expect(screen.queryByText("交易已进入广播，无法取消；请核对回执。")).toBeNull();
+});
+
+it("opens complete result and Trace evidence without duplicate links or automatic reads", async () => {
+  const resultArtifact = { id: 3, sha256: "result-hash", size: 8, kind: "rpc-response" };
+  const traceArtifact = { id: 4, sha256: "trace-hash", size: 19, kind: "write_rpc_response" };
+  getTracePage.mockResolvedValue({ entries: [
+    { seq: 1, kind: "artifact_stored", at_ms: 1, detail: resultArtifact },
+    { seq: 2, kind: "rpc_response", at_ms: 1, detail: { artifact: traceArtifact, body_preview: "preview" } },
+  ], next_after: null });
+  getArtifactPage.mockResolvedValue({ operation_id: 7, artifact: traceArtifact, offset: 0, next_offset: null, encoding: "utf8", content: "full saved evidence" });
+  render(<OperationCenter active />);
+  act(() => snapshot([{ ...record, state: "succeeded", result: { kind: "balance", value: "1", artifact: resultArtifact } }]));
+  fireEvent.click(screen.getByRole("button", { name: "查看 #7" }));
+  await screen.findByRole("button", { name: "查看完整证据 #4" });
+  expect(screen.getAllByRole("button", { name: "查看完整证据 #3" })).toHaveLength(1);
+  expect(getArtifactPage).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "查看完整证据 #4" }));
+  await screen.findByText("full saved evidence");
+  expect(getArtifactPage).toHaveBeenCalledWith(7, 4, { offset: 0, limit: 16384 });
+});
+
+it("opens a linked operation outside the visible page and ignores a late previous link", async () => {
+  let finishOld;
+  getOperation.mockImplementationOnce(() => new Promise(resolve => { finishOld = resolve; })).mockResolvedValueOnce({ ...record, id: 92, state: "submitted", effect_class: "broadcast", plan_snapshot: { transaction: {} } });
+  const view = render(<OperationCenter active selectionRequest={{ id: 91 }} />);
+  view.rerender(<OperationCenter active selectionRequest={{ id: 92 }} />);
+  await screen.findByText("write-state: submitted");
+  await act(async () => finishOld({ ...record, id: 91, state: "failed", effect_class: "broadcast", plan_snapshot: { transaction: {} } }));
+  expect(screen.queryByText("write-state: failed")).toBeNull();
+  expect(getOperation).toHaveBeenCalledWith(92);
+});
+
+it("restores pending observation through its typed snapshot without restarting it", async () => {
+  const pending = { ...record, state: "dormant", plan_snapshot: { kind: "evm_pending_transactions" } };
+  getPendingTransactions.mockResolvedValue({ operation: pending, checkpoint: { hashes: [] } });
+  render(<OperationCenter active />);
+  act(() => snapshot([pending]));
+  fireEvent.click(screen.getByRole("button", { name: "查看 #7" }));
+  await screen.findByText("pending-state: dormant");
+  expect(getPendingTransactions).toHaveBeenCalledWith(7);
+  expect(cancelOperation).not.toHaveBeenCalled();
+});
+
+it("uses transaction facts for saved transaction inspections", async () => {
+  render(<OperationCenter active />);
+  act(() => snapshot([{ ...record, state: "succeeded", result: { transaction_inspection: { state: "pending" } } }]));
+  fireEvent.click(screen.getByRole("button", { name: "查看 #7" }));
+  await screen.findByText("transaction-state: pending");
 });

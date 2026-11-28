@@ -4,7 +4,8 @@ use async_trait::async_trait;
 use serde_json::{Value, json};
 
 use crate::ports::chain::{
-    ChainCallError, ChainPort, IdentityObservation, RawResponse, ReadCall, ReadEvidence,
+    ChainCallError, ChainPort, IdentityObservation, PendingFilterCall, RawResponse, ReadCall,
+    ReadEvidence,
 };
 
 use super::evmjson;
@@ -152,6 +153,33 @@ impl ChainPort for JsonRpcChain {
             });
         }
         Ok(())
+    }
+    async fn pending_filter(
+        &self,
+        call: PendingFilterCall,
+    ) -> Result<ReadEvidence, ChainCallError> {
+        let (result, mut raw) = self.call(call.rpc_method(), call.params()).await?;
+        self.validate_decoded_value(&result.to_string())?;
+        match &call {
+            PendingFilterCall::Create => {
+                raw.body = "{\"result\":\"[ephemeral filter identifier omitted]\"}".into();
+                raw.decoded_form = true;
+            }
+            PendingFilterCall::Changes { filter_id }
+            | PendingFilterCall::Uninstall { filter_id } => {
+                if raw.body.contains(&format!("\"{filter_id}\"")) {
+                    raw.body = raw.body.replace(
+                        &format!("\"{filter_id}\""),
+                        "\"[ephemeral filter identifier omitted]\"",
+                    );
+                    raw.decoded_form = true;
+                }
+            }
+        }
+        Ok(ReadEvidence {
+            value: result.to_string(),
+            raw,
+        })
     }
     async fn probe_identity(&self) -> Result<IdentityObservation, ChainCallError> {
         let (result, raw) = self.call("eth_chainId", json!([])).await?;

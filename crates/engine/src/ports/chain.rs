@@ -62,6 +62,31 @@ impl ReadCall {
     }
 }
 
+/// Internal filter lifecycle, deliberately absent from the public read whitelist.
+#[derive(Debug, Clone)]
+pub enum PendingFilterCall {
+    Create,
+    Changes { filter_id: String },
+    Uninstall { filter_id: String },
+}
+impl PendingFilterCall {
+    pub fn rpc_method(&self) -> &'static str {
+        match self {
+            Self::Create => "eth_newPendingTransactionFilter",
+            Self::Changes { .. } => "eth_getFilterChanges",
+            Self::Uninstall { .. } => "eth_uninstallFilter",
+        }
+    }
+    pub fn params(&self) -> Value {
+        match self {
+            Self::Create => serde_json::json!([]),
+            Self::Changes { filter_id } | Self::Uninstall { filter_id } => {
+                serde_json::json!([filter_id])
+            }
+        }
+    }
+}
+
 /// Failure modes of one chain call. The engine maps these into structured
 /// errors and trace entries. Variants must never carry a full endpoint URL or
 /// credential material.
@@ -101,6 +126,14 @@ pub enum ChainCallError {
 pub trait ChainPort: Send + Sync {
     async fn probe_identity(&self) -> Result<IdentityObservation, ChainCallError>;
     async fn read(&self, call: ReadCall) -> Result<ReadEvidence, ChainCallError>;
+    async fn pending_filter(
+        &self,
+        _call: PendingFilterCall,
+    ) -> Result<ReadEvidence, ChainCallError> {
+        Err(ChainCallError::Internal {
+            reason: "pending transaction filters are unsupported by this adapter".into(),
+        })
+    }
     /// Guard ABI-decoded evidence while connection credentials are still
     /// confined to the adapter. It must run before decoded data is persisted.
     fn validate_decoded_value(&self, _value: &str) -> Result<(), ChainCallError> {
