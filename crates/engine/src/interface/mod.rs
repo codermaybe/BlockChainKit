@@ -28,7 +28,7 @@ use crate::engine::{CancelOutcome, EngineEvent, StartRequest};
 /// Exact protocol handshake between bundled Interaction Layer and Native
 /// Core (architecture-plan B14): versions must match exactly; there is no
 /// compatibility matrix.
-pub const PROTOCOL_VERSION: u32 = 13;
+pub const PROTOCOL_VERSION: u32 = 14;
 pub const CORE_IDENTITY: &str = "blockchainkit-native-core";
 pub const CAPABILITY_ACCOUNT_INSPECTION: &str = "account-inspection";
 
@@ -73,6 +73,7 @@ pub fn handshake() -> HandshakeDto {
             "local-abi-directory".into(),
             "evm-transaction-debug".into(),
             "evm-message-signatures".into(),
+            "evm-transaction-rescue".into(),
         ],
     }
 }
@@ -287,6 +288,8 @@ pub struct ArtifactDto {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ReadResultDto {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transaction_rescue: Option<crate::domain::transaction_rescue::TransactionRescue>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transaction_debug: Option<crate::domain::transaction_debug::TransactionDebug>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -629,6 +632,11 @@ pub fn operation_dto(record: &OperationRecord) -> OperationDto {
 
 fn read_result_dto(result: &ReadResult) -> ReadResultDto {
     ReadResultDto {
+        transaction_rescue: if result.kind == ReadKind::TransactionRescue {
+            serde_json::from_str(&result.value).ok()
+        } else {
+            None
+        },
         transaction_debug: if result.kind == ReadKind::TransactionDebug {
             serde_json::from_str(&result.value).ok()
         } else {
@@ -640,6 +648,7 @@ fn read_result_dto(result: &ReadResult) -> ReadResultDto {
             None
         },
         kind: match result.kind {
+            ReadKind::TransactionRescue => "transaction_rescue",
             ReadKind::Signature => "signature",
             ReadKind::TransactionInspection => "transaction_inspection",
             ReadKind::TransactionDebug => "transaction_debug",

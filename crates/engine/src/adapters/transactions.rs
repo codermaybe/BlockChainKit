@@ -22,7 +22,7 @@ use crate::ports::transactions::{
 
 use super::evm_abi::{decode_contract_result, encode_contract_call};
 use super::rpc::JsonRpcChain;
-mod advanced;
+pub(crate) mod advanced;
 mod delegation;
 
 const TOKEN_ABI: &str = r#"["function decimals() view returns (uint8)","function transfer(address,uint256) returns (bool)","function balanceOf(address) view returns (uint256)"]"#;
@@ -184,6 +184,9 @@ fn quantity(chain: &TransactionRpc, value: &Value) -> Result<U256, StructuredErr
 }
 
 fn transaction_rpc(plan: &TransactionPlan) -> Result<Value, StructuredError> {
+    if plan.envelope.is_some() {
+        return super::transaction_rescue::rpc_transaction(plan, true);
+    }
     let value = U256::from_str_radix(&plan.value, 10)
         .map_err(|_| invalid("transaction value is invalid"))?;
     Ok(
@@ -452,7 +455,8 @@ impl TransactionPort for EvmTransactions {
                 amount_units(amount, 18)?,
                 advanced::input(options)?,
             ),
-            WriteIntent::ReplaceTransaction { .. } => {
+            WriteIntent::ReplaceTransaction { .. }
+            | WriteIntent::ReplaceObservedTransaction { .. } => {
                 return Err(invalid("replacement requires a tracked source operation"));
             }
             WriteIntent::TokenTransfer { token, to, amount } => {
@@ -556,6 +560,7 @@ impl TransactionPort for EvmTransactions {
             },
         };
         let mut plan = TransactionPlan {
+            envelope: None,
             chain_id,
             from: identity.address.clone(),
             to,
@@ -643,14 +648,49 @@ impl TransactionPort for EvmTransactions {
                 return Err(invalid("nonce changed; prepare and review a new operation"));
             }
         }
+        // Observed envelopes are simulated at a named canonical block. The
+        // complete gas/fee/access-list candidate is identical to what is signed.
+        let block = call(&chain, "eth_getBlockByNumber", json!(["latest", false])).await?;
+        let state_tag = if plan.envelope.is_some() {
+            let number = super::transaction_rescue::number(&block["number"])?;
+            crate::domain::transaction_inspection::transaction_hash(
+                block["hash"]
+                    .as_str()
+                    .ok_or_else(|| invalid("latest block has no hash"))?,
+            )?;
+            super::transaction_rescue::block_tag(&number)?
+        } else {
+            "latest".to_string()
+        };
+        let estimate_params = if plan.envelope.is_some() {
+            json!([transaction_rpc(plan)?, state_tag])
+        } else {
+            json!([transaction_rpc(plan)?])
+        };
         let gas = quantity(
             &chain,
-            &call(&chain, "eth_estimateGas", json!([transaction_rpc(plan)?])).await?,
+            &call(&chain, "eth_estimateGas", estimate_params).await?,
         )?;
-        if gas > U256::from(plan.gas_limit) {
+        if gas == U256::ZERO || gas > U256::from(plan.gas_limit) {
             return Err(invalid("gas requirements changed; prepare a new operation"));
         }
-        let block = call(&chain, "eth_getBlockByNumber", json!(["latest", false])).await?;
+        if plan.envelope.is_some() {
+            let result = call(
+                &chain,
+                "eth_call",
+                json!([transaction_rpc(plan)?, state_tag]),
+            )
+            .await?;
+            let result = result
+                .as_str()
+                .ok_or_else(|| invalid("eth_call response is not hex"))?;
+            if !result.starts_with("0x")
+                || !result.len().is_multiple_of(2)
+                || !result[2..].bytes().all(|c| c.is_ascii_hexdigit())
+            {
+                return Err(invalid("eth_call response is malformed"));
+            }
+        }
         if let Some(base) = block.get("baseFeePerGas")
             && quantity(&chain, base)? > maximum_fee(plan)?
         {
@@ -663,7 +703,9 @@ impl TransactionPort for EvmTransactions {
                 "eth_getBalance",
                 json!([
                     plan.from,
-                    if plan.replacement.is_some() {
+                    if plan.envelope.is_some() {
+                        &state_tag
+                    } else if plan.replacement.is_some() {
                         "latest"
                     } else {
                         "pending"
@@ -684,6 +726,19 @@ impl TransactionPort for EvmTransactions {
             return Err(invalid(
                 "balance is insufficient for value and the maximum fee",
             ));
+        }
+        if plan.envelope.is_some() {
+            let recheck = call(&chain, "eth_getBlockByNumber", json!([state_tag, false])).await?;
+            if recheck["hash"] != block["hash"] {
+                return Err(StructuredError::new(
+                    ErrorCode::ReorganizationDetected,
+                    "validation block changed; prepare again",
+                ));
+            }
+            if let Some(replacement) = &plan.replacement {
+                self.validate_replacement_rpc(&chain, plan, replacement)
+                    .await?;
+            }
         }
         Ok(())
     }

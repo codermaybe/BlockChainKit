@@ -92,6 +92,27 @@ pub(crate) async fn sign_plan(
         None
     };
     let wallet = EthereumWallet::from(signer);
+    let request = transaction_request(plan)?;
+    let request = match authorization {
+        Some(authorization) => request.with_authorization_list(vec![authorization]),
+        None => request,
+    };
+    let unsigned = request.build_unsigned().map_err(|_| invalid())?;
+    let signed = <EthereumWallet as NetworkWallet<Ethereum>>::sign_transaction(&wallet, unsigned)
+        .await
+        .map_err(|_| invalid())?;
+    let raw = signed.encoded_2718();
+    Ok(SignedTransaction {
+        hash: format!("0x{}", hex::encode(alloy_primitives::keccak256(&raw))),
+        raw,
+    })
+}
+
+/// Build exactly the reviewed envelope; old plans keep their original inferred type.
+pub(crate) fn transaction_request(
+    plan: &TransactionPlan,
+) -> Result<TransactionRequest, StructuredError> {
+    let invalid = || crate::domain::error::invalid_request("transaction envelope is invalid");
     let to: Address = plan.to.parse().map_err(|_| invalid())?;
     let value = U256::from_str_radix(&plan.value, 10).map_err(|_| invalid())?;
     let input =
@@ -118,17 +139,20 @@ pub(crate) async fn sign_plan(
                     .map_err(|_| invalid())?,
             ),
     };
-    let request = match authorization {
-        Some(authorization) => request.with_authorization_list(vec![authorization]),
-        None => request,
-    };
-    let unsigned = request.build_unsigned().map_err(|_| invalid())?;
-    let signed = <EthereumWallet as NetworkWallet<Ethereum>>::sign_transaction(&wallet, unsigned)
-        .await
-        .map_err(|_| invalid())?;
-    let raw = signed.encoded_2718();
-    Ok(SignedTransaction {
-        hash: format!("0x{}", hex::encode(alloy_primitives::keccak256(&raw))),
-        raw,
-    })
+    let mut request = request;
+    if let Some(envelope) = &plan.envelope {
+        request.transaction_type = Some(envelope.transaction_type);
+        if envelope.transaction_type > 2
+            || (envelope.transaction_type == 2)
+                != matches!(plan.fees, TransactionFees::Eip1559 { .. })
+        {
+            return Err(invalid());
+        }
+        if envelope.transaction_type != 0 {
+            request.access_list=Some(serde_json::from_value(serde_json::json!(envelope.access_list.iter().map(|item|serde_json::json!({"address":item.address,"storageKeys":item.storage_keys})).collect::<Vec<_>>())).map_err(|_|invalid())?);
+        } else if !envelope.access_list.is_empty() {
+            return Err(invalid());
+        }
+    }
+    Ok(request)
 }

@@ -33,7 +33,7 @@ use crate::ports::records::{
 };
 
 /// Current schema version. Bump only with a migration step in [`migrate`].
-const SCHEMA_VERSION: i64 = 18;
+const SCHEMA_VERSION: i64 = 19;
 const MAX_MANAGED_ARTIFACT_BYTES: u64 = 16 * 1024 * 1024;
 
 const SCHEMA_V1: &str = "
@@ -241,6 +241,7 @@ fn migrate(conn: &mut Connection) -> Result<(), StorageError> {
         CREATE INDEX IF NOT EXISTS idx_contract_target_context ON contract_target(chain_id, endpoint_fingerprint);")
             .map_err(sqlite_err)?;
     }
+    // V19 adds verified transaction-rescue evidence and external replacement claims; no DDL changes.
     // V18 adds local message-signature plans/results and sign/local labels; no DDL changes.
     // V17 adds advanced/replacement plans and atomic nonce-owner transfer; no DDL changes.
     // V16 adds Console plans and node_administration/unknown effect labels.
@@ -667,8 +668,16 @@ fn transfer_nonce_claim(
             }
             Ok(plan)
         };
-    let old_plan = decode(&previous)?;
     let new_plan = decode(&replacement)?;
+    if new_plan
+        .transaction
+        .replacement
+        .as_ref()
+        .is_some_and(|m| m.external_source_digest.is_some())
+    {
+        return claim_observed_nonce(tx, op, claim, source, &previous, &replacement, &new_plan);
+    }
+    let old_plan = decode(&previous)?;
     let metadata = new_plan
         .transaction
         .replacement
@@ -720,6 +729,17 @@ fn transfer_nonce_claim(
     {
         return Err(invalid());
     }
+    crate::domain::transaction_rescue::verify_candidate(
+        &old_plan.transaction,
+        &new_plan.transaction,
+        &metadata.action,
+    )
+    .map_err(|_| invalid())?;
+    crate::adapters::transactions::advanced::validate_bump(
+        &old_plan.transaction.fees,
+        &new_plan.transaction.fees,
+    )
+    .map_err(|_| invalid())?;
     let changed = tx.execute("UPDATE nonce_claim SET operation_id = ?1 WHERE chain_id = ?2 AND address = ?3 AND nonce = ?4 AND operation_id = ?5",
         params![op.0, claim.chain_id.to_string(), claim.address, claim.nonce.to_string(), source.operation_id.0]).map_err(sqlite_err)?;
     if changed != 1 {
@@ -739,6 +759,100 @@ fn transfer_nonce_claim(
         params![source.operation_id.0, now, seq],
     )
     .map_err(sqlite_err)?;
+    Ok(())
+}
+
+/// A public inspection never reserves a nonce. The first signed attempt claims
+/// it only in this same transaction as the durable broadcast intent.
+fn claim_observed_nonce(
+    tx: &Transaction<'_>,
+    op: OperationId,
+    claim: &crate::ports::records::NonceClaim,
+    link: &crate::ports::records::ReplacementClaim,
+    source_record: &OperationRecord,
+    replacement_record: &OperationRecord,
+    new_plan: &crate::domain::write::WritePlan,
+) -> Result<(), StorageError> {
+    use crate::domain::{
+        transaction_rescue::{TransactionRescue, decode_record, verify_candidate},
+        write::WriteIntent,
+    };
+    let invalid = || StorageError::NonceConflict;
+    let metadata = new_plan
+        .transaction
+        .replacement
+        .as_ref()
+        .ok_or_else(invalid)?;
+    let network = format!("0x{:x}", claim.chain_id);
+    let TransactionRescue::Source { source } =
+        decode_record(source_record, &new_plan.endpoint, &network).map_err(|_| invalid())?
+    else {
+        return Err(invalid());
+    };
+    let WriteIntent::ReplaceObservedTransaction {
+        preview_operation_id,
+        preview_digest,
+    } = &new_plan.intent
+    else {
+        return Err(invalid());
+    };
+    let preview_record =
+        load_record(tx, OperationId(*preview_operation_id))?.ok_or_else(invalid)?;
+    let TransactionRescue::Preview { preview } =
+        decode_record(&preview_record, &new_plan.endpoint, &network).map_err(|_| invalid())?
+    else {
+        return Err(invalid());
+    };
+    let mut frozen = new_plan.transaction.clone();
+    frozen.replacement = None;
+    let batch: i64 = tx
+        .query_row(
+            "SELECT COUNT(*) FROM batch_child WHERE child_id = ?1",
+            [op.0],
+            |row| row.get(0),
+        )
+        .map_err(sqlite_err)?;
+    if replacement_record.effect_class != EffectClass::Broadcast
+        || batch != 0
+        || new_plan.batch_request_id.is_some()
+        || new_plan.transaction.revocation.is_some()
+        || source_record.plan_digest != link.plan_digest
+        || source.hash != link.transaction_hash
+        || metadata.source_operation_id != source_record.id.0
+        || metadata.source_plan_digest != link.plan_digest
+        || metadata.external_source_digest.as_deref() != Some(&source.digest)
+        || metadata.transaction_hash != source.hash
+        || metadata.previous_fees != source.transaction.fees
+        || new_plan.transaction.from != claim.address
+        || new_plan.transaction.nonce != claim.nonce
+        || new_plan.transaction.chain_id != claim.chain_id
+        || !preview.ready
+        || preview.digest != *preview_digest
+        || preview.source_operation_id != source_record.id.0
+        || preview.source_digest != source.digest
+        || preview.source_hash != source.hash
+        || metadata.action != preview.action
+        || frozen != preview.transaction
+    {
+        return Err(invalid());
+    }
+    crate::adapters::transaction_rescue::verify_source_signature(
+        &source.hash,
+        &source.transaction,
+        &source.signature,
+    )
+    .map_err(|_| invalid())?;
+    verify_candidate(&source.transaction, &new_plan.transaction, &metadata.action)
+        .map_err(|_| invalid())?;
+    crate::adapters::transactions::advanced::validate_bump(
+        &source.transaction.fees,
+        &new_plan.transaction.fees,
+    )
+    .map_err(|_| invalid())?;
+    let inserted=tx.execute("INSERT OR IGNORE INTO nonce_claim (chain_id,address,nonce,operation_id) VALUES (?1,?2,?3,?4)",params![claim.chain_id.to_string(),claim.address,claim.nonce.to_string(),op.0]).map_err(sqlite_err)?;
+    if inserted != 1 {
+        return Err(invalid());
+    }
     Ok(())
 }
 

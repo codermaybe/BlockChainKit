@@ -1,5 +1,5 @@
 import { useToolActive } from "../../../../state/ToolLifecycleContext.jsx";
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Alert, Button, Input } from "antd";
 import { prepareAdvancedTransfer } from "../../../../native/advancedTransfer.js";
 import { prepareEvmWrite } from "../../../../native/client.js";
@@ -10,9 +10,36 @@ import { useI18n } from "../../../../lib/i18n.jsx";
 import ChainRpcSelector from "../../../shared/ChainRpcSelector.jsx";
 import SessionIdentityControl from "../../../shared/SessionIdentityControl.jsx";
 import WriteOperationPanel from "../../../shared/WriteOperationPanel.jsx";
+import ToolTabs from "../../../shared/ToolTabs.jsx";
+import { transactionRescueHandoff } from "../../../shared/transactionRescueHandoff.js";
+import { useToolNavigation } from "../../../../state/ToolNavigationContext.jsx";
 import { AdvancedOptions, Field, FormPanel, FormSection, ResultPanel, ToolLayout } from "../../../kit/workspace.jsx";
 
+const StuckTransactionPanel = lazy(() => import("./StuckTransactionPanel.jsx"));
+
 export default function WalletTransfer({ active: requestedActive = true }) {
+  const active = useToolActive(requestedActive);
+  const { locale } = useI18n();
+  const { request } = useToolNavigation();
+  const [tab, setTab] = useState("transfer");
+  const [draft, setDraft] = useState(null);
+  const consumed = useRef(null);
+  useEffect(() => {
+    if (!active || request?.id !== "transfer" || !request.token || consumed.current === request.token) return;
+    const handoff = transactionRescueHandoff(request.payload);
+    if (!handoff) return;
+    consumed.current = request.token;
+    setDraft({ token: request.token, hash: handoff.hash, address: handoff.address, action: handoff.action,
+      endpoint: handoff.connection.rpc, expectedNetwork: handoff.connection.chainId });
+    setTab("rescue");
+  }, [active, request]);
+  return <ToolTabs active={active} activeKey={tab} onChange={setTab} items={[
+    { key: "transfer", label: locale === "zh" ? "转账" : "Transfer", children: <TransferForm /> },
+    { key: "rescue", label: locale === "zh" ? "卡单处理" : "Stuck transactions", children: <Suspense fallback={<p role="status">{locale === "zh" ? "正在打开卡单处理…" : "Opening stuck transactions…"}</p>}><StuckTransactionPanel draft={draft} /></Suspense> },
+  ]} />;
+}
+
+export function TransferForm({ active: requestedActive = true }) {
   const active = useToolActive(requestedActive);
   const { locale } = useI18n();
   const zh = locale === "zh";

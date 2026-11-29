@@ -3,6 +3,7 @@ import { useI18n } from "../../lib/i18n.jsx";
 import { useToolNavigation } from "../../state/ToolNavigationContext.jsx";
 import { useToolActive } from "../../state/ToolLifecycleContext.jsx";
 import { transactionDebugHandoff } from "./transactionDebugHandoff.js";
+import { transactionRescueHandoff } from "./transactionRescueHandoff.js";
 import { formatNativeUnits } from "../../native/client.js";
 import ReceiptLogsPanel from "./ReceiptLogsPanel.jsx";
 import { OperationLink } from "../../state/TaskCenterContext.jsx";
@@ -28,6 +29,8 @@ export default function TransactionInspectionPanel({ operation, symbol, active: 
   const receipt = result.receipt;
   const debugDraft = { kind: "transaction-debug", hash: result.hash, address: tx?.to || "", endpoint: operation.plan_snapshot?.endpoint, expectedNetwork: operation.observed_chain_id || operation.plan_snapshot?.expected_network };
   const canDebug = active && !!navigate && operation.state === "succeeded" && !operation.error && !!transactionDebugHandoff(debugDraft);
+  const rescueDraft = { kind: "transaction-rescue", hash: result.hash, endpoint: operation.plan_snapshot?.endpoint, expectedNetwork: operation.observed_chain_id || operation.plan_snapshot?.expected_network };
+  const canRescue = active && !!navigate && operation.state === "succeeded" && result.state === "pending" && !!tx?.to && !!transactionRescueHandoff(rescueDraft);
   const quantity = (raw, decimals) => raw == null ? "—" : formatNativeUnits(raw, decimals);
   const totalFee = receipt?.gas_used != null && receipt?.effective_gas_price != null
     ? (BigInt(receipt.gas_used) * BigInt(receipt.effective_gas_price)).toString() : null;
@@ -37,6 +40,7 @@ export default function TransactionInspectionPanel({ operation, symbol, active: 
       <OperationLink id={operation.id} />
     </div>
     {result.state === "not_found" && <p className="m-0 text-xs text-muted-foreground">{text.absent}</p>}
+    {canRescue && <div><Button size="small" onClick={() => navigate("transfer", rescueDraft)}>{locale === "zh" ? "处理卡单 / 加速 / 取消" : "Manage pending transaction"}</Button></div>}
     <DataList items={[
       { key: "hash", label: text.hash, wide: true, children: <Mono copyable>{result.hash}</Mono> },
       ...(tx ? [

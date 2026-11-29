@@ -24,6 +24,7 @@ mod delegation;
 mod read_steps;
 mod transaction_debug;
 mod transaction_inspection;
+mod transaction_rescue;
 
 /// Upper bound for inline evidence previews; the effective cap is the
 /// smaller of this and the artifact threshold.
@@ -50,6 +51,10 @@ struct CallFailure {
 }
 
 enum WorkOutcome {
+    StructuredFailed {
+        observed: IdentityObservation,
+        error: StructuredError,
+    },
     ProjectedDone {
         observed: IdentityObservation,
         kind: ReadKind,
@@ -322,6 +327,19 @@ impl ExecContext {
             WorkOutcome::IdentityMismatch { observed, expected } => {
                 self.apply_identity_mismatch(observed, expected).await
             }
+            WorkOutcome::StructuredFailed { observed, error } => self
+                .commit(
+                    OperationState::Running,
+                    Transition::Fail,
+                    RecordPatchFields {
+                        observed_chain_id: Some(observed.chain_id),
+                        error: Some(error),
+                        ..RecordPatchFields::default()
+                    },
+                    Vec::new(),
+                )
+                .await
+                .map(|_| ()),
             WorkOutcome::EngineFailed(error) => Err(error),
         }
     }
@@ -535,6 +553,13 @@ impl ExecContext {
         observed: &IdentityObservation,
     ) -> Result<(), StructuredError> {
         let params = match &self.method {
+            InspectionMethod::TransactionRescue { query, .. } => match query {
+                crate::domain::transaction_rescue::RescueQuery::Source { hash } => json!([hash]),
+                crate::domain::transaction_rescue::RescueQuery::Pool { address } => {
+                    json!([address])
+                }
+                _ => json!([]),
+            },
             InspectionMethod::Delegation(_) => json!(["latest", false]),
             InspectionMethod::TransactionInspection { hash } => json!([hash]),
             InspectionMethod::TransactionDebug { hash, .. } => json!([hash]),
@@ -630,6 +655,14 @@ async fn run_work(
             expected: expected.to_string(),
         };
     }
+    if matches!(method, InspectionMethod::TransactionRescue { .. }) {
+        let entries = vec![ctx.identity_entry(&observed, true)];
+        match ctx.inner.store.append_entries(ctx.op, entries).await {
+            Ok(receipt) => ctx.publish(receipt.last_seq, receipt.record.state),
+            Err(error) => return WorkOutcome::EngineFailed(storage_error(error)),
+        }
+        return transaction_rescue::run(chain, method, observed, timeout, ctx).await;
+    }
     if matches!(method, InspectionMethod::TransactionDebug { .. }) {
         if let Err(error) = ctx.record_read_start(&observed).await {
             return WorkOutcome::EngineFailed(error);
@@ -665,7 +698,8 @@ async fn run_work(
         InspectionMethod::TransactionCount(address) => ReadCall::TransactionCount(address.clone()),
         InspectionMethod::Delegation(_)
         | InspectionMethod::TransactionInspection { .. }
-        | InspectionMethod::TransactionDebug { .. } => {
+        | InspectionMethod::TransactionDebug { .. }
+        | InspectionMethod::TransactionRescue { .. } => {
             return WorkOutcome::EngineFailed(error(
                 ErrorCode::Unsupported,
                 "delegation read must use its block-anchored sequence",
@@ -764,6 +798,7 @@ fn read_kind_of(method: &InspectionMethod) -> ReadKind {
         InspectionMethod::Delegation(_) => ReadKind::Delegation,
         InspectionMethod::TransactionInspection { .. } => ReadKind::TransactionInspection,
         InspectionMethod::TransactionDebug { .. } => ReadKind::TransactionDebug,
+        InspectionMethod::TransactionRescue { .. } => ReadKind::TransactionRescue,
         InspectionMethod::ContractCall { .. } => ReadKind::ContractCall,
     }
 }

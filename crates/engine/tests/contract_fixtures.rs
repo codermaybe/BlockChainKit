@@ -475,6 +475,7 @@ fn delegation_plan_fixture_preserves_both_nonce_values_as_decimal_strings() {
             expected_delegate: DELEGATION_TARGET.into(),
         },
         transaction: TransactionPlan {
+            envelope: None,
             chain_id: 1,
             from: DELEGATION_ACCOUNT.into(),
             to: DELEGATION_ACCOUNT.into(),

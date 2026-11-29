@@ -113,6 +113,7 @@ impl EvmTransactions {
             .try_into()
             .map_err(|_| invalid("maximum fee exceeds signer precision"))?;
         let plan = TransactionPlan {
+            envelope: None,
             chain_id,
             from: account.clone(),
             to: account,

@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { beforeEach, expect, it, vi } from "vitest";
 import { useSensitiveInput } from "../../hooks/useSensitiveInput.js";
 import { TaskCenterContext } from "../../state/TaskCenterContext.jsx";
+import { useToolNavigation } from "../../state/ToolNavigationContext.jsx";
 import { useToolActive } from "../../state/ToolLifecycleContext.jsx";
 import AppShell from "./AppShell.jsx";
 
@@ -56,6 +57,7 @@ function ToolProbe({ id }) {
 }
 
 function DrawerProbe({ kind, open, onClose, selectionRequest }) {
+  const { navigate } = useToolNavigation();
   // Capture the public dismissal callback so the shell can receive a close
   // notification even while the drawer's lazy body has not committed.
   drawerRendered(kind, { onClose });
@@ -66,6 +68,7 @@ function DrawerProbe({ kind, open, onClose, selectionRequest }) {
     <button onClick={onClose}>Close {kind}</button>
     <label>{kind} secret<input value={secret.value} onChange={event => secret.setValue(event.target.value)} /></label>
     {kind === "tasks" && <span>Selected task: {selectionRequest?.id ?? "none"}</span>}
+    {kind === "tasks" && <button onClick={() => navigate("units", { kind: "transaction-rescue" })}>Load tool draft</button>}
     {Content && <Content />}
   </section>;
 }
@@ -78,6 +81,16 @@ beforeEach(() => {
 });
 function navigate(id) { fireEvent.click(screen.getByRole("button", { name: id, exact: true })); }
 function region(id) { return screen.getByLabelText(`${id} tool`); }
+
+it("closes a task drawer when its context action opens a tool draft", async () => {
+  render(<AppShell />);
+  fireEvent.click(screen.getByRole("button", { name: "Tasks", exact: true }));
+  await screen.findByRole("button", { name: "Load tool draft" });
+  fireEvent.click(screen.getByRole("button", { name: "Load tool draft" }));
+  await waitFor(() => expect(region("units")).toBeVisible());
+  expect(screen.getByLabelText("tasks drawer")).not.toBeVisible();
+  expect(screen.getByLabelText("tasks drawer")).toHaveAttribute("data-active", "false");
+});
 
 it("keeps the committed page active until a lazy tool is ready, then pauses it and clears only its secret", async () => {
   const next = deferredTool("pending-a"); tools["pending-a"] = next.Component;

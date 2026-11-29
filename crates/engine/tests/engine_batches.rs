@@ -59,6 +59,7 @@ impl TransactionPort for Transactions {
             ));
         };
         Ok(TransactionPlan {
+            envelope: None,
             chain_id: 1,
             from: identity.address.clone(),
             to: to.clone(),

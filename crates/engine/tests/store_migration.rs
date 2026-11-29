@@ -79,7 +79,7 @@ async fn newer_schema_is_refused_never_downgraded() {
     match refusal {
         Err(StorageError::SchemaTooNew { found, supported }) => {
             assert_eq!(found, 99);
-            assert_eq!(supported, 18);
+            assert_eq!(supported, 19);
         }
         other => panic!("expected SchemaTooNew, got {other:?}"),
     }
@@ -119,7 +119,7 @@ async fn version_two_records_survive_the_write_lifecycle_migration() {
             |row| row.get(0),
         )
         .unwrap();
-    assert_eq!(version, "18");
+    assert_eq!(version, "19");
 }
 
 #[tokio::test]
@@ -149,7 +149,7 @@ async fn version_three_migration_preserves_write_results_claims_and_nonce_owners
             |row| row.get::<_, String>(0)
         )
         .unwrap(),
-        "18"
+        "19"
     );
     assert_eq!(conn.query_row("SELECT operation_id FROM nonce_claim WHERE chain_id = '1' AND address = 'sender' AND nonce = '7'", [], |row| row.get::<_, i64>(0)).unwrap(), 7);
 }
@@ -328,7 +328,7 @@ async fn version_six_read_result_trace_and_request_claim_survive_observation_mig
             |r| r.get::<_, String>(0)
         )
         .unwrap(),
-        "18"
+        "19"
     );
 }
 
@@ -403,7 +403,7 @@ async fn version_seven_dormant_observation_and_checkpoint_survive_preparation_mi
             |r| r.get::<_, String>(0)
         )
         .unwrap(),
-        "18"
+        "19"
     );
 }
 
@@ -612,7 +612,7 @@ async fn version_ten_records_and_claims_survive_diagnostic_grammar_migration() {
             |row| row.get::<_, String>(0)
         )
         .unwrap(),
-        "18"
+        "19"
     );
 }
 
@@ -723,7 +723,7 @@ async fn assert_recent_schema_migration(version: u32) {
             |row| row.get::<_, String>(0)
         )
         .unwrap(),
-        "18"
+        "19"
     );
     assert_eq!(conn.query_row("SELECT operation_id FROM nonce_claim WHERE chain_id='1' AND address='sender' AND nonce='7'", [], |row| row.get::<_, i64>(0)).unwrap(), record.id.0);
     if version == 12 {
@@ -1098,5 +1098,203 @@ async fn version_seventeen_preserves_records_and_roundtrips_local_signature_resu
     assert_eq!(
         reopened.get_record(completed.id).await.unwrap(),
         Some(completed)
+    );
+}
+
+#[tokio::test]
+async fn version_eighteen_preserves_signed_evidence_and_accepts_rescue_results() {
+    use engine::adapters::{
+        credentials::SessionCredentialVault, factory::DefaultChainFactory,
+        transactions::EvmTransactions,
+    };
+    use engine::domain::{
+        operation::{AdapterKind, EffectClass, OperationState, ReadKind, ReadResult},
+        plan::{Address, InspectionMethod, PreparedPlan, digest_hex},
+        signatures::{
+            ExecuteSignatureRequest, MessageEncoding, MessageIntent, PrepareSignatureRequest,
+            RecoverSignatureRequest, SignatureOutput, SignaturePlan,
+        },
+        transaction_rescue::{RescueQuery, TransactionRescue},
+    };
+    use engine::engine::Engine;
+    use engine::ports::records::{ClaimRequest, RecordPatchFields};
+
+    assert_recent_schema_migration(18).await;
+    let dir = TempDir::new("store-v18-signature-rescue");
+    let store = open_store(dir.path()).await;
+    let config = fast_config();
+    let engine = Engine::open_with_transactions(
+        store.clone(),
+        Arc::new(DefaultChainFactory),
+        Arc::new(SessionCredentialVault::bounded(128, 16384)),
+        Some(Arc::new(EvmTransactions::new(
+            config.read_timeout,
+            config.max_response_bytes,
+        ))),
+        config,
+    )
+    .await
+    .unwrap();
+    let signer = alloy_signer_local::PrivateKeySigner::random();
+    let identity = engine
+        .import_session_identity(format!("{:x}", signer.to_bytes()))
+        .await
+        .unwrap();
+    let intent = MessageIntent::Personal {
+        encoding: MessageEncoding::Utf8,
+        message: "Public v18 migration evidence".into(),
+    };
+    let signature_request_id = uuid::Uuid::new_v4().to_string();
+    let prepared = engine
+        .prepare_message_signature(PrepareSignatureRequest {
+            request_id: signature_request_id.clone(),
+            identity_ref: identity.reference,
+            intent: intent.clone(),
+        })
+        .await
+        .unwrap();
+    let signed = engine
+        .execute_message_signature(ExecuteSignatureRequest {
+            operation_id: prepared.id.0,
+            plan_digest: prepared.plan_digest,
+            confirmed: true,
+        })
+        .await
+        .unwrap();
+    let trace = store.trace_page(signed.id, None, 200).await.unwrap();
+    engine.wait_for_idle().await.unwrap();
+    drop(engine);
+    drop(store);
+    let conn = rusqlite::Connection::open(dir.path().join("records.db")).unwrap();
+    let stored = |conn: &rusqlite::Connection| {
+        conn.query_row(
+            "SELECT plan_snapshot, plan_digest, result FROM operation WHERE id=?1",
+            [signed.id.0],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            },
+        )
+        .unwrap()
+    };
+    let before = stored(&conn);
+    conn.execute("UPDATE meta SET value='18' WHERE key='schema_version'", [])
+        .unwrap();
+    drop(conn);
+
+    let store = open_store(dir.path()).await;
+    let loaded = store.get_record(signed.id).await.unwrap().unwrap();
+    assert_eq!(loaded, signed);
+    assert_eq!(store.trace_page(signed.id, None, 200).await.unwrap(), trace);
+    assert_eq!(
+        store
+            .get_by_request_id(&signature_request_id)
+            .await
+            .unwrap(),
+        Some(signed.clone())
+    );
+    let plan: SignaturePlan = serde_json::from_value(loaded.plan_snapshot).unwrap();
+    assert_eq!(
+        digest_hex(&serde_json::to_value(&plan).unwrap().to_string()),
+        signed.plan_digest
+    );
+    let output: SignatureOutput = serde_json::from_str(&loaded.result.unwrap().value).unwrap();
+    let recovered =
+        engine::interface::signatures::recover_message_signer(RecoverSignatureRequest {
+            intent,
+            signature: output.canonical_signature,
+            expected_address: Some(identity.address.clone()),
+        })
+        .unwrap();
+    assert_eq!(recovered.matches_expected, Some(true));
+    assert_eq!(recovered.preview.signing_digest, output.signing_digest);
+
+    // Rescue did not exist in v18. A migrated store admits the new read grammar
+    // while retaining every byte of the previously signed evidence above.
+    let address = Address::parse(&identity.address)
+        .unwrap()
+        .as_str()
+        .to_string();
+    let plan = PreparedPlan {
+        batch_request_id: None,
+        adapter_kind: AdapterKind::JsonRpc,
+        endpoint: "https://rpc.example".into(),
+        method: InspectionMethod::TransactionRescue {
+            query: RescueQuery::Pool {
+                address: address.clone(),
+            },
+            source: None,
+        },
+        expected_network: Some("0x1".into()),
+    };
+    let rescue = store
+        .claim_and_create(ClaimRequest {
+            now_ms: 1,
+            request_id: "after-v18-rescue".into(),
+            plan_digest: digest_hex(&plan.canonical_json().unwrap()),
+            plan_snapshot: serde_json::to_value(plan).unwrap(),
+            adapter_kind: AdapterKind::JsonRpc,
+            effect_class: EffectClass::Read,
+            source_operation_id: None,
+            first_entries: vec![],
+        })
+        .await
+        .unwrap()
+        .record;
+    let result = TransactionRescue::Pool {
+        address,
+        transactions: Vec::new(),
+        latest_nonce: "0".into(),
+        pending_nonce: "0".into(),
+        truncated: false,
+        observed_at_ms: 1,
+    };
+    let rescue = store
+        .commit_transition(
+            rescue.id,
+            OperationState::Prepared,
+            OperationState::Succeeded,
+            RecordPatchFields {
+                observed_chain_id: Some("0x1".into()),
+                result: Some(ReadResult {
+                    kind: ReadKind::TransactionRescue,
+                    value: serde_json::to_string(&result).unwrap(),
+                    raw_size: 0,
+                    artifact: None,
+                }),
+                ..Default::default()
+            },
+            vec![],
+        )
+        .await
+        .unwrap()
+        .record;
+    drop(store);
+    let conn = rusqlite::Connection::open(dir.path().join("records.db")).unwrap();
+    assert_eq!(stored(&conn), before);
+    assert_eq!(
+        conn.query_row(
+            "SELECT value FROM meta WHERE key='schema_version'",
+            [],
+            |row| row.get::<_, String>(0)
+        )
+        .unwrap(),
+        "19"
+    );
+    drop(conn);
+    let store = open_store(dir.path()).await;
+    assert_eq!(
+        store.get_record(rescue.id).await.unwrap(),
+        Some(rescue.clone())
+    );
+    assert_eq!(
+        engine::interface::operation_dto(&rescue)
+            .result
+            .unwrap()
+            .transaction_rescue,
+        Some(result)
     );
 }

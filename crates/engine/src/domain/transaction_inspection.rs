@@ -80,7 +80,7 @@ pub fn transaction_hash(value: &str) -> Result<String, StructuredError> {
 fn hash(value: &Value) -> Result<String, StructuredError> {
     transaction_hash(value.as_str().ok_or_else(malformed)?)
 }
-fn quantity(value: &Value) -> Result<String, StructuredError> {
+pub(crate) fn quantity(value: &Value) -> Result<String, StructuredError> {
     let digits = value
         .as_str()
         .and_then(|s| s.strip_prefix("0x"))

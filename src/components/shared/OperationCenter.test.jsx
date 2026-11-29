@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { cancelOperation, getArtifactPage, getTracePage, getEvmObservation, getOperation, getPendingTransactions, watchOperationPage } from "../../native/client.js";
 import OperationCenter from "./OperationCenter.jsx";
+import { ToolNavigationContext } from "../../state/ToolNavigationContext.jsx";
 
 vi.mock("../../lib/i18n.jsx", () => ({ useI18n: () => ({ locale: "zh" }) }));
 vi.mock("../../native/client.js", () => ({ cancelOperation: vi.fn(), getArtifactPage: vi.fn(), getTracePage: vi.fn(), getEvmObservation:vi.fn(), getOperation:vi.fn(), getPendingTransactions:vi.fn(), watchOperationPage: vi.fn() }));
@@ -56,6 +57,24 @@ it("keeps pending writes available for reconciliation after reopening", async ()
   view.rerender(<OperationCenter active />);
   expect(watchOperationPage).toHaveBeenCalledTimes(2);
   expect(cancelOperation).not.toHaveBeenCalled();
+});
+
+it("restores node-local rescue evidence as read-only without reopening a signing confirmation", async () => {
+  const pool = { ...record, state: "succeeded", observed_chain_id: "0x1", plan_snapshot: { endpoint: "https://rpc.example", expected_network: "0x1", method: { transaction_rescue: { query: { kind: "pool" } } } },
+    result: { transaction_rescue: { kind: "pool", address: `0x${"12".repeat(20)}`, transactions: [], truncated: false, latest_nonce: "4", pending_nonce: "5", observed_at_ms: 1 } } };
+  const navigate = vi.fn();
+  render(<ToolNavigationContext.Provider value={{ navigate }}><OperationCenter active /></ToolNavigationContext.Provider>);
+  act(() => snapshot([pool]));
+  fireEvent.click(screen.getByRole("button", { name: "查看 #7" }));
+  expect(screen.getByText("仅反映当前 RPC 节点可见的交易池；相同 Nonce 可能有多个候选。选择哈希后仍需查询原交易。")).toBeInTheDocument();
+  expect(screen.getByText("Latest nonce")).toBeInTheDocument();
+  expect(screen.getByText("Pending nonce")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "确认并广播" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "选择哈希" })).toBeNull();
+  expect(cancelOperation).not.toHaveBeenCalled();
+  expect(navigate).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "载入卡单处理草稿" }));
+  expect(navigate).toHaveBeenCalledExactlyOnceWith("transfer", { kind: "transaction-rescue", hash: undefined, address: pool.result.transaction_rescue.address, action: undefined, endpoint: "https://rpc.example", expectedNetwork: "0x1" });
 });
 
 it("restores dormant observation details from Native records without resuming", async () => {

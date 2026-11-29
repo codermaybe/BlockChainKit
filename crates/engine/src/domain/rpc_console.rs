@@ -144,6 +144,7 @@ pub fn describe(
         | "trace_block"
         | "trace_call"
         | "trace_filter"
+        | "txpool_contentFrom"
         | "txpool_content"
         | "txpool_status"
         | "txpool_inspect"

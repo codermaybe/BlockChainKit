@@ -17,6 +17,9 @@ import { getEvmReadBatch, getEvmWriteBatch, getEvmObservation, getOperation, get
 import { DataList, Mono, StateTag, TechDetails } from "../kit/workspace.jsx";
 import ArtifactViewer from "./ArtifactViewer.jsx";
 import SignatureResult from "./SignatureResult.jsx";
+import TransactionRescueResult from "./TransactionRescueResult.jsx";
+import { useToolNavigation } from "../../state/ToolNavigationContext.jsx";
+import { transactionRescueHandoff } from "./transactionRescueHandoff.js";
 
 const PAGE_SIZE = 50;
 const CANCELLABLE = new Set(["prepared", "running", "cancel_requested"]);
@@ -109,9 +112,14 @@ export default function OperationCenter({ active, selectionRequest }) {
 }
 
 function OperationDetail({ operation, onChange, onContinuation, active, zh }) {
+  const { navigate } = useToolNavigation();
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const view=useRef(null);
+  const rescue = operation.result?.transaction_rescue;
+  const rescueDraft = rescue && { kind: "transaction-rescue", hash: rescue.source?.hash || rescue.preview?.source_hash,
+    address: rescue.kind === "pool" ? rescue.address : undefined, action: rescue.preview?.action,
+    endpoint: operation.plan_snapshot.endpoint, expectedNetwork: operation.observed_chain_id || operation.plan_snapshot.expected_network };
   useEffect(() => {const controller=new AbortController();view.current=controller;setBusy(false);if (!active) controller.abort();return () => controller.abort();},[active,operation.id]);
   let preparedReference;
   if (operation.state === "succeeded" && operation.result?.kind === "write_preparation") {
@@ -179,6 +187,7 @@ function OperationDetail({ operation, onChange, onContinuation, active, zh }) {
       <div className="flex flex-wrap gap-2">
         {!isBatch && !isObservation && CANCELLABLE.has(operation.state) && <Button size="small" loading={busy} onClick={cancel}>{zh ? "取消任务" : "Cancel task"}</Button>}
         {preparedReference && <Button size="small" loading={busy} onClick={openPrepared}>{zh ? "查看交易计划" : "View transaction plan"} #{preparedReference.operation_id}</Button>}
+        {navigate && transactionRescueHandoff(rescueDraft) && <Button size="small" disabled={!active} onClick={() => navigate("transfer", rescueDraft)}>{zh ? "载入卡单处理草稿" : "Load stuck transaction draft"}</Button>}
       </div>
     </div>
     <DataList items={[
@@ -191,6 +200,7 @@ function OperationDetail({ operation, onChange, onContinuation, active, zh }) {
       : operation.plan_snapshot.kind === "evm_message_signature" ? <SignatureResult operation={operation} />
       : operation.plan_snapshot.kind === "solana_inspection" ? <SolanaInspectionResult operation={operation} />
       : operation.result?.transaction_debug ? <ContractDebugResult operation={operation} active={active} />
+      : operation.result?.transaction_rescue ? <TransactionRescueResult operation={operation} active={active} />
       : operation.result?.transaction_inspection ? <TransactionInspectionPanel operation={operation} active={active} />
       : <>
         {operation.error && <Alert type="error" showIcon title={operation.error.message} description={json(operation.error)} />}

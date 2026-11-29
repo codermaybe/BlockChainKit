@@ -6,7 +6,7 @@ vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
 beforeEach(() => {
   vi.clearAllMocks();
   invoke.mockImplementation(async command => command === "handshake"
-    ? { protocol: 13, core: "blockchainkit-native-core", capabilities: ["evm-delegation", "evm-delegation-revocation"] }
+    ? { protocol: 14, core: "blockchainkit-native-core", capabilities: ["evm-delegation", "evm-delegation-revocation"] }
     : { id: 8, effect_class: "broadcast", plan_snapshot: {} });
 });
 it("preserves explicit read idempotency and delegates code interpretation to Native", async () => {

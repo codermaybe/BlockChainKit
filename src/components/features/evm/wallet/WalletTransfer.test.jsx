@@ -2,7 +2,7 @@ import React from "react";
 import {act,fireEvent,render,screen} from "@testing-library/react";
 import {beforeEach,expect,it,vi} from "vitest";
 import { prepareAdvancedTransfer } from "../../../../native/advancedTransfer.js";
-import WalletTransfer from "./WalletTransfer.jsx";
+import { TransferForm as WalletTransfer } from "./WalletTransfer.jsx";
 import {importSessionIdentity,prepareEvmWrite,revokeSessionIdentity} from "../../../../native/client.js";
 let chain;
 vi.mock("../../../../native/advancedTransfer.js", () => ({ prepareAdvancedTransfer: vi.fn() }));

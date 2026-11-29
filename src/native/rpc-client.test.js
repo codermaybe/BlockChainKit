@@ -8,7 +8,7 @@ vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
 
 beforeEach(() => {
   vi.resetAllMocks();
-  invoke.mockImplementation(async (command) => command === "handshake" ? { protocol: 13, core: "blockchainkit-native-core" } : { id: 7, state: "succeeded", result: { kind: "rpc_read", value: '{"number":"0x20000000000001","transactions":[]}' } });
+  invoke.mockImplementation(async (command) => command === "handshake" ? { protocol: 14, core: "blockchainkit-native-core" } : { id: 7, state: "succeeded", result: { kind: "rpc_read", value: '{"number":"0x20000000000001","transactions":[]}' } });
 });
 
 it("routes queries through durable Operations and preserves JSON objects and null receipts", async () => {
@@ -43,6 +43,6 @@ it("matches the reviewed Rust RPC request fixture", async () => {
 });
 
 it("refuses to silently round non-standard JSON quantities in the UI projection", async () => {
-  invoke.mockImplementation(async (command) => command === "handshake" ? { protocol: 13, core: "blockchainkit-native-core" } : { id: 7, state: "succeeded", result: { kind: "rpc_read", value: '{"large":184467440737095516170}' } });
+  invoke.mockImplementation(async (command) => command === "handshake" ? { protocol: 14, core: "blockchainkit-native-core" } : { id: 7, state: "succeeded", result: { kind: "rpc_read", value: '{"large":184467440737095516170}' } });
   await expect(rpcRead({ endpoint: "http://rpc.test", method: "eth_getBlockByNumber", params: ["latest", true] })).rejects.toThrow("numeric precision");
 });

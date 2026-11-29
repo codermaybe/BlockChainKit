@@ -28,3 +28,5 @@ pub mod evm_units;
 
 mod evm_diagnostics;
 pub(crate) mod transaction_debug;
+
+pub(crate) mod transaction_rescue;

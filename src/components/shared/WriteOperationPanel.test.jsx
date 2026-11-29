@@ -1,11 +1,12 @@
 import React, { useState } from "react";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
-import { executeEvmWrite, getOperation, reconcileEvmWrite, waitForOperation } from "../../native/client.js";
+import { executeEvmWrite, getOperation, reconcileEvmWrite, startTransactionInspection, waitForOperation } from "../../native/client.js";
 import WriteOperationPanel from "./WriteOperationPanel.jsx";
+import { ToolNavigationContext } from "../../state/ToolNavigationContext.jsx";
 
 vi.mock("../../lib/i18n.jsx", () => ({ useI18n: () => ({ locale: "zh" }) }));
-vi.mock("../../native/client.js", () => ({ executeEvmWrite: vi.fn(), reconcileEvmWrite: vi.fn(), waitForOperation: vi.fn(), getOperation: vi.fn(), formatNativeUnits: (value) => value }));
+vi.mock("../../native/client.js", () => ({ executeEvmWrite: vi.fn(), reconcileEvmWrite: vi.fn(), startTransactionInspection: vi.fn(), waitForOperation: vi.fn(), getOperation: vi.fn(), formatNativeUnits: (value) => value }));
 vi.mock("./TransactionReplacement.jsx", () => ({ default: ({ operation, onPrepared }) => <button onClick={() => onPrepared({ ...operation, id: 91, state: "prepared" })}>Prepare replacement draft</button> }));
 vi.mock("antd", () => ({
   Alert: ({ title }) => <div role="status">{title}</div>,
@@ -147,4 +148,34 @@ it("clears a prepared replacement when the source operation changes", () => {
   expect(screen.queryByRole("button", { name: "确认并广播" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Prepare replacement draft" })).toBeNull();
   expect(executeEvmWrite).not.toHaveBeenCalled();
+});
+
+it.each([ ["同 Nonce 加速", "speed_up"], ["0 原生币自转取消", "cancel"] ])("opens %s as an unexecuted rescue draft on the source connection", (label, action) => {
+  const navigate = vi.fn();
+  const hash = `0x${"ab".repeat(32)}`;
+  const pending = { ...prepared, state: "submitted", result: { value: hash }, plan_snapshot: { ...prepared.plan_snapshot, endpoint: "https://rpc.example/__bk_session_credential__" } };
+  render(<ToolNavigationContext.Provider value={{ navigate }}><WriteOperationPanel operation={pending} onChange={vi.fn()} /></ToolNavigationContext.Provider>);
+  fireEvent.click(screen.getByRole("button", { name: label }));
+  expect(navigate).toHaveBeenCalledExactlyOnceWith("transfer", { kind: "transaction-rescue", hash, endpoint: pending.plan_snapshot.endpoint, expectedNetwork: "1", action });
+  expect(screen.queryByRole("button", { name: "Prepare replacement draft" })).toBeNull();
+  expect(executeEvmWrite).not.toHaveBeenCalled();
+});
+
+it("checks original receipt evidence independently from a submitted cancellation", async () => {
+  const hash = `0x${"ab".repeat(32)}`;
+  const pending = { ...prepared, state: "submitted", result: { value: "replacement-hash" }, plan_snapshot: { ...prepared.plan_snapshot, endpoint: "https://rpc.example/__bk_session_credential__", transaction: { ...prepared.plan_snapshot.transaction,
+    replacement: { source_operation_id: 50, transaction_hash: hash, action: "cancel", external_source_digest: "source-evidence" },
+    envelope: { transaction_type: 2, access_list: [{ address: "recipient", storage_keys: [] }] },
+  } } };
+  const inspected = { id: 99, state: "succeeded", result: { transaction_inspection: { hash, state: "mined", transaction: null, receipt: { execution_success: true, logs: [] } } } };
+  startTransactionInspection.mockResolvedValueOnce({ id: 99, state: "running" });
+  waitForOperation.mockResolvedValueOnce(inspected);
+  const onChange = vi.fn();
+  render(<WriteOperationPanel operation={pending} onChange={onChange} />);
+  fireEvent.click(screen.getByRole("button", { name: "核对原交易状态 / 回执" }));
+  await screen.findByText("已入块", { exact: true });
+  expect(screen.getByText("已提交，回执待核对")).toBeInTheDocument();
+  expect(startTransactionInspection).toHaveBeenCalledExactlyOnceWith({ endpoint: "https://rpc.example/{credential}", expectedNetwork: "1", hash }, { signal: expect.any(AbortSignal) });
+  expect(executeEvmWrite).not.toHaveBeenCalled();
+  expect(onChange).not.toHaveBeenCalled();
 });

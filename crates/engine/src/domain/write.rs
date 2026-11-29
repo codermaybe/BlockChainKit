@@ -53,6 +53,10 @@ pub enum WriteIntent {
         action: ReplacementAction,
         fee_increase_percent: String,
     },
+    ReplaceObservedTransaction {
+        preview_operation_id: i64,
+        preview_digest: String,
+    },
     TokenTransfer {
         token: String,
         to: String,
@@ -97,6 +101,8 @@ pub struct TransactionReplacement {
     pub transaction_hash: String,
     pub action: ReplacementAction,
     pub previous_fees: TransactionFees,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub external_source_digest: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -145,6 +151,8 @@ pub enum TransactionFees {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TransactionPlan {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub envelope: Option<super::transaction_rescue::TransactionEnvelope>,
     #[serde(with = "decimal_u64")]
     pub chain_id: u64,
     pub from: String,

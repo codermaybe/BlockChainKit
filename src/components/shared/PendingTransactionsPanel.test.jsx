@@ -4,13 +4,14 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../lib/i18n.jsx";
 import { cancelOperation, getPendingTransactions, resumePendingTransactions, watchPendingTransactions } from "../../native/client.js";
 import PendingTransactionsPanel from "./PendingTransactionsPanel.jsx";
+import { ToolNavigationContext } from "../../state/ToolNavigationContext.jsx";
 
 vi.mock("../../native/client.js", () => ({ cancelOperation: vi.fn(), getPendingTransactions: vi.fn(), resumePendingTransactions: vi.fn(), watchPendingTransactions: vi.fn() }));
 vi.mock("antd", () => ({
   Alert: ({ title }) => <div role="alert">{title}</div>,
-  Button: function Button({ children, onClick, loading }) {
+  Button: function Button({ children, onClick, loading, disabled }) {
     useLayoutEffect(() => { buttonCommitted(children); });
-    return <button disabled={loading} onClick={onClick}>{children}</button>;
+    return <button disabled={loading || disabled} onClick={onClick}>{children}</button>;
   },
   Table: ({ dataSource, columns, locale }) => <table><tbody>{dataSource.length ? dataSource.map((row) => <tr key={row.hash}>{columns.map((column, index) => <td key={column.key || column.dataIndex || index}>{column.render ? column.render(row[column.dataIndex], row) : row[column.dataIndex]}</td>)}</tr>) : <tr><td>{locale.emptyText}</td></tr>}</tbody></table>,
 }));
@@ -141,6 +142,18 @@ it("copies and inspects the full hash behind its shortened label", async () => {
   await waitFor(() => expect(copy).toHaveBeenCalledExactlyOnceWith(HASH));
   fireEvent.click(screen.getByRole("button", { name: "查交易" }));
   expect(onInspect).toHaveBeenCalledExactlyOnceWith(HASH);
+});
+
+it("hands an observed hash to rescue using the observation connection and disables the action when hidden", () => {
+  const navigate = vi.fn();
+  const observation = { ...initial, operation: { ...initial.operation, observed_chain_id: "0x1", plan_snapshot: { ...initial.operation.plan_snapshot, endpoint: "https://rpc.example" } } };
+  const wrapper = (active) => <ToolNavigationContext.Provider value={{ navigate }}>{tree({ observation, active })}</ToolNavigationContext.Provider>;
+  const view = render(wrapper(true));
+  fireEvent.click(screen.getByRole("button", { name: "处理卡单" }));
+  expect(navigate).toHaveBeenCalledExactlyOnceWith("transfer", { kind: "transaction-rescue", hash: HASH, endpoint: "https://rpc.example", expectedNetwork: "0x1" });
+  expect(cancelOperation).not.toHaveBeenCalled();
+  view.rerender(wrapper(false));
+  expect(screen.getByRole("button", { name: "处理卡单" })).toBeDisabled();
 });
 
 it("inherits hidden activity, releases watchers, and rebuilds from a new snapshot when shown", async () => {

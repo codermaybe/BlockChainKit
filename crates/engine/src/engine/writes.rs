@@ -18,6 +18,7 @@ use crate::ports::records::{CommitReceipt, NewEntry, NonceClaim, RecordPatchFiel
 use crate::ports::transactions::{TransactionPort, WriteConnection};
 
 use super::{Engine, now_ms, storage_error};
+mod observed_replacements;
 mod replacements;
 
 #[derive(Clone)]

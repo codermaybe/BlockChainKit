@@ -1,5 +1,5 @@
 {
-  "protocol": 13,
+  "protocol": 14,
   "core": "blockchainkit-native-core",
   "capabilities": [
     "account-inspection",
@@ -30,6 +30,7 @@
     "evm-rpc-console",
     "local-abi-directory",
     "evm-transaction-debug",
-    "evm-message-signatures"
+    "evm-message-signatures",
+    "evm-transaction-rescue"
   ]
 }

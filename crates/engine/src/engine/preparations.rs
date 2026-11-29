@@ -99,6 +99,19 @@ impl Engine {
                 "write preparation identifiers exceed limits",
             ));
         }
+        if mode == PreparationMode::Batch
+            && intents.iter().any(|intent| {
+                matches!(
+                    intent,
+                    crate::domain::write::WriteIntent::ReplaceTransaction { .. }
+                        | crate::domain::write::WriteIntent::ReplaceObservedTransaction { .. }
+                )
+            })
+        {
+            return Err(invalid_request(
+                "transaction replacements require an independent operation",
+            ));
+        }
         let expected = normalize_network(&expected)?;
         let port = self.transactions()?;
         let identity = port.identity(&identity_ref).await?;
@@ -305,6 +318,12 @@ impl Engine {
                         crate::domain::write::WriteIntent::ReplaceTransaction { .. }
                     ) {
                         self.quote_replacement(&traced, &identity, &plan).await?
+                    } else if matches!(
+                        plan.intents[0],
+                        crate::domain::write::WriteIntent::ReplaceObservedTransaction { .. }
+                    ) {
+                        self.quote_observed_replacement(&traced, &identity, &plan)
+                            .await?
                     } else {
                         port.prepare(&traced, &identity, &plan.expected_network, &plan.intents[0])
                             .await?

@@ -97,8 +97,11 @@ pub(super) fn apply_options(
     validate_fees(&plan.fees)
 }
 
-pub(super) fn validate_fees(fees: &TransactionFees) -> Result<(), StructuredError> {
+pub(crate) fn validate_fees(fees: &TransactionFees) -> Result<(), StructuredError> {
     let parse = |value: &str| {
+        if value.is_empty() || !value.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(invalid("fee must be an unsigned decimal integer"));
+        }
         value
             .parse::<u128>()
             .map_err(|_| invalid("fee exceeds signer precision"))
@@ -135,7 +138,7 @@ fn bumped(value: &str, percent: u64) -> Result<String, StructuredError> {
     Ok(next.to_string())
 }
 
-pub(super) fn replacement_fees(
+pub(crate) fn replacement_fees(
     fees: &TransactionFees,
     percent: &str,
 ) -> Result<TransactionFees, StructuredError> {
@@ -159,7 +162,7 @@ pub(super) fn replacement_fees(
     })
 }
 
-pub(super) fn validate_bump(
+pub(crate) fn validate_bump(
     old: &TransactionFees,
     next: &TransactionFees,
 ) -> Result<(), StructuredError> {
@@ -225,6 +228,9 @@ impl EvmTransactions {
             plan.to = plan.from.clone();
             plan.value = "0".into();
             plan.input = "0x".into();
+            if let Some(envelope) = &mut plan.envelope {
+                envelope.access_list.clear();
+            }
         }
         plan.replacement = Some(replacement);
         let chain = self.chain(connection)?;

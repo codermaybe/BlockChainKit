@@ -8,7 +8,7 @@ use crate::domain::{
 };
 
 impl Engine {
-    async fn replacement_source(
+    pub(in crate::engine) async fn replacement_source(
         &self,
         id: i64,
         endpoint: &str,
@@ -93,6 +93,7 @@ impl Engine {
             )
             .await?;
         let replacement = TransactionReplacement {
+            external_source_digest: None,
             source_operation_id: *source_operation_id,
             source_plan_digest: record.plan_digest,
             transaction_hash: record
@@ -120,6 +121,9 @@ impl Engine {
         &self,
         plan: &WritePlan,
     ) -> Result<(), StructuredError> {
+        if matches!(plan.intent, WriteIntent::ReplaceObservedTransaction { .. }) {
+            return self.validate_observed_replacement(plan).await;
+        }
         let Some(replacement) = &plan.transaction.replacement else {
             if matches!(plan.intent, WriteIntent::ReplaceTransaction { .. }) {
                 return Err(invalid_request("replacement metadata is missing"));

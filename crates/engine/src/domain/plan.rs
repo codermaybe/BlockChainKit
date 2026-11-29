@@ -35,6 +35,10 @@ impl Address {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum InspectionMethod {
+    TransactionRescue {
+        query: super::transaction_rescue::RescueQuery,
+        source: Option<Box<super::transaction_rescue::TransactionSource>>,
+    },
     DiagnosticRead {
         query: super::diagnostics::DiagnosticQuery,
     },
@@ -67,6 +71,10 @@ pub enum InspectionMethod {
 impl InspectionMethod {
     pub fn rpc_method(&self) -> &'static str {
         match self {
+            InspectionMethod::TransactionRescue { query, .. } => match query {
+                super::transaction_rescue::RescueQuery::Pool { .. } => "txpool_contentFrom",
+                _ => "eth_getTransactionByHash",
+            },
             InspectionMethod::DiagnosticRead { query } => query.rpc_method(),
             InspectionMethod::ChainId => "eth_chainId",
             InspectionMethod::Balance(_) => "eth_getBalance",
@@ -170,6 +178,8 @@ impl RawMethod {
 /// never reach the executor. Wire names also make plans self-describing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RpcReadMethod {
+    #[serde(rename = "txpool_contentFrom")]
+    TxpoolContentFrom,
     #[serde(rename = "eth_chainId")]
     ChainId,
     #[serde(rename = "eth_blockNumber")]
@@ -217,6 +227,7 @@ impl RpcReadMethod {
     }
     pub fn as_str(self) -> &'static str {
         match self {
+            Self::TxpoolContentFrom => "txpool_contentFrom",
             Self::ChainId => "eth_chainId",
             Self::BlockNumber => "eth_blockNumber",
             Self::GasPrice => "eth_gasPrice",

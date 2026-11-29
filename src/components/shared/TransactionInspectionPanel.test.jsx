@@ -108,6 +108,22 @@ it("hands off the inspected recipient and recorded connection to ABI transaction
   expect(screen.getByRole("button", { name: "选择 ABI 分析交易" })).toBeDisabled();
 });
 
+it("hands a pending plain transfer to rescue without requiring calldata or authorizing anything", () => {
+  const navigate = vi.fn();
+  const operation = { ...base, observed_chain_id: "0x38", plan_snapshot: { endpoint: "https://rpc.example" }, result: { transaction_inspection: {
+    ...base.result.transaction_inspection, state: "pending", transaction: { ...base.result.transaction_inspection.transaction, input: "0x", block_number: null },
+  } } };
+  const tree = (record, active = true) => <I18nProvider><ToolNavigationContext.Provider value={{ navigate }}><TransactionInspectionPanel operation={record} active={active} /></ToolNavigationContext.Provider></I18nProvider>;
+  const view = render(tree(operation));
+  expect(navigate).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "处理卡单 / 加速 / 取消" }));
+  expect(navigate).toHaveBeenCalledExactlyOnceWith("transfer", { kind: "transaction-rescue", hash: HASH, endpoint: "https://rpc.example", expectedNetwork: "0x38" });
+  view.rerender(tree(operation, false));
+  expect(screen.queryByRole("button", { name: "处理卡单 / 加速 / 取消" })).toBeNull();
+  view.rerender(tree({ ...operation, result: { transaction_inspection: { ...operation.result.transaction_inspection, state: "mined" } } }));
+  expect(screen.queryByRole("button", { name: "处理卡单 / 加速 / 取消" })).toBeNull();
+});
+
 it.each([null, undefined])("does not hand a contract creation or missing connection to an unrelated ABI (%s)", (recipient) => {
   const navigate = vi.fn();
   const operation = { ...base, result: { transaction_inspection: { ...base.result.transaction_inspection, transaction: { ...base.result.transaction_inspection.transaction, to: recipient, input: "0x12345678" } } } };

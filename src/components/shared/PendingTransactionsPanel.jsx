@@ -1,4 +1,6 @@
 import { useToolActive } from "../../state/ToolLifecycleContext.jsx";
+import { useToolNavigation } from "../../state/ToolNavigationContext.jsx";
+import { transactionRescueHandoff } from "./transactionRescueHandoff.js";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, Button, Table } from "antd";
 import { cancelOperation, getPendingTransactions, resumePendingTransactions, watchPendingTransactions } from "../../native/client.js";
@@ -14,6 +16,7 @@ const TEXT = {
 export default function PendingTransactionsPanel({ observation, active: requestedActive = true, onChange, onContinuation, onInspect }) {
   const active = useToolActive(requestedActive);
   const { locale } = useI18n();
+  const { navigate } = useToolNavigation();
   const text = TEXT[locale] || TEXT.en;
   const [snapshot, setSnapshot] = useState(observation);
   const latest = useRef(observation);
@@ -65,6 +68,7 @@ export default function PendingTransactionsPanel({ observation, active: requeste
   const { operation, checkpoint } = snapshot;
   const plan = operation.plan_snapshot;
   const hashes = checkpoint.hashes;
+  const rescueDraft = (hash) => ({ kind: "transaction-rescue", hash, endpoint: plan.endpoint, expectedNetwork: operation.observed_chain_id || plan.expected_network });
   const resumable = operation.state === "dormant" && checkpoint.elapsed_ms < plan.max_duration_ms && hashes.length < plan.max_hashes && !["record_limit", "hash_limit", "time_limit"].includes(checkpoint.stop_reason);
   return <div className="flex flex-col gap-4">
     <StatusBanner tone={operation.state === "prepared" ? "info" : operationStateTone(operation.state)} title={text[operation.state] || operation.state}
@@ -83,6 +87,7 @@ export default function PendingTransactionsPanel({ observation, active: requeste
       { title: text.hash, dataIndex: "hash", render: (value) => <Mono copyable title={value}>{shortHash(value)}</Mono> },
       { title: text.at, dataIndex: "observed_at_ms", render: (value) => <span className="whitespace-nowrap text-xs">{new Date(value).toLocaleTimeString()}</span> },
       ...(onInspect ? [{ title: "", key: "inspect", render: (_, row) => <Button size="small" onClick={() => onInspect(row.hash)}>{text.inspect}</Button> }] : []),
+      ...(navigate ? [{ title: "", key: "rescue", render: (_, row) => <Button size="small" disabled={!active || !transactionRescueHandoff(rescueDraft(row.hash))} onClick={() => navigate("transfer", rescueDraft(row.hash))}>{locale === "zh" ? "处理卡单" : "Manage pending"}</Button> }] : []),
     ]} />
     <TechDetails summary={text.details}>{() => <>
       <p className="m-0 text-xs text-muted-foreground">{text.note}</p>

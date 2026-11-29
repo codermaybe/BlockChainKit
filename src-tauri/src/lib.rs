@@ -12,6 +12,7 @@ mod scratchpad;
 mod signatures;
 mod solana_inspection;
 mod transaction_debug;
+mod transaction_rescue;
 
 use std::sync::Arc;
 
@@ -132,6 +133,7 @@ pub fn run() -> tauri::Result<()> {
             abi_directory::read_directory_abi,
             abi_directory::read_abi_file,
             transaction_debug::start_transaction_debug,
+            transaction_rescue::start_transaction_rescue,
             get_connection_status,
             bind_connection_credential,
             forget_connection_credential,

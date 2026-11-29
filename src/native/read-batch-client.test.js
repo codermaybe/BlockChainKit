@@ -5,7 +5,7 @@ import { getEvmReadBatch, startEvmReadBatch } from "./client.js";
 import fixture from "../../fixtures/ipc/read-batch-start.json";
 vi.mock("@tauri-apps/api/core", () => ({ invoke:vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({ listen:vi.fn() }));
-beforeEach(() => { vi.resetAllMocks(); invoke.mockImplementation(async (command) => command === "handshake" ? {protocol: 13,core:"blockchainkit-native-core"} : {}); });
+beforeEach(() => { vi.resetAllMocks(); invoke.mockImplementation(async (command) => command === "handshake" ? {protocol: 14,core:"blockchainkit-native-core"} : {}); });
 it("matches the Rust fixed read-batch fixture and queries records without reexecution", async () => {
   await startEvmReadBatch({endpoint:fixture.endpoint,expectedNetwork:1,addresses:fixture.addresses,asset:fixture.asset,concurrency:2,requestId:fixture.request_id});
   expect(invoke).toHaveBeenLastCalledWith("start_evm_read_batch",{request:fixture});

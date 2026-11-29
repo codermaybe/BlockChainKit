@@ -1,8 +1,13 @@
 import TransactionReplacement from "./TransactionReplacement.jsx";
 import { useToolActive } from "../../state/ToolLifecycleContext.jsx";
+import { useToolNavigation } from "../../state/ToolNavigationContext.jsx";
+import { transactionRescueHandoff } from "./transactionRescueHandoff.js";
 import { useEffect, useRef, useState } from "react";
 import { Alert, Button } from "antd";
-import { executeEvmWrite, formatNativeUnits, getOperation, reconcileEvmWrite, waitForOperation } from "../../native/client.js";
+import { executeEvmWrite, formatNativeUnits, getOperation, reconcileEvmWrite, startTransactionInspection, waitForOperation } from "../../native/client.js";
+import { useOperationRefresh } from "../../hooks/useOperationRefresh.js";
+import TransactionInspectionPanel from "./TransactionInspectionPanel.jsx";
+import { OperationLink } from "../../state/TaskCenterContext.jsx";
 import { useI18n } from "../../lib/i18n.jsx";
 import { operationStateTone } from "../../utils/presentation.js";
 import { DataList, Hint, Mono, StatusBanner, TechDetails } from "../kit/workspace.jsx";
@@ -10,9 +15,11 @@ import { DataList, Hint, Mono, StatusBanner, TechDetails } from "../kit/workspac
 export default function WriteOperationPanel({ operation, onChange, active: requestedActive = true }) {
   const active = useToolActive(requestedActive);
   const { locale } = useI18n();
+  const { navigate } = useToolNavigation();
   const zh = locale === "zh";
   const [replacementAction, setReplacementAction] = useState(null);
   const [replacementOperation, setReplacementOperation] = useState(null);
+  const [originalOperation, setOriginalOperation] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const view = useRef(null);
@@ -24,6 +31,7 @@ export default function WriteOperationPanel({ operation, onChange, active: reque
   useEffect(() => {
     setReplacementAction(null);
     setReplacementOperation(null);
+    setOriginalOperation(null);
   }, [operation?.id]);
   useEffect(() => {
     const controller = new AbortController();
@@ -55,6 +63,7 @@ export default function WriteOperationPanel({ operation, onChange, active: reque
     setBusy(false);
     return () => controller.abort();
   }, [active, operation?.id]);
+  useOperationRefresh(originalOperation, active, setOriginalOperation, cause => setError(cause.message));
   if (!operation) return null;
   const plan = operation.plan_snapshot;
   const tx = plan.transaction;
@@ -94,6 +103,29 @@ export default function WriteOperationPanel({ operation, onChange, active: reque
   const canReconcile = ["submitted", "indeterminate"].includes(operation.state);
   const canReplace = active && canReconcile && !isRevocation && !plan.batch_request_id;
   const replacement = tx.replacement;
+  const rescueDraft = { kind: "transaction-rescue", hash: transactionHash, endpoint: plan.endpoint, expectedNetwork: tx.chain_id };
+  const openReplacement = (action) => {
+    if (!active || busy) return;
+    if (navigate && transactionRescueHandoff(rescueDraft)) navigate("transfer", { ...rescueDraft, action });
+    else setReplacementAction(action);
+  };
+  const inspectOriginal = async () => {
+    const signal = view.current.signal;
+    if (!active || signal.aborted || pendingAction.current) return;
+    pendingAction.current = true; setBusy(true); setError("");
+    try {
+      const record = await startTransactionInspection({ endpoint: plan.endpoint.replaceAll("__bk_session_credential__", "{credential}"), expectedNetwork: tx.chain_id, hash: replacement.transaction_hash }, { signal });
+      if (signal.aborted) return;
+      setOriginalOperation(record);
+      const next = await waitForOperation(record, { signal });
+      if (!signal.aborted) setOriginalOperation(next);
+    } catch (cause) {
+      if (!signal.aborted) {
+        if (cause.operation) setOriginalOperation(cause.operation);
+        setError(cause.message);
+      }
+    } finally { if (!signal.aborted) { pendingAction.current = false; setBusy(false); } }
+  };
   const items = [
     { key: "from", label: zh ? "发送地址" : "Sender", children: <Mono copyable>{tx.from}</Mono> },
     { key: "to", label: zh ? "目标地址" : "Target", children: <Mono copyable>{tx.to}</Mono> },
@@ -102,8 +134,10 @@ export default function WriteOperationPanel({ operation, onChange, active: reque
     { key: "fee", label: zh ? "最高单价" : "Maximum gas price", children: `${formatNativeUnits(gasPrice, 9)} Gwei` },
     tx.fees.max_priority_fee_per_gas && { key: "priority", label: zh ? "优先费上限" : "Maximum priority fee", children: `${formatNativeUnits(tx.fees.max_priority_fee_per_gas, 9)} Gwei` },
     { key: "gas", label: "Gas limit · Nonce", children: `${tx.gas_limit} · ${tx.nonce}` },
+    tx.envelope && { key: "envelope", label: zh ? "交易类型 / Access list" : "Type / Access list", children: `${tx.envelope.transaction_type} · ${tx.envelope.access_list.length}` },
     intent.kind === "contract_call" && { key: "intent", label: zh ? "执行意图" : "Intent", wide: true, children: <Mono>{`${intent.function}(${intent.args.join(", ")})`}</Mono> },
-    replacement && { key: "replacement", label: zh ? "替换意图" : "Replacement intent", wide: true, children: `${replacement.action === "cancel" ? (zh ? "0 原生币自转取消" : "Zero-value self-transfer") : (zh ? "同 Nonce 加速" : "Speed-up")} · #${replacement.source_operation_id}` },
+    replacement && { key: "replacement", label: zh ? "替换意图" : "Replacement intent", wide: true, children: <div className="flex flex-wrap items-center gap-2"><span>{replacement.action === "cancel" ? (zh ? "0 原生币自转取消" : "Zero-value self-transfer") : (zh ? "同 Nonce 加速" : "Speed-up")}</span><OperationLink id={replacement.source_operation_id} /></div> },
+    replacement && { key: "sourceHash", label: zh ? "原交易哈希" : "Original transaction hash", wide: true, children: <Mono copyable>{replacement.transaction_hash}</Mono> },
     { key: "expiry", label: zh ? "计划有效期" : "Quote valid until", children: plan.valid_until_ms ? new Date(plan.valid_until_ms).toLocaleString(zh ? "zh-CN" : "en-US") : "—" },
   ];
   return <div className="flex flex-col gap-4">
@@ -137,9 +171,11 @@ export default function WriteOperationPanel({ operation, onChange, active: reque
     {revocation?.verification_error && <Alert type="error" showIcon title={revocation.verification_error.message} />}
     <DataList items={items} />
     {replacement && <Hint tone="warning">{zh ? "此交易与原交易竞争相同 Nonce。发起取消不代表原交易已取消，请分别核对回执。" : "This transaction competes with the original nonce. A cancellation attempt does not prove cancellation; check both receipts."}</Hint>}
+    {replacement?.transaction_hash && <div><Button disabled={!active || busy} onClick={inspectOriginal}>{zh ? "核对原交易状态 / 回执" : "Check original transaction / receipt"}</Button></div>}
+    {originalOperation && <div className="rounded-md border border-border p-3"><p className="mt-0 text-xs font-semibold">{zh ? "原交易状态与回执" : "Original transaction and receipt"}</p><TransactionInspectionPanel operation={originalOperation} active={active} /></div>}
     {canReplace && !replacementAction && <div className="flex flex-wrap gap-2">
-      <Button disabled={busy} onClick={() => setReplacementAction("speed_up")}>{zh ? "同 Nonce 加速" : "Speed up with same nonce"}</Button>
-      <Button disabled={busy} onClick={() => setReplacementAction("cancel")}>{zh ? "0 原生币自转取消" : "Cancel with self-transfer"}</Button>
+      <Button disabled={busy} onClick={() => openReplacement("speed_up")}>{zh ? "同 Nonce 加速" : "Speed up with same nonce"}</Button>
+      <Button disabled={busy} onClick={() => openReplacement("cancel")}>{zh ? "0 原生币自转取消" : "Cancel with self-transfer"}</Button>
     </div>}
     {replacementAction && canReplace && <TransactionReplacement key={`${operation.id}:${replacementAction}`} operation={operation} action={replacementAction} active={active}
       onPrepared={setReplacementOperation} onClose={() => { setReplacementAction(null); setReplacementOperation(null); }}
@@ -153,6 +189,7 @@ export default function WriteOperationPanel({ operation, onChange, active: reque
         { key: "rpc", label: "RPC", wide: true, children: <Mono>{plan.endpoint?.replace("__bk_session_credential__", "{credential}")}</Mono> },
         { key: "chain", label: zh ? "网络 ID" : "Network ID", children: String(tx.chain_id) },
       ]} />
+      {!!tx.envelope?.access_list?.length && <TechDetails summary="Access list">{() => <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all text-xs">{JSON.stringify(tx.envelope.access_list, null, 2)}</pre>}</TechDetails>}
     </TechDetails>
   </div>;
 }

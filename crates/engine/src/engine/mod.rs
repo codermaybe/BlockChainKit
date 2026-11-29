@@ -17,6 +17,7 @@ mod rpc_console;
 mod signatures;
 mod solana_inspection;
 mod transaction_debug;
+mod transaction_rescue;
 mod transaction_trace;
 mod writes;
 
@@ -615,6 +616,7 @@ impl Engine {
         let response_limit = if matches!(
             method,
             crate::domain::plan::InspectionMethod::TransactionDebug { .. }
+                | crate::domain::plan::InspectionMethod::TransactionRescue { .. }
         ) {
             self.config
                 .max_response_bytes

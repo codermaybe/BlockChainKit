@@ -90,6 +90,8 @@ export default function AppShell() {
     if (id !== "dashboard" && !getShellItem(id)?.toolKey) return;
     const item = getShellItem(id);
     startTransition(() => {
+      setLogsOpen(false);
+      setSettingsOpen(false);
       setNavigationRequest({ id, token: globalThis.crypto.randomUUID(), payload: { ...(item?.props?.initialTab ? { codecTab: item.props.initialTab } : {}), ...payload } });
       setActive(item?.id || id); setReady(true);
     });
