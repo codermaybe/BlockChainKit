@@ -81,7 +81,11 @@ export default function RpcConsole({ active: requestedActive = true }) {
     view.current = current;
     setReview(null); setConfirmed(false); setBusy(false); setError("");
     if (!active) current.controller.abort();
-    return () => current.controller.abort();
+    return () => {
+      current.controller.abort();
+      // Editing replaces the view controller; leaving must abort that draft too.
+      view.current.controller.abort();
+    };
   }, [active, chain.chainKey, chain.rpc]);
   useEffect(() => { pendingRequest.current = null; setOperation(null); setNetwork(""); }, [chain.chainKey, chain.rpc]);
   useOperationRefresh(operation, active, setOperation, cause => setError(cause.message));

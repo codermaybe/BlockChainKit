@@ -2,11 +2,10 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { beforeEach, expect, it, vi } from "vitest";
 import RpcConsole from "./RpcConsole.jsx";
 import { describeRpcConsole, startRpcConsole } from "../../../../native/rpcConsole.js";
-import { waitForOperation } from "../../../../native/client.js";
+import { cancelOperation, getOperation, waitForOperation } from "../../../../native/client.js";
 vi.mock("../../../../native/rpcConsole.js", () => ({ describeRpcConsole: vi.fn(), startRpcConsole: vi.fn(), rpcConsoleCurl: () => "curl" }));
-vi.mock("../../../../native/client.js", () => ({ waitForOperation: vi.fn() }));
+vi.mock("../../../../native/client.js", () => ({ cancelOperation: vi.fn(), getOperation: vi.fn(), waitForOperation: vi.fn() }));
 vi.mock("../../../../hooks/useChainRpc.js", () => ({ useChainRpc: () => ({ chainKey: "local", rpc: "http://localhost:8545", chainId: 31337 }) }));
-vi.mock("../../../../hooks/useOperationRefresh.js", () => ({ useOperationRefresh: vi.fn() }));
 vi.mock("../../../../lib/i18n.jsx", () => ({ useI18n: () => ({ locale: "zh" }) }));
 vi.mock("../../../shared/ChainRpcSelector.jsx", () => ({ default: () => <div>Network</div> }));
 vi.mock("../../../shared/ArtifactViewer.jsx", () => ({ default: () => <div>Artifact</div> }));
@@ -57,6 +56,56 @@ it("hidden views discard a late review and never execute it", async () => {
   view.rerender(<RpcConsole active={false} />);
   await act(async () => resolve(description));
   expect(startRpcConsole).not.toHaveBeenCalled();
+});
+
+it.each(["hide", "unmount"])("does not execute an edited draft when its review arrives after %s", async (leave) => {
+  let resolve;
+  describeRpcConsole.mockReturnValue(new Promise(done => { resolve = done; }));
+  const view = render(<RpcConsole />);
+  fireEvent.change(screen.getByLabelText("方法名"), { target: { value: "eth_getBalance" } });
+  const params = '["0x0000000000000000000000000000000000000000", "latest"]';
+  fireEvent.change(screen.getByLabelText("参数（JSON 数组）"), { target: { value: params } });
+  fireEvent.click(screen.getByRole("button", { name: "执行 RPC 请求" }));
+  expect(describeRpcConsole).toHaveBeenCalledWith({ method: "eth_getBalance", paramsJson: params });
+  if (leave === "hide") view.rerender(<RpcConsole active={false} />);
+  else view.unmount();
+  await act(async () => resolve({ ...description, method: "eth_getBalance", params_json: params }));
+  expect(startRpcConsole).not.toHaveBeenCalled();
+  expect(waitForOperation).not.toHaveBeenCalled();
+  if (leave === "hide") {
+    view.rerender(<RpcConsole />);
+    expect(screen.queryByText("请求 JSON 与 curl")).toBeNull();
+    expect(startRpcConsole).not.toHaveBeenCalled();
+  }
+});
+
+it.each(["hide", "unmount"])("stops observing after %s without cancelling or restarting an existing operation", async (leave) => {
+  const running = { ...operation, state: "running", result: null };
+  let resolve;
+  startRpcConsole.mockResolvedValue(running);
+  waitForOperation.mockReturnValue(new Promise(done => { resolve = done; }));
+  getOperation.mockResolvedValue(operation);
+  const view = render(<RpcConsole />);
+  fireEvent.change(screen.getByLabelText("参数（JSON 数组）"), { target: { value: "[1]" } });
+  fireEvent.click(screen.getByRole("button", { name: "执行 RPC 请求" }));
+  await screen.findByRole("button", { name: "查看任务 #8" });
+  const { signal } = waitForOperation.mock.calls[0][1];
+  expect(signal.aborted).toBe(false);
+  if (leave === "hide") view.rerender(<RpcConsole active={false} />);
+  else view.unmount();
+  expect(signal.aborted).toBe(true);
+  await act(async () => resolve(operation));
+  expect(cancelOperation).not.toHaveBeenCalled();
+  expect(startRpcConsole).toHaveBeenCalledTimes(1);
+  if (leave === "hide") {
+    expect(screen.queryByText('{"result":"0x42"}')).toBeNull();
+    expect(screen.getByRole("button", { name: "查看任务 #8" })).toBeInTheDocument();
+    view.rerender(<RpcConsole />);
+    await screen.findByText('{"result":"0x42"}');
+    expect(getOperation).toHaveBeenCalledWith(8);
+    expect(startRpcConsole).toHaveBeenCalledTimes(1);
+    expect(cancelOperation).not.toHaveBeenCalled();
+  }
 });
 
 it("displays uncertain node effects without presenting retry or receipt reconciliation", async () => {
