@@ -9,6 +9,6 @@ async function local(command, request) {
 }
 const abiText = abi => typeof abi === "string" ? abi : JSON.stringify(abi);
 export const encodeContractCalldata = ({ abi, functionName, args }) => local("encode_contract_calldata", { abi: abiText(abi), function: functionName, args });
-export const prepareContractSimulation = ({ abi, functionName, args, address, from = null, block = "latest", value = "0" }) => local("prepare_contract_simulation", { abi: abiText(abi), function: functionName, args, address, from, block, value });
+export const prepareContractSimulation = ({ abi, functionName, args, address, from = null, block = "latest", value = "0", stateOverrides = [] }) => local("prepare_contract_simulation", { abi: abiText(abi), function: functionName, args, address, from, block, value, state_overrides: stateOverrides });
 export const decodeContractOutput = (signature, data) => local("decode_contract_output", { signature, data });
 export const decodeContractRevert = (abi, data) => local("decode_contract_revert", { abi: abiText(abi), data });

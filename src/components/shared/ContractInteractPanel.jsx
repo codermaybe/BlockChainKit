@@ -9,6 +9,7 @@ import { useChainRpc } from "../../hooks/useChainRpc.js";
 import { useSensitiveInput } from "../../hooks/useSensitiveInput.js";
 import { useSessionIdentity } from "../../hooks/useSessionIdentity.js";
 import { useI18n } from "../../lib/i18n.jsx";
+import AddressInput from "./AddressInput.jsx";
 import ChainRpcSelector from "./ChainRpcSelector.jsx";
 import SessionIdentityControl from "./SessionIdentityControl.jsx";
 import ContractSourceControl from "./ContractSourceControl.jsx";
@@ -16,6 +17,8 @@ import ContractDebugResult from "./ContractDebugResult.jsx";
 import { useContractDebug } from "./useContractDebug.js";
 import { transactionDebugHandoff } from "./transactionDebugHandoff.js";
 import { useContractWorkbench } from "./useContractWorkbench.js";
+import TraceAbiBindings from "./TraceAbiBindings.jsx";
+import StateOverridesControl from "./StateOverridesControl.jsx";
 import ContractSimulationResult from "./ContractSimulationResult.jsx";
 import { prepareEvmWrite, startAccountInspection, waitForOperation } from "../../native/client.js";
 
@@ -142,7 +145,11 @@ export default function ContractInteractPanel({ presets = CONTRACT_PRESETS, acti
   const clearPrivateKey = privateKey.clear;
   const [contractAddress, setContractAddress] = useState("");
   const [abiDocument, setAbiDocument] = useState(() => ({ abi: presets[0]?.abi || "", source: null, label: presets[0]?.name }));
-  const debug = useContractDebug({ active: active && mode === "debug", chain, address: contractAddress, document: abiDocument });
+  const [abiDirectory, setAbiDirectory] = useState(null);
+  const [traceBindings, setTraceBindings] = useState([]);
+  const [candidateNotice, setCandidateNotice] = useState("");
+  const [stateOverrides, setStateOverrides] = useState("");
+  const debug = useContractDebug({ active: active && mode === "debug", chain, address: contractAddress, document: abiDocument, bindings: traceBindings });
   const [selectedSignature, setSelectedSignature] = useState("");
   const [params, setParams] = useState([]);
   const [callFrom, setCallFrom] = useState("");
@@ -155,8 +162,8 @@ export default function ContractInteractPanel({ presets = CONTRACT_PRESETS, acti
   const view=useRef(null);
   const pending = useRef(false);
   const abiInput = abiDocument.abi;
-  const draftContext = JSON.stringify([chain.chainKey, chain.rpc, chain.chainId, contractAddress, abiInput, selectedSignature, params, callFrom, callBlock, callValue]);
-  const workbench = useContractWorkbench({ active: active && mode === "call", context: draftContext, chain, abi: abiInput, signature: selectedSignature, args: params, address: contractAddress, from: callFrom, block: callBlock, value: callValue });
+  const draftContext = JSON.stringify([chain.chainKey, chain.rpc, chain.chainId, contractAddress, abiInput, selectedSignature, params, callFrom, callBlock, callValue, stateOverrides, traceBindings]);
+  const workbench = useContractWorkbench({ active: active && mode === "call", context: draftContext, chain, abi: abiInput, signature: selectedSignature, args: params, address: contractAddress, from: callFrom, block: callBlock, value: callValue, stateOverrides, abiSelection: abiDocument.directorySelection, bindings: traceBindings });
   useEffect(() => {
     const controller = new AbortController(); view.current = controller; pending.current = false; setLoading(false);
     if (!active) controller.abort();
@@ -194,6 +201,23 @@ export default function ContractInteractPanel({ presets = CONTRACT_PRESETS, acti
     setParams((fn?.inputs || []).map(() => ""));
   };
 
+  const bindCandidate = (address, candidate) => {
+    const selection = candidate.selection;
+    const entry = abiDirectory?.entries.find(item => item.relative_path === selection.relative_path && item.file_digest === selection.expected_file_digest);
+    if (!entry || abiDirectory.scan_id !== selection.scan_id) { setCandidateNotice(locale === "zh" ? "候选来自旧目录快照，请重新扫描后手动绑定。" : "This candidate belongs to an old directory snapshot. Scan again and bind the current ABI."); return; }
+    const abiSelection = { scanId: selection.scan_id, relativePath: selection.relative_path, expectedFileDigest: selection.expected_file_digest };
+    if (address.toLowerCase() === contractAddress.trim().toLowerCase()) {
+      setCandidateNotice(locale === "zh" ? `请在合约 ABI 下拉中选择 ${selection.relative_path}，然后重新分析。` : `Select ${selection.relative_path} in Contract ABI, then analyze again.`);
+      return;
+    }
+    const retained = traceBindings.filter(binding => binding.address.toLowerCase() !== address.toLowerCase());
+    if (retained.length >= 16) {
+      setCandidateNotice(locale === "zh" ? "已达到 16 个 ABI 地址绑定上限，请先移除一个绑定。" : "The 16-address ABI binding limit is reached. Remove a binding first.");
+      return;
+    }
+    setTraceBindings([...retained, { address, abiSelection }]);
+    setCandidateNotice(locale === "zh" ? "已把候选 ABI 加入地址绑定草稿。点击分析交易 / 调用树重新查询。" : "The candidate ABI is now bound in the draft. Click Analyze transaction / Call tree to rerun.");
+  };
   const adoptAbi = (document, address) => {
     view.current?.abort();
     debug.invalidate();
@@ -209,7 +233,8 @@ export default function ContractInteractPanel({ presets = CONTRACT_PRESETS, acti
     if (!active || request?.payload?.kind !== "transaction-debug" || appliedHandoff.current === request.token) return;
     appliedHandoff.current = request.token;
     setAbiResetToken(request.token);
-    const next = transactionDebugHandoff(request.payload);
+    const localHash = !request.payload.connection && request.payload.endpoint == null && request.payload.expectedNetwork == null && request.payload.address == null && /^0x[0-9a-fA-F]{64}$/.test(request.payload.hash || "") ? request.payload.hash : null;
+    const next = localHash ? { hash: localHash, address: "", connection: null } : transactionDebugHandoff(request.payload);
     view.current?.abort(); pending.current = false; setLoading(false);
     clearPrivateKey(); setWriteOperation(null); setWriteContext("");
     setResult(null); setReadOperation(null); readContext.current = null; setCallError("");
@@ -243,7 +268,7 @@ export default function ContractInteractPanel({ presets = CONTRACT_PRESETS, acti
       setCallError(text.functionRequired);
       return;
     }
-    if (selectedFunction.isReadOnly && (callFrom.trim() || callBlock.trim() !== "latest" || callValue.trim() !== "0")) {
+    if (selectedFunction.isReadOnly && (callFrom.trim() || callBlock.trim() !== "latest" || callValue.trim() !== "0" || stateOverrides.trim())) {
       setResult(null); setReadOperation(null); setWriteOperation(null); setCallError("");
       await workbench.simulate();
       return;
@@ -329,6 +354,7 @@ export default function ContractInteractPanel({ presets = CONTRACT_PRESETS, acti
         </Button>
         {selectedFunction && <div className="flex flex-wrap gap-2">
           {isWrite && <Button loading={workbench.busy === "simulate"} disabled={formBusy || abiLoading || !!abiError || !contractAddress.trim()} onClick={() => { setResult(null); setReadOperation(null); setWriteOperation(null); setCallError(""); void workbench.simulate(); }}>{locale === "zh" ? "模拟调用 (eth_call)" : "Dry-run (eth_call)"}</Button>}
+          <Button loading={workbench.busy === "trace"} disabled={formBusy || abiLoading || !!abiError || !contractAddress.trim() || !abiDocument.directorySelection} onClick={() => { setResult(null); setReadOperation(null); setWriteOperation(null); setCallError(""); void workbench.trace(); }}>{locale === "zh" ? "调用树 (debug_traceCall)" : "Call tree (debug_traceCall)"}</Button>
           <Button loading={workbench.busy === "encode"} disabled={formBusy || abiLoading || !!abiError} onClick={() => workbench.encode()}>{locale === "zh" ? "生成 Calldata" : "Generate calldata"}</Button>
         </div>}
         </>}
@@ -339,10 +365,12 @@ export default function ContractInteractPanel({ presets = CONTRACT_PRESETS, acti
         </FormSection>
         <FormSection title={text.contract}>
           <Field label={text.contractAddress}>
-            <Input aria-label={text.contractAddress} value={contractAddress} onChange={(event) => { view.current?.abort(); debug.invalidate(); setContractAddress(event.target.value); }} placeholder="0x..." disabled={formBusy} className="font-mono" />
+            <AddressInput chainId={chain.chainId} aria-label={text.contractAddress} value={contractAddress} onChange={(event) => { view.current?.abort(); debug.invalidate(); setContractAddress(event.target.value); }} placeholder="0x..." disabled={formBusy} className="font-mono" />
           </Field>
-          <ContractSourceControl active={active} disabled={formBusy} presets={presets} value={abiDocument} onApply={adoptAbi} resetToken={abiResetToken} />
+          <ContractSourceControl active={active} disabled={formBusy} presets={presets} value={abiDocument} onApply={adoptAbi} resetToken={abiResetToken} chainId={chain.chainId} onDirectory={directory => { setAbiDirectory(directory); setTraceBindings([]); }} />
           {navigate && <Button size="small" disabled={!contractAddress.trim() || formBusy} onClick={() => navigate("chain-data", { kind: "account-storage", address: contractAddress })}>{locale === "zh" ? "查询代理槽位 / Code" : "Inspect proxy slots / Code"}</Button>}
+          {candidateNotice && <Hint>{candidateNotice}</Hint>}
+          {abiDocument.directorySelection && <TraceAbiBindings directory={abiDirectory} bindings={traceBindings} onChange={setTraceBindings} disabled={formBusy || debug.busy} />}
           {abiError && <Alert type="error" showIcon title={abiError} />}
         </FormSection>
         {mode === "debug" ? <FormSection title={text.transaction}>
@@ -385,11 +413,12 @@ export default function ContractInteractPanel({ presets = CONTRACT_PRESETS, acti
           ))}
           {selectedFunction && !selectedFunction.inputs?.length && <p className="m-0 text-xs text-muted-foreground">{text.noParameters}</p>}
           {selectedFunction && <AdvancedOptions title={locale === "zh" ? "读取 / 模拟参数" : "Read / simulation options"} summary={`${callBlock}${callFrom ? " · from" : ""}`}>
-            <Field label={locale === "zh" ? "模拟 From（可选）" : "Simulation from (optional)"} htmlFor="contract-call-from"><Input id="contract-call-from" className="font-mono" value={callFrom} placeholder="0x…" maxLength={42} disabled={formBusy} onChange={event => { view.current?.abort(); setCallFrom(event.target.value); }} /></Field>
+            <Field label={locale === "zh" ? "模拟 From（可选）" : "Simulation from (optional)"} htmlFor="contract-call-from"><AddressInput chainId={chain.chainId} id="contract-call-from" className="font-mono" value={callFrom} placeholder="0x…" maxLength={42} disabled={formBusy} onChange={event => { view.current?.abort(); setCallFrom(event.target.value); }} /></Field>
             <Field label="Block Tag / Number" htmlFor="contract-call-block" hint="latest · safe · finalized · 12345678 · 0xbc614e"><Input id="contract-call-block" className="font-mono" value={callBlock} disabled={formBusy} onChange={event => { view.current?.abort(); setCallBlock(event.target.value); }} /></Field>
             <Field label={locale === "zh" ? "模拟 Value" : "Simulation value"} htmlFor="contract-call-value"><Input id="contract-call-value" className="font-mono" value={callValue} suffix={chain.symbol} disabled={formBusy} onChange={event => { view.current?.abort(); setCallValue(event.target.value); }} /></Field>
             <Hint>{locale === "zh" ? "以上参数用于读取和 eth_call 模拟。From 可填写多签或 Timelock 地址，无需其私钥。历史状态需要节点保留相应区块。" : "These settings apply to reads and eth_call simulations. From may be a multisig or timelock without its key. Historical state requires node support."}</Hint>
           </AdvancedOptions>}
+          {selectedFunction && <StateOverridesControl value={stateOverrides} onChange={next => { view.current?.abort(); setStateOverrides(next); }} disabled={formBusy} />}
         </FormSection>}
         {mode === "call" && (isWrite || session.identity || session.notice) && (
           <FormSection title={text.signer}>
@@ -400,12 +429,12 @@ export default function ContractInteractPanel({ presets = CONTRACT_PRESETS, acti
       result={mode === "debug" ? <ResultPanel title={text.debugMode} empty={!debug.operation} emptyText={text.debugEmpty}>
         {debug.operation && <>
           {!debug.matches && <p className="mb-3 mt-0 text-xs text-muted-foreground">{text.previousAnalysis}</p>}
-          <ContractDebugResult operation={debug.operation} active={active} tracePending={debug.busy} onRequestTrace={debug.matches ? () => debug.run(true) : undefined} />
+          <ContractDebugResult operation={debug.operation} active={active} tracePending={debug.busy} onBindCandidate={debug.matches ? bindCandidate : undefined} onRequestTrace={debug.matches ? () => debug.run(true) : undefined} />
         </>}
       </ResultPanel> : <ResultPanel title={showWrite ? text.transactionPlan : text.resultLabel} empty={!showWrite && !result && !workbench.calldata && !workbench.operation}
         emptyText={text.noResults}>
         {showWrite ? <WriteOperationPanel active={active} key={writeOperation?.id} operation={writeOperation} onChange={(record) => setWriteOperation((current) => current?.id === record.id ? record : current)} />
-          : workbench.operation ? <ContractSimulationResult workbench={workbench} /> : result && <div className="flex flex-col gap-3">
+          : workbench.operation ? <ContractSimulationResult workbench={workbench} onBindCandidate={bindCandidate} /> : result && <div className="flex flex-col gap-3">
             <p className="m-0 break-all font-mono text-xs text-muted-foreground">{result.fn}{result.args.length ? ` ← ${result.args.join(", ")}` : ""}</p>
             <div className="whitespace-pre-wrap rounded-md bg-muted px-3 py-2.5"><Mono copyable>{result.value}</Mono></div>
           </div>}

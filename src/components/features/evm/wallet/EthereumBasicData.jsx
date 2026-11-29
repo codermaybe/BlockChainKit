@@ -1,3 +1,4 @@
+import { useToolHandoff } from "../../../../hooks/useToolHandoff.js";
 import { useToolActive } from "../../../../state/ToolLifecycleContext.jsx";
 import { useToolNavigation } from "../../../../state/ToolNavigationContext.jsx";
 import { useOperationRefresh } from "../../../../hooks/useOperationRefresh.js";
@@ -90,6 +91,13 @@ export default function EthereumBasicData({ active: requestedActive = true }) {
       }
     } finally { current.pending = false; if (!signal.aborted) setBusy(false); }
   };
+  useToolHandoff("transaction-inspection", active, payload => {
+    invalidate(); setMode("transaction"); setHash(payload.hash); setTransaction(null);
+    if (payload.run) void start("transaction", payload.hash);
+  });
+  useToolHandoff("account-delegation", active, () => {
+    invalidate(); setMode("delegation"); setVisited(current => current.includes("delegation") ? current : [...current, "delegation"]);
+  });
   const inspect = (value) => {
     invalidate(); setMode("transaction"); setHash(value); setTransaction(null);
     void start("transaction", value);

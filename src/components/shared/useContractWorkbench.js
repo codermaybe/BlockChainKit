@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { startRpcInspection, waitForOperation } from "../../native/client.js";
 import { decodeContractOutput, decodeContractRevert, encodeContractCalldata, prepareContractSimulation } from "../../native/contractWorkbench.js";
+import { startCallDebug } from "../../native/transactionDebug.js";
 import { useOperationRefresh } from "../../hooks/useOperationRefresh.js";
 
 // A simulation is a durable finite read. Its draft has no Session Identity and
 // cannot authorize the separate write Operation shown by the contract panel.
-export function useContractWorkbench({ active, context, chain, abi, signature, args, address, from, block, value }) {
+export function useContractWorkbench({ active, context, chain, abi, signature, args, address, from, block, value, stateOverrides = "", abiSelection, bindings = [] }) {
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [calldata, setCalldata] = useState(null);
@@ -31,6 +32,9 @@ export function useContractWorkbench({ active, context, chain, abi, signature, a
       return;
     }
     if (record.state !== "succeeded") return;
+    if (record.result?.kind === "call_debug") {
+      setResult({ ...evidence, trace: record.result.call_debug }); setCalldata(record.result.call_debug?.params?.[0]?.data || null); setError(""); return;
+    }
     if (record.result?.kind !== "rpc_read") throw new Error("The simulation has no RPC result");
     const raw = JSON.parse(record.result.value);
     if (typeof raw !== "string") throw new Error("The simulation returned no hex data");
@@ -57,9 +61,10 @@ export function useContractWorkbench({ active, context, chain, abi, signature, a
   });
   const simulate = () => run("simulate", async signal => {
     setOperation(null); setResult(null);
-    const prepared = await prepareContractSimulation({ abi, functionName: signature, args, address, from, block, value });
+    const overrides = stateOverrides.trim() ? JSON.parse(stateOverrides) : [];
+    const prepared = await prepareContractSimulation({ abi, functionName: signature, args, address, from, block, value, stateOverrides: overrides });
     if (signal.aborted) return;
-    frozen.current = { abi, fn: signature, args: [...args], from, block, value, outputSignature: prepared.output_signature };
+    frozen.current = { abi, fn: signature, args: [...args], from, block, value, outputSignature: prepared.output_signature, stateOverrides: prepared.params[2] || null };
     setCalldata(prepared.data);
     const started = await startRpcInspection({ endpoint: chain.rpc, expectedNetwork: chain.chainId, method: prepared.method, params: prepared.params });
     if (signal.aborted) return;
@@ -71,9 +76,21 @@ export function useContractWorkbench({ active, context, chain, abi, signature, a
       else throw cause;
     }
   });
+  const trace = () => run("trace", async signal => {
+    if (!abiSelection) throw new Error("Select an ABI from the current directory before tracing a call.");
+    if (bindings.some(binding => !binding.abiSelection || !binding.address.trim())) throw new Error("Complete or remove each trace ABI binding.");
+    const overrides = stateOverrides.trim() ? JSON.parse(stateOverrides) : [];
+    setOperation(null); setResult(null);
+    frozen.current = { abi, fn: signature, args: [...args], from, block, value, stateOverrides: overrides };
+    const started = await startCallDebug({ endpoint: chain.rpc, expectedNetwork: chain.chainId, abiSelection, functionName: signature, args, address, from, block, value, stateOverrides: overrides, bindings });
+    if (signal.aborted) return;
+    setOperation(started);
+    try { await decode(await waitForOperation(started, { signal }), signal); }
+    catch (cause) { if (!signal.aborted) { if (cause.operation) await decode(cause.operation, signal); else throw cause; } }
+  });
   const clear = () => {
     view.current?.controller.abort(); view.current = { controller: new AbortController(), pending: false };
     setResult(null); setOperation(null); setError(""); setBusy(""); frozen.current = null;
   };
-  return { busy, error, calldata, operation, result, encode, simulate, clear };
+  return { busy, error, calldata, operation, result, encode, simulate, trace, clear };
 }

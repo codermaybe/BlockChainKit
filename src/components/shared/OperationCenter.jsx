@@ -1,3 +1,4 @@
+import CallTraceView from "./CallTraceView.jsx";
 import { operationStateLabel, operationStateTone } from "../../utils/presentation.js";
 import { useEffect, useRef, useState } from "react";
 import { Alert, Button, Table } from "antd";
@@ -199,6 +200,7 @@ function OperationDetail({ operation, onChange, onContinuation, active, zh }) {
       ? <WriteOperationPanel operation={operation} onChange={onChange} active={active} />
       : operation.plan_snapshot.kind === "evm_message_signature" ? <SignatureResult operation={operation} />
       : operation.plan_snapshot.kind === "solana_inspection" ? <SolanaInspectionResult operation={operation} />
+      : operation.result?.call_debug ? <CallTraceView diagnostic={operation.result.call_debug.call_trace} params={operation.result.call_debug.params} operation={operation} />
       : operation.result?.transaction_debug ? <ContractDebugResult operation={operation} active={active} />
       : operation.result?.transaction_rescue ? <TransactionRescueResult operation={operation} active={active} />
       : operation.result?.transaction_inspection ? <TransactionInspectionPanel operation={operation} active={active} />

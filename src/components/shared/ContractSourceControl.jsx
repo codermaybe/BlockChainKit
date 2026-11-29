@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Alert, Button, Input, Select } from "antd";
-import { readAbiFile, readDirectoryAbi, scanAbiDirectory } from "../../native/abiDirectory.js";
+import { readAbiFile, readDirectoryAbi, readDirectoryDeployment, scanAbiDirectory } from "../../native/abiDirectory.js";
 import { useI18n } from "../../lib/i18n.jsx";
 import { useToolActive } from "../../state/ToolLifecycleContext.jsx";
 import { AdvancedOptions, Field, TechDetails } from "../kit/workspace.jsx";
@@ -30,7 +30,7 @@ function abiText(value) { return typeof value === "string" ? value : JSON.string
 
 // Directory entries are candidates. Only a user selection adopts an ABI; every
 // new file attempt first invalidates the previous call and write confirmation.
-export default function ContractSourceControl({ active: requestedActive, disabled, presets, value, onApply, resetToken }) {
+export default function ContractSourceControl({ active: requestedActive, disabled, presets, value, onApply, resetToken, chainId, onDirectory }) {
   const active = useToolActive(requestedActive);
   const { locale } = useI18n();
   const text = TEXT[locale] || TEXT.en;
@@ -51,7 +51,7 @@ export default function ContractSourceControl({ active: requestedActive, disable
     current.current = view;
     setBusy("");
     return () => { view.live = false; view.sequence++; };
-  }, [active]);
+  }, [active, chainId]);
   useEffect(() => {
     if (resetToken == null) return;
     if (current.current) { current.current.sequence++; current.current.pending = false; }
@@ -84,8 +84,8 @@ export default function ContractSourceControl({ active: requestedActive, disable
   }
   function scan() {
     if (disabled || !active || current.current?.pending || !root.trim()) return;
-    clearDocument("directory"); setDirectory(null);
-    void run("scan", () => scanAbiDirectory({ root: root.trim() }), (next) => { setDirectory(next); setRoot(next.root); });
+    clearDocument("directory"); setDirectory(null); onDirectory?.(null);
+    void run("scan", () => scanAbiDirectory({ root: root.trim() }), (next) => { setDirectory(next); setRoot(next.root); onDirectory?.(next); });
   }
   function selectAbi(path) {
     const entry = directory?.entries.find((item) => item.relative_path === path);
@@ -95,6 +95,23 @@ export default function ContractSourceControl({ active: requestedActive, disable
     void run("directory", () => readDirectoryAbi(directorySelection), (document) => {
       setSelectedPath(path); onApply({ ...document, directorySelection });
     });
+  }
+  function selectDeployment(key) {
+    const deployment = directory?.deployments?.[Number(key)];
+    if (!deployment || !chainId) return;
+    void run("deployment", async () => {
+      const checked = await readDirectoryDeployment({ scanId: directory.scan_id, relativePath: deployment.relative_path, expectedFileDigest: deployment.file_digest, address: deployment.address, expectedNetwork: chainId });
+      const entry = checked.abi_paths.length === 1 ? directory.entries.find(item => item.relative_path === checked.abi_paths[0]) : null;
+      if (!entry) return { checked, document: EMPTY_DOCUMENT };
+      const directorySelection = { scanId: directory.scan_id, relativePath: entry.relative_path, expectedFileDigest: entry.file_digest };
+      const document = await readDirectoryAbi(directorySelection);
+      return { checked, document: { ...document, directorySelection } };
+    }, ({ checked, document }) => {
+      setSourceMode("directory"); setSelectedPath(document.directorySelection?.relativePath || ""); onApply(document, checked.address);
+    });
+  }
+  function sameChain(deployment) {
+    try { return BigInt(deployment.chain_id) === BigInt(chainId); } catch { return false; }
   }
   function editManual(abi, label) {
     invalidate(); setSourceMode("manual"); setSelectedPath(""); onApply({ abi, source: null, label });
@@ -110,7 +127,7 @@ export default function ContractSourceControl({ active: requestedActive, disable
     <Field label={text.directory} extra={directory ? `${directory.entries.length} ${text.files}` : null}>
       <div className="flex gap-2">
         <Input aria-label={text.directory} title={root} className="min-w-0 flex-1 font-mono !text-xs" value={root} placeholder={text.directoryHint} disabled={controlsDisabled}
-          onChange={(event) => { invalidate(); setRoot(event.target.value); setDirectory(null); clearDocument("directory"); }}
+          onChange={(event) => { invalidate(); setRoot(event.target.value); setDirectory(null); onDirectory?.(null); clearDocument("directory"); }}
           onPressEnter={(event) => { if (!event.nativeEvent?.isComposing) scan(); }} />
         <Button disabled={ioDisabled || !root.trim()} loading={busy === "scan"} onClick={scan}>{directory ? text.refresh : text.scan}</Button>
       </div>
@@ -122,6 +139,10 @@ export default function ContractSourceControl({ active: requestedActive, disable
           options={directory.entries.map((entry) => ({ value: entry.relative_path, label: `${entry.contract_name} · ${entry.relative_path}`, searchText: `${entry.contract_name} ${entry.source_name || ""} ${entry.relative_path}` }))}
           onChange={selectAbi} />
       </Field>
+      {!!directory.deployments?.length && <Field label={locale === "zh" ? "目录部署记录" : "Directory deployments"} hint={locale === "zh" ? "从项目根目录扫描 broadcast 与 out。选择记录仅填草稿；ABI 重名时请再手动选择。" : "Scan the project root containing broadcast and out. Selection fills the draft; choose an ABI explicitly if names collide."}>
+        <Select aria-label={locale === "zh" ? "目录部署记录" : "Directory deployments"} className="w-full" value={undefined} placeholder={locale === "zh" ? "按当前链选择部署地址" : "Choose a deployment on this chain"} loading={busy === "deployment"} disabled={ioDisabled}
+          showSearch={{ optionFilterProp: "label" }} options={directory.deployments.map((deployment, index) => ({ value: String(index), disabled: !sameChain(deployment), label: `${deployment.contract_name} · ${deployment.address} · ${deployment.chain_id} · ${deployment.relative_path}` }))} onChange={selectDeployment} />
+      </Field>}
       {!directory.entries.length && <p className="m-0 text-xs text-muted-foreground">{text.empty}</p>}
       {Object.values(directory.skipped || {}).some((count) => count > 0) && <TechDetails summary={text.scanDetails}>
         <dl className="m-0 grid grid-cols-[1fr_auto] gap-x-3 gap-y-1 text-xs">

@@ -4,7 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { startTransactionInspection, startPendingTransactions, getPendingTransactions, resumePendingTransactions } from "./client.js";
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
-beforeEach(() => { vi.resetAllMocks(); invoke.mockImplementation(async (command) => command === "handshake" ? { protocol: 14, core: "blockchainkit-native-core" } : { id: 7 }); });
+beforeEach(() => { vi.resetAllMocks(); invoke.mockImplementation(async (command) => command === "handshake" ? { protocol: 15, core: "blockchainkit-native-core" } : { id: 7 }); });
 it("preserves exact transaction hash and chain identity at the finite boundary", async () => {
   const hash = `0x${"ab".repeat(32)}`;
   await startTransactionInspection({ endpoint: "http://rpc.test", expectedNetwork: "9007199254740993", hash, requestId: "inspect" });

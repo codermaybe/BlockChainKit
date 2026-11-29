@@ -1,7 +1,9 @@
+import AddressInput from "../../../shared/AddressInput.jsx";
+import { useToolHandoff } from "../../../../hooks/useToolHandoff.js";
 import { useToolActive } from "../../../../state/ToolLifecycleContext.jsx";
 import { useOperationRefresh } from "../../../../hooks/useOperationRefresh.js";
-import { useEffect, useRef, useState } from "react";
-import { Alert, Button, Input } from "antd";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { Alert, Button } from "antd";
 import { useChainRpc } from "../../../../hooks/useChainRpc.js";
 import { useI18n } from "../../../../lib/i18n.jsx";
 import { startEvmDiagnostics, startAccountInspection, waitForOperation } from "../../../../native/client.js";
@@ -18,9 +20,9 @@ export default function GetBalanceByEther({ active: requestedActive = true }) {
   const view=useRef(null);
   const rpcView=useRef(null);
   useEffect(() => {
-    const controller = new AbortController(); view.current = { signal: controller.signal, pending: false }; setQueryBusy(false);
+    const controller = new AbortController(); view.current = { controller, signal: controller.signal, pending: false }; setQueryBusy(false);
     if (!active) controller.abort();
-    return () => controller.abort();
+    return () => { controller.abort(); view.current?.controller.abort(); };
   }, [chain.chainKey, chain.rpc, address, active]);
   useEffect(() => { setBatch(null); setError(""); }, [chain.chainKey, chain.rpc, address]);
   useEffect(() => {
@@ -43,6 +45,17 @@ export default function GetBalanceByEther({ active: requestedActive = true }) {
     }catch(cause){if(!signal.aborted){setQueryError(cause.message);if(checkOnly&&cause.operation)setProbe(cause.operation);}}
     finally{current.pending=false;if(!signal.aborted)setPending(false);}
   };
+  const requestedRead = useRef(null);
+  const [readVersion, setReadVersion] = useState(0);
+  useToolHandoff("account-balance", active, payload => { requestedRead.current = payload.run ? payload.address : null; setAddress(payload.address); setReadVersion(value => value + 1); });
+  const queryEvent = useEffectEvent(() => query(false));
+  useEffect(() => {
+    if (active && requestedRead.current === address) {
+      requestedRead.current = null; view.current?.controller.abort();
+      const controller = new AbortController(); view.current = { controller, signal: controller.signal, pending: false };
+      void queryEvent();
+    }
+  }, [active, address, readVersion]);
   const probeOk=probe?.state==="succeeded";
   return <ToolLayout
     form={<FormPanel footer={<>
@@ -61,7 +74,7 @@ export default function GetBalanceByEther({ active: requestedActive = true }) {
       </FormSection>
       <FormSection title={zh?"账户":"Account"}>
         <Field label={zh?"目标地址":"Target address"} htmlFor="account-address">
-          <Input id="account-address" value={address} onChange={(event)=>setAddress(event.target.value)} onPressEnter={()=>!busy&&query(false)} disabled={busy} placeholder="0x..." className="font-mono"/>
+          <AddressInput chainId={chain.chainId} id="account-address" value={address} onChange={(event)=>setAddress(event.target.value)} onPressEnter={()=>!busy&&query(false)} disabled={busy} placeholder="0x..." className="font-mono"/>
         </Field>
       </FormSection>
     </FormPanel>}

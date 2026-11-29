@@ -35,3 +35,10 @@ export function readDirectoryAbi({ scanId, relativePath, expectedFileDigest }) {
 export function readAbiFile(path) {
   return directoryInvoke("read_abi_file", { path });
 }
+
+export function readDirectoryDeployment({ scanId, relativePath, expectedFileDigest, address, expectedNetwork }) {
+  return directoryInvoke("read_directory_deployment", {
+    scan_id: scanId, relative_path: relativePath, expected_file_digest: expectedFileDigest,
+    address, expected_network: `0x${BigInt(expectedNetwork).toString(16)}`,
+  });
+}

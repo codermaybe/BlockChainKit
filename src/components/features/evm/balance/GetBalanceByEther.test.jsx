@@ -1,6 +1,7 @@
 import React from "react";
 import {act,fireEvent,render,screen} from "@testing-library/react";
 import {beforeEach,expect,it,vi} from "vitest";
+import { ToolNavigationContext } from "../../../../state/ToolNavigationContext.jsx";
 import GetBalanceByEther from "./GetBalanceByEther.jsx";
 import {startAccountInspection,startEvmDiagnostics,waitForOperation} from "../../../../native/client.js";
 let chain;
@@ -65,4 +66,22 @@ it("rejects late account results after editing the address",async()=>{
   fireEvent.change(address,{target:{value:"second-account"}});
   await act(async()=>finish({operation:{id:31}}));
   expect(screen.queryByText("#31")).toBeNull();
+});
+
+it("accepts repeated explicit handoffs for the same address and discards hidden late results", async () => {
+  let finish;
+  startEvmDiagnostics.mockResolvedValueOnce({ operation: { id: 41 } }).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  const address = `0x${"ab".repeat(20)}`;
+  const tree = (token, active = true) => <ToolNavigationContext.Provider value={{ request: { id: "balance", token, payload: { kind: "account-balance", address, run: true } } }}><GetBalanceByEther active={active} /></ToolNavigationContext.Provider>;
+  let view;
+  await act(async () => { view = render(tree("first")); });
+  expect(screen.getByText("#41")).toBeInTheDocument();
+  await act(async () => view.rerender(tree("second")));
+  expect(startEvmDiagnostics).toHaveBeenCalledTimes(2);
+  expect(startEvmDiagnostics).toHaveBeenLastCalledWith({ endpoint: chain.rpc, expectedNetwork: 1, address });
+  view.rerender(tree("second", false));
+  await act(async () => finish({ operation: { id: 42 } }));
+  expect(screen.queryByText("#42")).toBeNull();
+  view.rerender(tree("second"));
+  expect(startEvmDiagnostics).toHaveBeenCalledTimes(2);
 });

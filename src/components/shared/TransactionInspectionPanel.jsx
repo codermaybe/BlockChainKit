@@ -1,3 +1,5 @@
+import { AddressName } from "./AddressInput.jsx";
+import RpcConsoleLink from "./RpcConsoleLink.jsx";
 import { Alert, Button } from "antd";
 import { useI18n } from "../../lib/i18n.jsx";
 import { useToolNavigation } from "../../state/ToolNavigationContext.jsx";
@@ -44,8 +46,8 @@ export default function TransactionInspectionPanel({ operation, symbol, active: 
     <DataList items={[
       { key: "hash", label: text.hash, wide: true, children: <Mono copyable>{result.hash}</Mono> },
       ...(tx ? [
-        { key: "from", label: text.from, children: <Mono copyable>{tx.from}</Mono> },
-        { key: "to", label: text.to, children: tx.to ? <Mono copyable>{tx.to}</Mono> : text.creation },
+        { key: "from", label: text.from, children: <><Mono copyable>{tx.from}</Mono><AddressName address={tx.from} chainId={operation.observed_chain_id} /></> },
+        { key: "to", label: text.to, children: tx.to ? <><Mono copyable>{tx.to}</Mono><AddressName address={tx.to} chainId={operation.observed_chain_id} /></> : text.creation },
         { key: "value", label: text.value, children: <Mono>{tx.value}</Mono> },
         { key: "nativeValue", label: `${locale === "zh" ? "金额" : "Value"} (${nativeSymbol})`, children: quantity(tx.value, 18) },
         { key: "nonce", label: "Nonce", children: tx.nonce },
@@ -73,6 +75,7 @@ export default function TransactionInspectionPanel({ operation, symbol, active: 
       </div>}
     </div>}
     {receipt && <TechDetails summary={`Receipt Logs${Array.isArray(receipt.logs) ? ` (${receipt.logs.length})` : ""}`}>{() => <ReceiptLogsPanel receipt={receipt} />}</TechDetails>}
+    <RpcConsoleLink method="eth_getTransactionByHash" params={[result.hash]} operation={operation} />
     <TechDetails summary={text.details}>{() => <pre className="m-0 max-h-80 overflow-auto whitespace-pre-wrap break-all text-xs">{JSON.stringify(result, null, 2)}</pre>}</TechDetails>
   </div>;
 }

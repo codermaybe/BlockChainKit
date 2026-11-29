@@ -2,7 +2,7 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { assertNativeProtocol } from "./client.js";
-import { describeRpcConsole, rpcConsoleCurl, startRpcConsole } from "./rpcConsole.js";
+import { describeRpcConsole, rpcConsoleCurl, startRpcConsole, startDevNodeAction } from "./rpcConsole.js";
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("./client.js", () => ({ assertNativeProtocol: vi.fn() }));
 beforeEach(() => { vi.resetAllMocks(); assertNativeProtocol.mockResolvedValue({ capabilities: ["evm-rpc-console"] }); invoke.mockResolvedValue({ id: 1 }); });
@@ -31,4 +31,18 @@ it("quotes shell metacharacters as data and leaves authenticated endpoints in a 
   const credential = rpcConsoleCurl("http://node/{credential}", "[]");
   expect(credential).toContain('POST "$RPC_URL"');
   expect(credential).not.toContain("{credential}");
+});
+
+it("does not dispatch after a view aborts during handshake", async () => {
+  let resolve; assertNativeProtocol.mockReturnValueOnce(new Promise(done => { resolve = done; }));
+  const controller = new AbortController();
+  const promise = startRpcConsole({ endpoint: "http://localhost:8545", expectedNetwork: 31337, method: "eth_blockNumber", paramsJson: "[]" }, { signal: controller.signal });
+  controller.abort(); resolve({ capabilities: ["evm-rpc-console"] });
+  await expect(promise).rejects.toMatchObject({ name: "AbortError" });
+  expect(invoke).not.toHaveBeenCalled();
+});
+
+it("normalizes decimal chain IDs for typed development actions at the same IPC boundary", async () => {
+  await startDevNodeAction({ endpoint: "http://localhost:8545", expectedNetwork: "31337", action: { kind: "snapshot" }, requestId: "snapshot-once", confirmed: true });
+  expect(invoke).toHaveBeenLastCalledWith("start_dev_node_action", { request: { endpoint: "http://localhost:8545", expected_network: "0x7a69", action: { kind: "snapshot" }, request_id: "snapshot-once", confirmed: true } });
 });

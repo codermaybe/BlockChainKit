@@ -10,7 +10,7 @@ let protocolReady;
 export async function assertNativeProtocol() {
   if (!protocolReady) {
     protocolReady = invoke("handshake").then((reply) => {
-      if (reply.protocol !== 14 || reply.core !== "blockchainkit-native-core") {
+      if (reply.protocol !== 15 || reply.core !== "blockchainkit-native-core") {
         throw new Error("Native Core protocol mismatch. Restart with matching application files.");
       }
       return reply;

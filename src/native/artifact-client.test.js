@@ -10,7 +10,7 @@ beforeEach(() => {
   vi.resetModules();
   vi.resetAllMocks();
   invoke.mockImplementation(async (command) => command === "handshake"
-    ? { protocol: 14, core: "blockchainkit-native-core", capabilities: ["managed-artifact-read"] }
+    ? { protocol: 15, core: "blockchainkit-native-core", capabilities: ["managed-artifact-read"] }
     : fixture.page);
 });
 
@@ -28,7 +28,7 @@ it("sends operation-scoped byte cursors and returns the shared Unicode fixture",
 it("preserves structured integrity failures for a persistent UI error", async () => {
   const { getArtifactPage } = await import("./client.js");
   invoke.mockImplementation(async (command) => {
-    if (command === "handshake") return { protocol: 14, core: "blockchainkit-native-core", capabilities: ["managed-artifact-read"] };
+    if (command === "handshake") return { protocol: 15, core: "blockchainkit-native-core", capabilities: ["managed-artifact-read"] };
     throw { code: "storage", message: "persistence layer failed", detail: { kind: "corrupt" }, sources: [{ origin: "storage", text: "artifact 1 integrity hash mismatch" }] };
   });
   await expect(getArtifactPage(1, 1)).rejects.toMatchObject({
@@ -38,7 +38,7 @@ it("preserves structured integrity failures for a persistent UI error", async ()
 
 it("rejects a core without the capability before asking for artifact bytes", async () => {
   const { getArtifactPage } = await import("./client.js");
-  invoke.mockResolvedValue({ protocol: 14, core: "blockchainkit-native-core", capabilities: [] });
+  invoke.mockResolvedValue({ protocol: 15, core: "blockchainkit-native-core", capabilities: [] });
   await expect(getArtifactPage(1, 1)).rejects.toMatchObject({ code: "unsupported" });
   expect(invoke).toHaveBeenCalledTimes(1);
   expect(invoke).toHaveBeenCalledWith("handshake");

@@ -1,3 +1,4 @@
+import { AddressBookProvider } from "../../state/AddressBookContext.jsx";
 import React, { lazy, memo, Suspense, useCallback, useEffect, useState, useTransition } from "react";
 import DashboardPanel from "./DashboardPanel.jsx";
 import Sidebar from "./Sidebar.jsx";
@@ -10,6 +11,8 @@ import { ToolActivityProvider } from "../../state/ToolLifecycleContext.jsx";
 import { ToolNavigationContext } from "../../state/ToolNavigationContext.jsx";
 import { useI18n } from "../../lib/i18n.jsx";
 
+const AddressBookDrawer = lazy(() => import("../shared/AddressBookDrawer.jsx"));
+const CommandPalette = lazy(() => import("./CommandPalette.jsx"));
 const GlobalSettingsDrawer = lazy(() => import("../shared/GlobalSettingsDrawer.jsx"));
 const TaskLogDrawer = lazy(() => import("../shared/TaskLogDrawer.jsx"));
 const LAST_TOOL_KEY = "chainkit-active-tool";
@@ -49,6 +52,15 @@ export default function AppShell() {
   const [ready, setReady] = useState(() => active === DEFAULT_SHELL_KEY);
   const [visited, setVisited] = useState([]);
   const [pending, startTransition] = useTransition();
+  const [addressBookOpen, setAddressBookOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [paletteVisited, setPaletteVisited] = useState(false);
+  const openPalette = useCallback(() => { setPaletteVisited(true); setPaletteOpen(true); }, []);
+  useEffect(() => {
+    const key = event => { if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k" && !event.isComposing) { event.preventDefault(); openPalette(); } };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [openPalette]);
   const [menuOpen, setMenuOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsVisited, setSettingsVisited] = useState(false);
@@ -85,6 +97,7 @@ export default function AppShell() {
 
   const selectPanel = useCallback((id, payload) => {
     setMenuOpen(false);
+    if (id === "address-book") { setAddressBookOpen(true); return; }
     if (id === "logs") return openTask();
     if (id === "settings") return openSettings();
     if (id !== "dashboard" && !getShellItem(id)?.toolKey) return;
@@ -99,13 +112,14 @@ export default function AppShell() {
   const pages = visited.includes(active) ? visited : [...visited, active];
 
   return (
-    <ToolNavigationContext.Provider value={{ navigate: selectPanel, request: navigationRequest }}><TaskCenterContext.Provider value={openTask}><div className="flex h-screen overflow-hidden bg-background text-foreground">
+    <AddressBookProvider><ToolNavigationContext.Provider value={{ navigate: selectPanel, request: navigationRequest, consume: token => setNavigationRequest(current => current?.token === token ? null : current) }}><TaskCenterContext.Provider value={openTask}><div className="flex h-screen overflow-hidden bg-background text-foreground">
       <Sidebar active={active} onSelect={selectPanel} open={menuOpen} onClose={() => setMenuOpen(false)} />
       <div className="flex min-w-0 flex-1 flex-col">
         <Topbar
           group={active === "dashboard" ? null : group && t(group.labelKey)}
           title={current?.labelKey ? t(current.labelKey) : t("nav.dashboard")}
           networkName={networkName}
+          onSearch={openPalette}
           onMenu={() => setMenuOpen(true)}
           onLogs={() => openTask()}
           onSettings={openSettings}
@@ -116,12 +130,14 @@ export default function AppShell() {
           </Suspense>
         </main>
       </div>
+      <Suspense fallback={null}>{addressBookOpen && <AddressBookDrawer open onClose={() => setAddressBookOpen(false)} />}</Suspense>
+      <Suspense fallback={null}>{paletteVisited && <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} onSelect={selectPanel} />}</Suspense>
       <Suspense fallback={null}>
         {(settingsOpen || settingsVisited) && <RetainedDrawer open={settingsOpen} onVisit={visitSettings}><GlobalSettingsDrawer open={settingsOpen} onClose={() => setSettingsOpen(false)} /></RetainedDrawer>}
       </Suspense>
       <Suspense fallback={null}>
         {(logsOpen || logsVisited) && <RetainedDrawer open={logsOpen} onVisit={visitLogs}><TaskLogDrawer selectionRequest={selectionRequest} open={logsOpen} onClose={() => setLogsOpen(false)} /></RetainedDrawer>}
       </Suspense>
-    </div></TaskCenterContext.Provider></ToolNavigationContext.Provider>
+    </div></TaskCenterContext.Provider></ToolNavigationContext.Provider></AddressBookProvider>
   );
 }

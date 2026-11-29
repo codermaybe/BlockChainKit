@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import { Popover, Select } from "antd";
 import { EVM_CHAIN_OPTIONS, SOLANA_CLUSTER_OPTIONS } from "../../config/chainRegistry.js";
 import { useAppSettings } from "../../state/AppSettingsContext.jsx";
-import { ChevronRight, Menu, Network, ScrollText, Settings2 } from "lucide-react";
+import { ChevronRight, Menu, Network, ScrollText, Search, Settings2 } from "lucide-react";
 import { LanguageToggle } from "./LanguageToggle.jsx";
 import { ThemeToggle } from "./ThemeToggle.jsx";
 import { useI18n } from "../../lib/i18n.jsx";
@@ -10,7 +10,7 @@ import { useI18n } from "../../lib/i18n.jsx";
 const iconButton =
   "flex size-8 items-center justify-center rounded-md border border-border bg-card text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground";
 
-export default function Topbar({ group, title, networkName, onMenu, onLogs, onSettings }) {
+export default function Topbar({ group, title, networkName, onMenu, onLogs, onSettings, onSearch }) {
   const { t } = useI18n();
   const settings = useAppSettings();
   const [networkOpen, setNetworkOpen] = useState(false);
@@ -44,6 +44,7 @@ export default function Topbar({ group, title, networkName, onMenu, onLogs, onSe
         <span className="max-w-36 truncate">{networkName}</span>
       </button></Popover>
 
+      <button type="button" aria-label={t("top.search")} title={`${t("top.search")} (Ctrl / ⌘ K)`} onClick={onSearch} className={iconButton}><Search className="size-4" /></button>
       <LanguageToggle />
       <ThemeToggle />
 

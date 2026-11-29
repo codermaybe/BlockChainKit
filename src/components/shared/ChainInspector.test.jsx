@@ -5,10 +5,13 @@ import { startDelegationInspection, prepareDelegationRevocation, waitForOperatio
 import { normalizeAccountQuery, inspectAccountCode } from "../../native/chainInspector.js";
 import DelegationInspectionPanel from "./DelegationInspectionPanel.jsx";
 import AccountStoragePanel, { PROXY_SLOTS } from "./AccountStoragePanel.jsx";
+import { calculateStorageSlot } from "../../native/scratchpad.js";
+import { ToolNavigationContext } from "../../state/ToolNavigationContext.jsx";
 
 const state = vi.hoisted(() => ({ getIdentity: vi.fn(), forgetIdentity: vi.fn(), identity: null }));
 vi.mock("../../native/client.js", () => ({ startDelegationInspection: vi.fn(), prepareDelegationRevocation: vi.fn(), waitForOperation: vi.fn(), startRpcInspection: vi.fn(), getOperation: vi.fn() }));
 vi.mock("../../native/chainInspector.js", () => ({ normalizeAccountQuery: vi.fn(), inspectAccountCode: vi.fn() }));
+vi.mock("../../native/scratchpad.js", () => ({ calculateStorageSlot: vi.fn() }));
 vi.mock("../../hooks/useSessionIdentity.js", () => ({ useSessionIdentity: () => ({ ...state, forgetting: false }) }));
 vi.mock("./ChainRpcSelector.jsx", () => ({ default: () => null }));
 vi.mock("./SessionIdentityControl.jsx", () => ({ default: ({ secret, onForget }) => <><input aria-label="会话签名私钥" value={secret.value} onChange={event => secret.setValue(event.target.value)} /><button onClick={onForget}>忘记</button></> }));
@@ -18,6 +21,7 @@ vi.mock("antd", () => ({
   Button: ({ children, onClick, loading, disabled }) => <button disabled={loading || disabled} onClick={onClick}>{children}</button>,
   Input: ({ onPressEnter, ...props }) => <input {...props} onKeyDown={event => { if (event.key === "Enter") onPressEnter?.(event); }} />,
   Segmented: ({ options, value, onChange }) => <div>{options.map(option => <button key={option.value} aria-pressed={option.value === value} onClick={() => onChange(option.value)}>{option.label}</button>)}</div>,
+  Select: ({ options, onChange, ...props }) => <select {...props} onChange={event => onChange(event.target.value)}>{options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select>,
 }));
 const ACCOUNT = `0x${"11".repeat(20)}`;
 const DELEGATE = `0x${"22".repeat(20)}`;
@@ -109,4 +113,28 @@ it("classifies code in Native and suppresses a result from a changed connection"
   mounted.rerender(<I18nProvider><AccountStoragePanel chain={{ ...chain, rpc: "https://other.example" }} /></I18nProvider>);
   await act(async () => pending.resolve({ state: { kind: "delegated", delegate: DELEGATE }, code_size: 23 }));
   expect(screen.queryByText(DELEGATE, { exact: true })).toBeNull();
+});
+
+it("applies a calculated slot separately from an explicit read using the current account and block", async () => {
+  const slot = "0x" + "ab".repeat(32);
+  calculateStorageSlot.mockResolvedValue({ slot: "1", slot_hex: slot, byte_offset: "0", bit_offset: "0", bit_width: null, steps: [], formula: "mapping" });
+  waitForOperation.mockResolvedValue({ id: 51, state: "succeeded", result: { kind: "rpc_read", value: '"0x00"' } });
+  mount(AccountStoragePanel); click("Storage"); edit("目标地址", ACCOUNT); edit("区块号 / Block Tag", "12345");
+  fireEvent.click(screen.getByText("Storage 槽位计算器")); click("计算槽位");
+  await screen.findByRole("button", { name: "填入槽位" }); click("填入槽位");
+  expect(screen.getByLabelText("Storage Slot")).toHaveValue(slot); expect(startRpcInspection).not.toHaveBeenCalled();
+  click("填入并查询");
+  await waitFor(() => expect(startRpcInspection).toHaveBeenCalledTimes(1));
+  expect(normalizeAccountQuery).toHaveBeenCalledWith({ address: ACCOUNT, block: "12345", slot });
+});
+
+it("accepts code and storage navigation drafts without automatically querying", () => {
+  const storage = { token: "storage", payload: { kind: "account-storage", address: ACCOUNT, mode: "storage", slot: "9007199254740993" } };
+  const wrap = request => <I18nProvider><ToolNavigationContext.Provider value={{ request }}><AccountStoragePanel chain={chain} /></ToolNavigationContext.Provider></I18nProvider>;
+  const view = render(wrap(storage));
+  expect(screen.getByLabelText("Storage Slot")).toHaveValue("9007199254740993");
+  view.rerender(wrap({ token: "code", payload: { kind: "account-storage", address: DELEGATE, mode: "code" } }));
+  expect(screen.getByRole("button", { name: "Code", exact: true })).toHaveAttribute("aria-pressed", "true");
+  click("Storage"); expect(screen.getByLabelText("Storage Slot")).toHaveValue("9007199254740993");
+  expect(startRpcInspection).not.toHaveBeenCalled();
 });

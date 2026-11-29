@@ -32,7 +32,6 @@ export const shellGroups = [
     items: [
       { id: "transfer", labelKey: "nav.transfer", descKey: "page.transfer", icon: Send, toolKey: "evm-transfer" },
       { id: "chain-data", labelKey: "nav.chain-data", descKey: "page.chain-data", icon: Network, toolKey: "evm-chain-data" },
-      { id: "rpc-console", labelKey: "nav.rpc-console", descKey: "page.rpc-console", icon: Binary, toolKey: "rpc-console" },
       { id: "events", labelKey: "nav.events", descKey: "page.events", icon: Radio, toolKey: "evm-events" },
       { id: "history", labelKey: "nav.history", descKey: "page.history", icon: History, toolKey: "evm-history" },
     ],
@@ -52,6 +51,7 @@ export const shellGroups = [
     items: [
       { id: "batch-ops", labelKey: "nav.batch-ops", descKey: "page.batch-ops", icon: Boxes, toolKey: "batch-suite" },
       { id: "codecs", labelKey: "nav.codecs", descKey: "page.codecs", icon: Binary, toolKey: "codec-tools" },
+      { id: "rpc-console", labelKey: "nav.rpc-console", descKey: "page.rpc-console", icon: Binary, toolKey: "rpc-console" },
       { id: "signatures", labelKey: "nav.signatures", descKey: "page.signatures", icon: Signature, toolKey: "signature-tools" },
     ],
   },

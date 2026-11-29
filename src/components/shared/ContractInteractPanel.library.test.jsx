@@ -1,10 +1,10 @@
 import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import ContractInteractPanel from "./ContractInteractPanel.jsx";
-import { readAbiFile, readDirectoryAbi, scanAbiDirectory } from "../../native/abiDirectory.js";
+import { readAbiFile, readDirectoryAbi, readDirectoryDeployment, scanAbiDirectory } from "../../native/abiDirectory.js";
 import { describeEvmAbi, getOperation, prepareEvmWrite, startAccountInspection, startRpcInspection, waitForOperation } from "../../native/client.js";
 import { prepareContractSimulation, encodeContractCalldata, decodeContractOutput, decodeContractRevert } from "../../native/contractWorkbench.js";
-import { startTransactionDebug } from "../../native/transactionDebug.js";
+import { startTransactionDebug, startCallDebug } from "../../native/transactionDebug.js";
 import { useContractDebug } from "./useContractDebug.js";
 import { ToolNavigationContext } from "../../state/ToolNavigationContext.jsx";
 
@@ -16,8 +16,8 @@ vi.mock("../../native/client.js", () => ({
   describeEvmAbi: vi.fn(), prepareEvmWrite: vi.fn(), startAccountInspection: vi.fn(), startRpcInspection: vi.fn(), waitForOperation: vi.fn(), getOperation: vi.fn(),
 }));
 vi.mock("../../native/contractWorkbench.js", () => ({ prepareContractSimulation: vi.fn(), encodeContractCalldata: vi.fn(), decodeContractOutput: vi.fn(), decodeContractRevert: vi.fn() }));
-vi.mock("../../native/abiDirectory.js", () => ({ readAbiFile: vi.fn(), readDirectoryAbi: vi.fn(), scanAbiDirectory: vi.fn() }));
-vi.mock("../../native/transactionDebug.js", () => ({ startTransactionDebug: vi.fn() }));
+vi.mock("../../native/abiDirectory.js", () => ({ readAbiFile: vi.fn(), readDirectoryAbi: vi.fn(), readDirectoryDeployment: vi.fn(), scanAbiDirectory: vi.fn() }));
+vi.mock("../../native/transactionDebug.js", () => ({ startTransactionDebug: vi.fn(), startCallDebug: vi.fn() }));
 vi.mock("./ChainRpcSelector.jsx", () => ({ default: () => null }));
 vi.mock("./SessionIdentityControl.jsx", () => ({ default: () => null }));
 vi.mock("./WriteOperationPanel.jsx", () => ({ default: ({ operation }) => <span>Write #{operation.id}</span> }));
@@ -40,6 +40,7 @@ vi.mock("antd", async () => {
     Input, Select,
     Segmented: ({ options, value, onChange, "aria-label": label }) => <select aria-label={label} value={value} onChange={(event) => onChange(event.target.value)}>{options.map((item) => <option value={item.value} key={item.value}>{item.label}</option>)}</select>,
     Pagination: () => null,
+    Checkbox: ({ children, checked, onChange }) => <label><input type="checkbox" checked={checked} onChange={onChange} />{children}</label>,
     Alert: ({ title }) => <div role="alert">{title}</div>,
     Button: ({ children, onClick, disabled, loading }) => <button onClick={onClick} disabled={disabled || loading}>{children}</button>,
   };
@@ -120,7 +121,7 @@ it("simulates a write with arbitrary from and historical block without preparing
   await type("Simulation from (optional)", `0x${"44".repeat(20)}`); await type("Block Tag / Number", "42"); await type("Simulation value", "0.1");
   await click("Dry-run (eth_call)");
   await screen.findByText("9007199254740993");
-  expect(prepareContractSimulation).toHaveBeenCalledExactlyOnceWith({ abi: ABI_V1, functionName: "write(uint256)", args: ["123"], address: ADDRESS, from: `0x${"44".repeat(20)}`, block: "42", value: "0.1" });
+  expect(prepareContractSimulation).toHaveBeenCalledExactlyOnceWith({ abi: ABI_V1, functionName: "write(uint256)", args: ["123"], address: ADDRESS, from: `0x${"44".repeat(20)}`, block: "42", value: "0.1", stateOverrides: [] });
   expect(startRpcInspection).toHaveBeenCalledExactlyOnceWith({ endpoint: "http://localhost:8545", expectedNetwork: 1, method: "eth_call", params: [{ to: ADDRESS, data: "0x33333333" }, "0x2a"] });
   expect(prepareEvmWrite).not.toHaveBeenCalled(); expect(startAccountInspection).not.toHaveBeenCalled();
   expect(decodeContractOutput).toHaveBeenCalledExactlyOnceWith("write(uint256)", "0x00000000");
@@ -329,7 +330,7 @@ it("analyzes the selected directory ABI and requests revert data only as a separ
   startTransactionDebug.mockResolvedValueOnce({ id: 30, state: "running" }).mockResolvedValueOnce({ id: 31, state: "running" });
   waitForOperation.mockResolvedValueOnce(debugOperation()).mockResolvedValueOnce(debugOperation(31, { error: { status: "decoded", source: "transaction_trace", decode: { status: "decoded", raw: "0xdeadbeef", decoded: { signature: "Denied()", selector: "0xdeadbeef", parameters: [] } } } }));
   await mount(); await debugReady(); await click("Analyze transaction");
-  expect(startTransactionDebug).toHaveBeenCalledExactlyOnceWith({ endpoint: "http://localhost:8545", expectedNetwork: "1", hash: HASH, focusAddress: ADDRESS, abiSelection: { scanId: DIRECTORY.scan_id, relativePath: entries[0].relative_path, expectedFileDigest: entries[0].file_digest }, trace: false });
+  expect(startTransactionDebug).toHaveBeenCalledExactlyOnceWith({ endpoint: "http://localhost:8545", expectedNetwork: "1", hash: HASH, focusAddress: ADDRESS, abiSelection: { scanId: DIRECTORY.scan_id, relativePath: entries[0].relative_path, expectedFileDigest: entries[0].file_digest }, trace: false, bindings: [] });
   expect(screen.getByLabelText("Contract Address")).toHaveValue(ADDRESS);
   await select("Decoded data", "error");
   expect(screen.getByText("Transaction failed; revert data has not been obtained.")).toBeInTheDocument();
@@ -466,4 +467,77 @@ it("rejects an ABI read started before the handoff until the user explicitly sel
   await select("Contract ABI", entries[0].relative_path);
   expect(screen.getByRole("button", { name: "Analyze transaction" })).not.toBeDisabled();
   expect(startTransactionDebug).not.toHaveBeenCalled();
+});
+
+
+it("keeps state overrides in simulation only and sends unsupported-node errors without fallback", async () => {
+  const overrides = [{ address: ADDRESS, balance: "9007199254740993", state_diff: [{ slot: "1", value: "2" }] }];
+  const rpcParams = [{ to: ADDRESS, data: "0x33333333" }, "latest", { [ADDRESS]: { balance: "0x20000000000001" } }];
+  prepareContractSimulation.mockResolvedValueOnce({ method: "eth_call", params: rpcParams, data: "0x33333333", output_signature: "write(uint256)" });
+  waitForOperation.mockRejectedValueOnce(Object.assign(new Error("overrides unsupported"), { operation: { id: 30, state: "failed", error: { message: "overrides unsupported" } } }));
+  await mount(); await adopt(); await type("Contract Address", ADDRESS); await select("Function", "write(uint256)"); await type("value", "123");
+  await type("Override JSON array", JSON.stringify(overrides)); await click("Dry-run (eth_call)");
+  await screen.findByText("overrides unsupported");
+  expect(prepareContractSimulation).toHaveBeenCalledWith(expect.objectContaining({ stateOverrides: overrides }));
+  expect(startRpcInspection).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ params: rpcParams }));
+  await click("Prepare write plan"); await screen.findByText("Write #20");
+  expect(prepareEvmWrite.mock.calls[0][0]).not.toHaveProperty("stateOverrides");
+  expect(prepareEvmWrite.mock.calls[0][0].intent).toEqual({ kind: "contract_call", to: ADDRESS, abi: ABI_V1, function: "write(uint256)", args: ["123"] });
+});
+
+it("traces an unsent call using the directory snapshot without preparing a write", async () => {
+  const diagnostic = { source: "debug_traceCall", frame_count: 0, root: null, error: { message: "trace disabled" }, raw: null };
+  startCallDebug.mockResolvedValueOnce({ id: 40, state: "running" });
+  waitForOperation.mockResolvedValueOnce({ id: 40, state: "succeeded", result: { kind: "call_debug", call_debug: { params: [{ data: "0x33333333" }], call_trace: diagnostic } } });
+  await mount(); await adopt(); await type("Contract Address", ADDRESS); await select("Function", "write(uint256)"); await type("value", "123");
+  await click("Call tree (debug_traceCall)"); await screen.findByText("trace disabled");
+  expect(startCallDebug).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ abiSelection: { scanId: DIRECTORY.scan_id, relativePath: entries[0].relative_path, expectedFileDigest: entries[0].file_digest }, address: ADDRESS, functionName: "write(uint256)", stateOverrides: [] }));
+  expect(prepareEvmWrite).not.toHaveBeenCalled(); expect(startRpcInspection).not.toHaveBeenCalled();
+});
+
+it("reports the ABI binding capacity without claiming or executing an additional candidate binding", async () => {
+  const candidateAddress = `0x${"99".repeat(20)}`;
+  const candidate = { signature: "write(uint256)", source: document().source,
+    selection: { scan_id: DIRECTORY.scan_id, relative_path: entries[0].relative_path, expected_file_digest: entries[0].file_digest } };
+  const frame = { path: "0", call_type: "CALL", from: ADDRESS, code_address: candidateAddress, context_address: candidateAddress,
+    input: { status: "error", raw: "0x33333333" }, output: { status: "error", raw: "0x" }, calls: [], candidates: [candidate], candidate_count: 1 };
+  startCallDebug.mockResolvedValueOnce({ id: 40, state: "running" });
+  waitForOperation.mockResolvedValueOnce({ id: 40, state: "succeeded", result: { kind: "call_debug", call_debug: {
+    params: [{ data: "0x33333333" }], call_trace: { source: "debug_traceCall", frame_count: 1, root: frame, raw: null },
+  } } });
+  await mount(); await adopt(); await type("Contract Address", ADDRESS); await select("Function", "write(uint256)");
+  await act(async () => fireEvent.click(screen.getByText("Call tree ABI address bindings")));
+  for (let index = 1; index <= 16; index++) {
+    await click("Add ABI binding");
+    await type(`ABI binding address ${index}`, `0x${index.toString(16).padStart(40, "0")}`);
+    await select(`ABI binding file ${index}`, entries[0].relative_path);
+  }
+  await click("Call tree (debug_traceCall)");
+  await click("Bind this ABI to the code address");
+  expect(screen.getByText("The 16-address ABI binding limit is reached. Remove a binding first.")).toBeInTheDocument();
+  expect(screen.queryByText("The candidate ABI is now bound in the draft. Click Analyze transaction / Call tree to rerun.")).toBeNull();
+  expect(screen.getByRole("button", { name: "Add ABI binding" })).toBeDisabled();
+  expect(screen.getAllByLabelText(/ABI binding address /)).toHaveLength(16);
+  expect(startCallDebug).toHaveBeenCalledTimes(1);
+});
+
+it("verifies deployment chain and snapshot before filling a draft, with ambiguous ABI candidates left unselected", async () => {
+  const deployment = { relative_path: "broadcast/Deploy.s.sol/1/run-latest.json", file_digest: "deploy-file", contract_name: "Token", address: ADDRESS, chain_id: "0x1", abi_paths: entries.map(entry => entry.relative_path) };
+  scanAbiDirectory.mockResolvedValueOnce({ ...DIRECTORY, deployments: [deployment] }); readDirectoryDeployment.mockResolvedValueOnce(deployment);
+  await mount(); await scan(); await select("Directory deployments", "0");
+  expect(readDirectoryDeployment).toHaveBeenCalledExactlyOnceWith({ scanId: DIRECTORY.scan_id, relativePath: deployment.relative_path, expectedFileDigest: "deploy-file", address: ADDRESS, expectedNetwork: 1 });
+  expect(screen.getByLabelText("Contract Address")).toHaveValue(ADDRESS);
+  expect(readDirectoryAbi).not.toHaveBeenCalled(); expect(prepareEvmWrite).not.toHaveBeenCalled();
+});
+
+
+it("accepts a command-palette hash without starting a read or inheriting a recipient ABI", async () => {
+  const request = { token: "palette-hash", payload: { kind: "transaction-debug", hash: HASH } };
+  render(<ToolNavigationContext.Provider value={{ request }}><ContractInteractPanel presets={PRESETS} /></ToolNavigationContext.Provider>);
+  expect(screen.getByLabelText("Contract mode")).toHaveValue("debug");
+  expect(screen.getByLabelText("Transaction hash")).toHaveValue(HASH);
+  expect(screen.getByLabelText("Contract Address")).toHaveValue("");
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(startTransactionDebug).not.toHaveBeenCalled();
+  expect(screen.getByRole("button", { name: "Analyze transaction" })).toBeDisabled();
 });

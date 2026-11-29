@@ -10,7 +10,7 @@ let close;
 const flush = async () => { for (let i = 0; i < 20; i += 1) await Promise.resolve(); };
 beforeEach(() => {
   vi.resetAllMocks();
-  invoke.mockImplementation(async (command) => command === "handshake" ? { protocol: 14, core: "blockchainkit-native-core" } : []);
+  invoke.mockImplementation(async (command) => command === "handshake" ? { protocol: 15, core: "blockchainkit-native-core" } : []);
   listen.mockResolvedValue(vi.fn());
 });
 afterEach(() => { close?.(); close = null; vi.useRealTimers(); });
@@ -38,7 +38,7 @@ it("queries again when an event arrives during hydration and discards late resul
   const callbacks = {};
   const stops = [];
   listen.mockImplementation(async (name, callback) => { callbacks[name] = callback; const stop = vi.fn(); stops.push(stop); return stop; });
-  invoke.mockImplementation((command) => command === "list_operations" ? new Promise((resolve) => { resolvePage = resolve; }) : Promise.resolve({ protocol: 14, core: "blockchainkit-native-core" }));
+  invoke.mockImplementation((command) => command === "list_operations" ? new Promise((resolve) => { resolvePage = resolve; }) : Promise.resolve({ protocol: 15, core: "blockchainkit-native-core" }));
   const snapshot = vi.fn();
   close = watchOperationPage({ onSnapshot: snapshot, onError: vi.fn() });
   await flush();

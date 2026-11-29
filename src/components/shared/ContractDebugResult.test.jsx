@@ -4,6 +4,7 @@ import ContractDebugResult from "./ContractDebugResult.jsx";
 
 vi.mock("../../lib/i18n.jsx", () => ({ useI18n: () => ({ locale: "en" }) }));
 vi.mock("antd", () => ({
+  Checkbox: ({ children, checked, onChange }) => <label><input type="checkbox" checked={checked} onChange={onChange} />{children}</label>,
   Alert: ({ title }) => <div role="alert">{title}</div>,
   Button: ({ children, onClick, disabled, loading }) => <button onClick={onClick} disabled={disabled || loading}>{children}</button>,
   Segmented: ({ options, value, onChange, "aria-label": label }) => <select aria-label={label} value={value} onChange={(event) => onChange(event.target.value)}>{options.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</select>,
@@ -108,4 +109,40 @@ it("distinguishes pending and missing transactions from operation failures", asy
   expect(screen.getByText("Reading and decoding the transaction")).toBeInTheDocument();
   await act(async () => view.rerender(<ContractDebugResult operation={{ id: 10, state: "failed", error: { message: "RPC refused" } }} />));
   expect(screen.getByRole("alert")).toHaveTextContent("RPC refused");
+});
+
+
+it("shows successful transaction trees, distinguishes delegate context, and filters failed paths lazily", async () => {
+  const frame = (path, signature, options = {}) => ({ path, call_type: "CALL", from: ADDRESS, code_address: ADDRESS, context_address: ADDRESS, value: "9007199254740993", gas: "100000", gas_used: "21000", error: null, failed_path: false, abi_binding_address: ADDRESS, input: decoded(signature), output: decoded(signature), calls: [], ...options });
+  const delegated = frame("0.0", "delegate()", { call_type: "DELEGATECALL", code_address: OTHER_ADDRESS, error: "execution reverted", failed_path: true });
+  const success = frame("0.1", "otherSuccess()");
+  const raw = { marker: "retained-call-tree", calls: ["full-raw-tree"] };
+  const trace = vi.fn();
+  await mount(result({ inspection: { hash: HASH, state: "mined", transaction: { to: ADDRESS }, receipt: { execution_success: true } }, call_trace: { source: "debug_traceTransaction", frame_count: 3, root: frame("0", "root()", { calls: [delegated, success], failed_path: true }), raw } }), { onRequestTrace: trace });
+  await click("Get call tree"); expect(trace).toHaveBeenCalledTimes(1);
+  await tab("trace");
+  expect(screen.getByRole("button", { name: /otherSuccess/ })).toHaveAttribute("aria-expanded", "false");
+  expect(screen.queryByText("retained-call-tree")).toBeNull();
+  await act(async () => fireEvent.click(screen.getByLabelText("Failed paths only")));
+  expect(screen.queryByRole("button", { name: /otherSuccess/ })).toBeNull();
+  await click(/DELEGATECALL.*delegate/);
+  expect(screen.getByText(OTHER_ADDRESS, { exact: true })).toBeInTheDocument();
+  expect(screen.getAllByText("Execution context")).toHaveLength(2);
+  const details = screen.getByText("Raw call tree").closest("details");
+  await act(async () => { details.open = true; fireEvent(details, new Event("toggle", { bubbles: true })); });
+  expect(screen.getByText(/retained-call-tree/)).toBeInTheDocument();
+});
+
+
+it("offers every selector collision candidate with provenance and binds only after an explicit click", async () => {
+  const candidates = ["burn(uint256)", "collate_propagate_storage(bytes16)"].map((signature, index) => ({ signature, selector: "0x42966c68", source: { root: "/project", relative_path: `Candidate${index}.json` }, selection: { scan_id: "scan", relative_path: `Candidate${index}.json`, expected_file_digest: `digest-${index}` } }));
+  const bind = vi.fn();
+  const root = { path: "0", call_type: "CALL", from: ADDRESS, code_address: OTHER_ADDRESS, context_address: OTHER_ADDRESS, input: { status: "error", raw: "0x42966c68", error: { kind: "unbound_address", message: "Unbound" } }, output: { status: "error", raw: "0x", error: { message: "Unbound" } }, calls: [], candidates, candidate_count: 2 };
+  await mount(result({ call_trace: { source: "debug_traceTransaction", frame_count: 1, root, raw: {} } }), { onBindCandidate: bind });
+  await tab("trace");
+  expect(screen.getByText("/project/Candidate0.json")).toBeInTheDocument();
+  expect(screen.getByText("collate_propagate_storage(bytes16)", { exact: true })).toBeInTheDocument();
+  expect(bind).not.toHaveBeenCalled();
+  await act(async () => fireEvent.click(screen.getAllByRole("button", { name: "Bind this ABI to the code address" })[1]));
+  expect(bind).toHaveBeenCalledExactlyOnceWith(OTHER_ADDRESS, candidates[1]);
 });

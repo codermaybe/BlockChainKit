@@ -8,6 +8,8 @@ import { useToolActive } from "../../state/ToolLifecycleContext.jsx";
 import { useToolNavigation } from "../../state/ToolNavigationContext.jsx";
 import { OperationLink } from "../../state/TaskCenterContext.jsx";
 import ChainRpcSelector from "./ChainRpcSelector.jsx";
+import StorageSlotCalculator from "./StorageSlotCalculator.jsx";
+import AddressInput from "./AddressInput.jsx";
 import { DataList, Field, FormPanel, FormSection, Hint, Mono, ResultPanel, StateTag, StatusBanner, TechDetails, ToolLayout } from "../kit/workspace.jsx";
 
 // EIP-1967 slots: keccak256("eip1967.proxy.<name>") - 1.
@@ -43,7 +45,8 @@ export default function AccountStoragePanel({ chain, active: requestedActive = t
     appliedHandoff.current = handoff.token;
     view.current?.controller.abort(); view.current = { controller: new AbortController(), pending: false };
     setBusy(false); setOperation(null); setClassification(null); setError("");
-    setAddress(handoff.payload.address); setMode("storage"); setSlot(PROXY_SLOTS[0].slot);
+    setAddress(handoff.payload.address); setMode(handoff.payload.mode || "storage");
+    if (handoff.payload.mode !== "code") setSlot(handoff.payload.slot || PROXY_SLOTS[0].slot);
   }, [active, handoff]);
   useOperationRefresh(operation, active, setOperation, cause => setError(cause.message));
   const rawValue = operation?.result?.kind === "rpc_read" ? operation.result.value : null;
@@ -89,12 +92,14 @@ export default function AccountStoragePanel({ chain, active: requestedActive = t
     <FormSection title={zh ? "网络" : "Network"}><ChainRpcSelector {...chain} disabled={busy} /></FormSection>
     <FormSection title="Code / Storage">
       <Segmented block value={mode} options={[{ value: "code", label: "Code" }, { value: "storage", label: "Storage" }]} onChange={next => { invalidate(); setMode(next); }} />
-      <Field label={zh ? "目标地址" : "Target address"} htmlFor="storage-account"><Input id="storage-account" className="font-mono" value={address} maxLength={42} placeholder="0x…" onChange={event => { invalidate(); setAddress(event.target.value); }} /></Field>
+      <Field label={zh ? "目标地址" : "Target address"} htmlFor="storage-account"><AddressInput chainId={chain.chainId} id="storage-account" className="font-mono" value={address} placeholder="0x… / @label" onChange={event => { invalidate(); setAddress(event.target.value); }} /></Field>
       <Field label={zh ? "区块号 / Block Tag" : "Block number / tag"} htmlFor="storage-block" hint="latest · safe · finalized · pending · earliest · 12345678 · 0xbc614e"><Input id="storage-block" className="font-mono" value={block} onChange={event => { invalidate(); setBlock(event.target.value); }} /></Field>
       {mode === "storage" && <>
         <Field label="Storage Slot" htmlFor="storage-slot" hint={zh ? "十进制或 0x 十六进制；支持完整 uint256。" : "Decimal or 0x hexadecimal; full uint256 supported."}><Input id="storage-slot" className="font-mono" value={slot} onChange={event => { invalidate(); setSlot(event.target.value); }} /></Field>
         <div className="flex flex-wrap gap-2">{PROXY_SLOTS.map(preset => <Button key={preset.name} size="small" disabled={busy || !address.trim()} onClick={() => { invalidate(); setSlot(preset.slot); void query(preset.slot); }}>{preset.name}</Button>)}</div>
         <Hint>{zh ? "EIP-1967 快捷槽位点击即读取。槽位值本身不证明目标遵循该代理标准；Beacon 实现地址仍需调用 beacon.implementation() 查询。" : "EIP-1967 shortcuts read immediately. A slot value alone does not prove proxy compliance; a beacon's implementation requires calling beacon.implementation()."}</Hint>
+        <StorageSlotCalculator active={active} disabled={busy} canQuery={!!address.trim()} contextKey={JSON.stringify([chain.rpc, chain.chainId, address, block])}
+          onApply={(next, read) => { invalidate(); setSlot(next); if (read) void query(next); }} />
       </>}
     </FormSection>
   </FormPanel>} result={<ResultPanel title={zh ? "账户代码与存储" : "Account code and storage"} empty={!operation} emptyText={zh ? "查询后在此查看字节码或槽位原值" : "Read account bytecode or the raw storage word"}>

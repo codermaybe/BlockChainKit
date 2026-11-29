@@ -8,7 +8,7 @@ vi.mock("./client.js", () => ({ assertNativeProtocol: vi.fn() }));
 beforeEach(() => { vi.resetAllMocks(); assertNativeProtocol.mockResolvedValue({ capabilities: ["evm-contract-workbench"] }); invoke.mockResolvedValue({}); });
 it("sends exact draft strings through local Native methods without an identity", async () => {
   await prepareContractSimulation({ abi: ["function test(uint256)"], functionName: "test(uint256)", args: ["9007199254740993"], address: "to", from: "multisig", block: "9007199254740993", value: "0.000000000000000001" });
-  expect(invoke).toHaveBeenLastCalledWith("prepare_contract_simulation", { request: { abi: '["function test(uint256)"]', function: "test(uint256)", args: ["9007199254740993"], address: "to", from: "multisig", block: "9007199254740993", value: "0.000000000000000001" } });
+  expect(invoke).toHaveBeenLastCalledWith("prepare_contract_simulation", { request: { abi: '["function test(uint256)"]', function: "test(uint256)", args: ["9007199254740993"], address: "to", from: "multisig", block: "9007199254740993", value: "0.000000000000000001", state_overrides: [] } });
   await encodeContractCalldata({ abi: "abi", functionName: "test()", args: [] });
   expect(invoke).toHaveBeenLastCalledWith("encode_contract_calldata", { request: { abi: "abi", function: "test()", args: [] } });
   await decodeContractOutput("test()(uint256)", "0xff");

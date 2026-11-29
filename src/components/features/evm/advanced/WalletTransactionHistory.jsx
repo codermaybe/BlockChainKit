@@ -1,3 +1,4 @@
+import { useToolHandoff } from "../../../../hooks/useToolHandoff.js";
 import { useToolActive } from "../../../../state/ToolLifecycleContext.jsx";
 import { useOperationRefresh } from "../../../../hooks/useOperationRefresh.js";
 import { OperationLink } from "../../../../state/TaskCenterContext.jsx";
@@ -124,6 +125,8 @@ export default function WalletTransactionHistory({ active: requestedActive = tru
     return () => controller.abort();
   }, [chain.chainKey, chain.rpc, address, active]);
   useEffect(() => { setTransactions([]); setErrorMessage(""); setOperation(null); }, [chain.chainKey, chain.rpc, address]);
+
+  useToolHandoff("account-history", active, payload => setAddress(payload.address));
 
   useOperationRefresh(operation, active, (next) => {
     setOperation(next);

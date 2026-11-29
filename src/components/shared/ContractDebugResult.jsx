@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Alert, Button, Pagination, Segmented } from "antd";
+import CallTraceView from "./CallTraceView.jsx";
 import { useI18n } from "../../lib/i18n.jsx";
 import { OperationLink } from "../../state/TaskCenterContext.jsx";
 import { ToolActivityProvider, useToolActive } from "../../state/ToolLifecycleContext.jsx";
@@ -8,6 +9,7 @@ import { DataList, Mono, StateTag, StatusBanner, TechDetails } from "../kit/work
 const PAGE_SIZE = 10;
 const TEXT = {
   zh: {
+    trace: "调用树", getTrace: "获取调用树", noTrace: "点击获取调用树以查看所有子调用。",
     running: "正在读取交易并解码", unavailable: "交易调试结果不可用", mined: "已入块", pending: "待打包", not_found: "未找到",
     absent: "当前节点未返回该交易。", hash: "交易哈希", focus: "关注合约", to: "交易接收地址", creation: "创建合约", source: "采用的 ABI",
     success: "执行成功", failed: "执行失败", unknown: "执行状态未知", noReceipt: "暂无回执", view: "解码内容", input: "Input", error: "Error", events: "Events",
@@ -17,6 +19,7 @@ const TEXT = {
     traceUnavailable: "节点未返回可用的回滚数据。", traceSource: "回滚数据来源：交易追踪", traceError: "回滚数据未能解码。",
   },
   en: {
+    trace: "Call tree", getTrace: "Get call tree", noTrace: "Request a call tree to inspect all nested calls.",
     running: "Reading and decoding the transaction", unavailable: "Transaction debug result unavailable", mined: "Mined", pending: "Pending", not_found: "Not found",
     absent: "The current node did not return this transaction.", hash: "Transaction hash", focus: "Focused contract", to: "Transaction recipient", creation: "Contract creation", source: "Adopted ABI",
     success: "Execution succeeded", failed: "Execution failed", unknown: "Execution status unknown", noReceipt: "No receipt yet", view: "Decoded data", input: "Input", error: "Error", events: "Events",
@@ -49,7 +52,7 @@ function DecodedItem({ item, text, raw }) {
 
 // Read-only rendering shared by the contract workspace and the task center.
 // A trace action is supplied only by a workspace with the matching live draft.
-export default function ContractDebugResult({ operation, onRequestTrace, tracePending = false, active: requestedActive = true }) {
+export default function ContractDebugResult({ operation, onRequestTrace, onBindCandidate, tracePending = false, active: requestedActive = true }) {
   const active = useToolActive(requestedActive);
   const { locale } = useI18n();
   const text = TEXT[locale] || TEXT.en;
@@ -84,7 +87,8 @@ export default function ContractDebugResult({ operation, onRequestTrace, tracePe
       inspection.transaction && { key: "to", label: text.to, children: inspection.transaction.to ? <Mono copyable>{inspection.transaction.to}</Mono> : text.creation },
       source && { key: "source", label: text.source, wide: true, children: <span className="flex flex-col gap-1"><span>{source.contract_name}</span><Mono>{`${source.root}/${source.relative_path}`}</Mono></span> },
     ]} />
-    <Segmented aria-label={text.view} block value={tab} options={[{ value: "input", label: text.input }, { value: "error", label: text.error }, { value: "events", label: `${text.events} (${events.length})` }]} onChange={setTab} />
+    {receipt && onRequestTrace && <Button loading={tracePending} disabled={!active || tracePending} onClick={onRequestTrace}>{text.getTrace}</Button>}
+    <Segmented aria-label={text.view} block value={tab} options={[{ value: "input", label: text.input }, { value: "error", label: text.error }, { value: "events", label: `${text.events} (${events.length})` }, { value: "trace", label: text.trace }]} onChange={setTab} />
     {tab === "input" && <DecodedItem item={input} text={text} />}
     {tab === "error" && <div className="flex flex-col gap-3">
       {!failed ? <p className="m-0 text-xs text-muted-foreground">{execution === true ? text.noError : text.noExecution}</p> : diagnostic?.status === "decoded" && diagnostic.decode ? <DecodedItem item={diagnostic.decode} text={text} /> : <>
@@ -94,6 +98,7 @@ export default function ContractDebugResult({ operation, onRequestTrace, tracePe
       {diagnostic?.source === "transaction_trace" && <p className="m-0 text-xs text-muted-foreground">{text.traceSource}</p>}
       {canTrace && <Button onClick={onRequestTrace} disabled={!active || tracePending} loading={tracePending}>{text.getRevert}</Button>}
     </div>}
+    {tab === "trace" && (result.call_trace ? <CallTraceView diagnostic={result.call_trace} operation={operation} onBindCandidate={onBindCandidate} params={[inspection.hash, { tracer: "callTracer", timeout: "5s", tracerConfig: { onlyTopCall: false } }]} /> : <p className="m-0 text-xs text-muted-foreground">{text.noTrace}</p>)}
     {tab === "events" && <div className="flex flex-col gap-3">
       {!events.length && <p className="m-0 text-xs text-muted-foreground">{receipt ? text.noEvents : text.noEventReceipt}</p>}
       {events.slice((eventPage - 1) * PAGE_SIZE, eventPage * PAGE_SIZE).map((event, index) => <section key={`${event.log_index}:${event.address}:${index}`} className="flex min-w-0 flex-col gap-3 rounded-md border border-border p-3">

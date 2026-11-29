@@ -1,5 +1,7 @@
+import AddressInput from "./AddressInput.jsx";
+import { useToolHandoff } from "../../hooks/useToolHandoff.js";
 import { useEffect, useRef, useState } from "react";
-import { Alert, Button, Input } from "antd";
+import { Alert, Button } from "antd";
 import { prepareDelegationRevocation, startDelegationInspection, waitForOperation } from "../../native/client.js";
 import { useOperationRefresh } from "../../hooks/useOperationRefresh.js";
 import { useSensitiveInput } from "../../hooks/useSensitiveInput.js";
@@ -56,13 +58,17 @@ export default function DelegationInspectionPanel({ chain, active: requestedActi
       }
     } finally { current.pending = false; if (!signal.aborted) setBusy(""); }
   };
-  const inspect = () => run("inspect", async signal => {
+  const inspect = (nextAddress = address) => run("inspect", async signal => {
     setInspection(null); setRevocation(null);
-    const operation = await startDelegationInspection({ endpoint: chain.rpc, expectedNetwork: chain.chainId, address: address.trim() });
+    const operation = await startDelegationInspection({ endpoint: chain.rpc, expectedNetwork: chain.chainId, address: nextAddress.trim() });
     if (signal.aborted) return;
     setInspection(operation);
     const result = await waitForOperation(operation, { signal });
     if (!signal.aborted) setInspection(result);
+  });
+  useToolHandoff("account-delegation", active, payload => {
+    invalidate(); setAddress(payload.address);
+    if (payload.run) void inspect(payload.address);
   });
   const prepare = () => run("prepare", async signal => {
     if (!delegated) return;
@@ -77,11 +83,11 @@ export default function DelegationInspectionPanel({ chain, active: requestedActi
   });
   return <ToolLayout form={<FormPanel footer={<>
     {error && <Alert type="error" showIcon title={error} />}
-    <Button type="primary" block loading={busy === "inspect"} disabled={!!busy || session.forgetting || !address.trim()} onClick={inspect}>{zh ? "查询账户委托" : "Inspect delegation"}</Button>
+    <Button type="primary" block loading={busy === "inspect"} disabled={!!busy || session.forgetting || !address.trim()} onClick={() => inspect()}>{zh ? "查询账户委托" : "Inspect delegation"}</Button>
   </>}>
     <FormSection title={zh ? "网络" : "Network"}><ChainRpcSelector {...chain} disabled={!!busy || session.forgetting} /></FormSection>
     <FormSection title={zh ? "账户委托 / EIP-7702" : "Account delegation / EIP-7702"}>
-      <Field label={zh ? "账户地址" : "Account address"} htmlFor="delegation-account"><Input id="delegation-account" className="font-mono" value={address} placeholder="0x…" maxLength={42} onChange={event => { invalidate(); setAddress(event.target.value); }} onPressEnter={event => { if (!event.nativeEvent?.isComposing) void inspect(); }} /></Field>
+      <Field label={zh ? "账户地址" : "Account address"} htmlFor="delegation-account"><AddressInput chainId={chain.chainId} id="delegation-account" className="font-mono" value={address} placeholder="0x…" maxLength={80} onChange={event => { invalidate(); setAddress(event.target.value); }} onPressEnter={event => { if (!event.nativeEvent?.isComposing) void inspect(); }} /></Field>
       <Hint>{zh ? "读取固定区块的账户代码，区分空代码、7702 委托与其他合约代码。" : "Reads account code at a fixed block and distinguishes empty code, 7702 delegation, and other contract code."}</Hint>
     </FormSection>
     {delegated && <FormSection title={zh ? "撤销委托" : "Revoke delegation"}>
