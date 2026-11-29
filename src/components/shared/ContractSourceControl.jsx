@@ -30,7 +30,7 @@ function abiText(value) { return typeof value === "string" ? value : JSON.string
 
 // Directory entries are candidates. Only a user selection adopts an ABI; every
 // new file attempt first invalidates the previous call and write confirmation.
-export default function ContractSourceControl({ active: requestedActive, disabled, presets, value, onApply }) {
+export default function ContractSourceControl({ active: requestedActive, disabled, presets, value, onApply, resetToken }) {
   const active = useToolActive(requestedActive);
   const { locale } = useI18n();
   const text = TEXT[locale] || TEXT.en;
@@ -52,6 +52,11 @@ export default function ContractSourceControl({ active: requestedActive, disable
     setBusy("");
     return () => { view.live = false; view.sequence++; };
   }, [active]);
+  useEffect(() => {
+    if (resetToken == null) return;
+    if (current.current) { current.current.sequence++; current.current.pending = false; }
+    setBusy(""); setError(""); setSelectedPath(""); setSourceMode("directory");
+  }, [resetToken]);
 
   function invalidate() {
     if (current.current) { current.current.sequence++; current.current.pending = false; }
@@ -113,7 +118,7 @@ export default function ContractSourceControl({ active: requestedActive, disable
     {directory && <>
       <Field label={text.contract}>
         <Select aria-label={text.contract} className="w-full" showSearch={{ optionFilterProp: "searchText" }}
-          value={sourceMode === "directory" ? selectedPath || undefined : undefined} placeholder={text.chooseContract} loading={busy === "directory"} disabled={ioDisabled || !directory.entries.length}
+          value={sourceMode === "directory" && value.directorySelection ? selectedPath || undefined : undefined} placeholder={text.chooseContract} loading={busy === "directory"} disabled={ioDisabled || !directory.entries.length}
           options={directory.entries.map((entry) => ({ value: entry.relative_path, label: `${entry.contract_name} · ${entry.relative_path}`, searchText: `${entry.contract_name} ${entry.source_name || ""} ${entry.relative_path}` }))}
           onChange={selectAbi} />
       </Field>

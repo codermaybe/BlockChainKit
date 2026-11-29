@@ -1,6 +1,8 @@
 import { Alert, Button } from "antd";
 import { useI18n } from "../../lib/i18n.jsx";
 import { useToolNavigation } from "../../state/ToolNavigationContext.jsx";
+import { useToolActive } from "../../state/ToolLifecycleContext.jsx";
+import { transactionDebugHandoff } from "./transactionDebugHandoff.js";
 import { formatNativeUnits } from "../../native/client.js";
 import ReceiptLogsPanel from "./ReceiptLogsPanel.jsx";
 import { OperationLink } from "../../state/TaskCenterContext.jsx";
@@ -11,7 +13,8 @@ const TEXT = {
   en: { hash: "Transaction hash", not_found: "Not found", pending: "Pending", mined: "Mined", from: "From", to: "To", creation: "Contract creation", value: "Value (Wei)", block: "Block", execution: "Execution", success: "Succeeded", failed: "Failed", noReceipt: "No receipt yet", unknown: "Receipt has no execution status", absent: "The current node did not return this transaction", gas: "Gas limit", gasUsed: "Gas used", gasPrice: "Effective gas price (Wei)", details: "Transaction details", contract: "Created contract", unavailable: "Transaction result unavailable" },
 };
 
-export default function TransactionInspectionPanel({ operation, symbol }) {
+export default function TransactionInspectionPanel({ operation, symbol, active: requestedActive = true }) {
+  const active = useToolActive(requestedActive);
   const { locale } = useI18n();
   const { navigate } = useToolNavigation();
   const text = TEXT[locale] || TEXT.en;
@@ -23,6 +26,8 @@ export default function TransactionInspectionPanel({ operation, symbol }) {
   if (operation.error || !result) return <Alert type="error" showIcon title={operation.error?.message || text.unavailable} />;
   const tx = result.transaction;
   const receipt = result.receipt;
+  const debugDraft = { kind: "transaction-debug", hash: result.hash, address: tx?.to || "", endpoint: operation.plan_snapshot?.endpoint, expectedNetwork: operation.observed_chain_id || operation.plan_snapshot?.expected_network };
+  const canDebug = active && !!navigate && operation.state === "succeeded" && !operation.error && !!transactionDebugHandoff(debugDraft);
   const quantity = (raw, decimals) => raw == null ? "—" : formatNativeUnits(raw, decimals);
   const totalFee = receipt?.gas_used != null && receipt?.effective_gas_price != null
     ? (BigInt(receipt.gas_used) * BigInt(receipt.effective_gas_price)).toString() : null;
@@ -58,7 +63,10 @@ export default function TransactionInspectionPanel({ operation, symbol }) {
         { key: "selector", label: "4-byte Selector", children: !tx.to ? (locale === "zh" ? "创建合约字节码，无函数 selector" : "Creation bytecode; no function selector") : tx.input.length >= 10 ? <Mono copyable>{tx.input.slice(0, 10)}</Mono> : (locale === "zh" ? "不足 4 bytes" : "Fewer than 4 bytes") },
         { key: "input", label: `Input / Calldata · ${Math.max(0, (tx.input.length - 2) / 2)} bytes`, wide: true, children: <div className="max-h-48 overflow-auto"><Mono copyable>{tx.input}</Mono></div> },
       ]} />
-      {navigate && <Button size="small" disabled={tx.input === "0x" || !tx.to} onClick={() => navigate("abi", { kind: "abi-decode", data: tx.input })}>{locale === "zh" ? "送入 ABI 解码" : "Open in ABI decoder"}</Button>}
+      {navigate && <div className="flex flex-wrap gap-2">
+        <Button size="small" disabled={!active || tx.input === "0x" || !tx.to} onClick={() => navigate("abi", { kind: "abi-decode", data: tx.input })}>{locale === "zh" ? "送入 ABI 解码" : "Open in ABI decoder"}</Button>
+        <Button size="small" disabled={!canDebug} onClick={() => navigate("contract", debugDraft)}>{locale === "zh" ? "选择 ABI 分析交易" : "Analyze transaction with ABI"}</Button>
+      </div>}
     </div>}
     {receipt && <TechDetails summary={`Receipt Logs${Array.isArray(receipt.logs) ? ` (${receipt.logs.length})` : ""}`}>{() => <ReceiptLogsPanel receipt={receipt} />}</TechDetails>}
     <TechDetails summary={text.details}>{() => <pre className="m-0 max-h-80 overflow-auto whitespace-pre-wrap break-all text-xs">{JSON.stringify(result, null, 2)}</pre>}</TechDetails>

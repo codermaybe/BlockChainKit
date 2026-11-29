@@ -14,6 +14,7 @@ import SessionIdentityControl from "./SessionIdentityControl.jsx";
 import ContractSourceControl from "./ContractSourceControl.jsx";
 import ContractDebugResult from "./ContractDebugResult.jsx";
 import { useContractDebug } from "./useContractDebug.js";
+import { transactionDebugHandoff } from "./transactionDebugHandoff.js";
 import { useContractWorkbench } from "./useContractWorkbench.js";
 import ContractSimulationResult from "./ContractSimulationResult.jsx";
 import { prepareEvmWrite, startAccountInspection, waitForOperation } from "../../native/client.js";
@@ -123,9 +124,19 @@ function stringifyResult(value) {
 export default function ContractInteractPanel({ presets = CONTRACT_PRESETS, active: requestedActive = true }) {
   const active = useToolActive(requestedActive);
   const { locale } = useI18n();
-  const { navigate } = useToolNavigation();
+  const { navigate, request } = useToolNavigation();
   const text = TEXT[locale] || TEXT.zh;
-  const chain = useChainRpc();
+  const defaultChain = useChainRpc();
+  const [importedConnection, setImportedConnection] = useState(null);
+  const [handoffError, setHandoffError] = useState("");
+  const [abiResetToken, setAbiResetToken] = useState(null);
+  const appliedHandoff = useRef(null);
+  const chain = importedConnection ? {
+    ...defaultChain, ...importedConnection,
+    chainOptions: [{ value: importedConnection.chainKey, label: `${importedConnection.name} (chainId: ${importedConnection.chainId})` }, ...(defaultChain.chainOptions || []).filter(option => option.value !== importedConnection.chainKey)],
+    onChangeChain: key => { setImportedConnection(null); defaultChain.onChangeChain(key); },
+    onChangeRpc: rpc => setImportedConnection(previous => ({ ...previous, rpc })),
+  } : defaultChain;
   const [mode, setMode] = useState("call");
   const privateKey = useSensitiveInput("", active && mode === "call");
   const clearPrivateKey = privateKey.clear;
@@ -193,6 +204,22 @@ export default function ContractInteractPanel({ presets = CONTRACT_PRESETS, acti
     setResult(null); setReadOperation(null); readContext.current = null;
     setWriteOperation(null); setWriteContext(""); setCallError(""); clearPrivateKey();
   };
+
+  useEffect(() => {
+    if (!active || request?.payload?.kind !== "transaction-debug" || appliedHandoff.current === request.token) return;
+    appliedHandoff.current = request.token;
+    setAbiResetToken(request.token);
+    const next = transactionDebugHandoff(request.payload);
+    view.current?.abort(); pending.current = false; setLoading(false);
+    clearPrivateKey(); setWriteOperation(null); setWriteContext("");
+    setResult(null); setReadOperation(null); readContext.current = null; setCallError("");
+    workbench.clear();
+    // A new transaction never inherits the ABI chosen for another recipient.
+    setAbiDocument({ abi: "", source: null, label: "" }); setSelectedSignature(""); setParams([]);
+    debug.importHash(next?.hash || ""); setContractAddress(next?.address || ""); setMode("debug");
+    setImportedConnection(next?.connection || null);
+    setHandoffError(next ? "" : (locale === "zh" ? "交易跳转缺少有效的网络、RPC、目标地址或哈希，请重新查询交易。" : "The transaction handoff has an invalid network, RPC, recipient, or hash. Inspect the transaction again."));
+  }, [active, request, locale, clearPrivateKey, debug, workbench]);
 
   const forget = async () => {
     if (!active || view.current?.signal.aborted || pending.current || forgetting) return;
@@ -290,6 +317,7 @@ export default function ContractInteractPanel({ presets = CONTRACT_PRESETS, acti
         options={[{ value: "call", label: text.callMode }, { value: "debug", label: text.debugMode }]} onChange={changeMode} />}
       form={<FormPanel footer={<>
         {mode === "debug" ? <>
+          {handoffError && <Alert type="error" showIcon title={handoffError} />}
           {!abiDocument.directorySelection && <p className="m-0 text-xs text-muted-foreground">{text.directoryRequired}</p>}
           {debug.error && <Alert type="error" showIcon title={debug.error} />}
           <Button type="primary" block loading={debug.busy} disabled={debug.busy || !abiDocument.directorySelection || !contractAddress.trim() || !debug.hash.trim()} onClick={() => debug.run()}>{text.analyze}</Button>
@@ -307,12 +335,13 @@ export default function ContractInteractPanel({ presets = CONTRACT_PRESETS, acti
       </>}>
         <FormSection title={text.network}>
           <ChainRpcSelector {...chain} disabled={formBusy} />
+          {importedConnection && <Hint>{locale === "zh" ? "已带入交易的查询网络与 RPC，仅用于当前草稿；选择 ABI 后点击分析交易。" : "The transaction's network and RPC are loaded for this draft only. Select an ABI, then analyze the transaction."}</Hint>}
         </FormSection>
         <FormSection title={text.contract}>
           <Field label={text.contractAddress}>
             <Input aria-label={text.contractAddress} value={contractAddress} onChange={(event) => { view.current?.abort(); debug.invalidate(); setContractAddress(event.target.value); }} placeholder="0x..." disabled={formBusy} className="font-mono" />
           </Field>
-          <ContractSourceControl active={active} disabled={formBusy} presets={presets} value={abiDocument} onApply={adoptAbi} />
+          <ContractSourceControl active={active} disabled={formBusy} presets={presets} value={abiDocument} onApply={adoptAbi} resetToken={abiResetToken} />
           {navigate && <Button size="small" disabled={!contractAddress.trim() || formBusy} onClick={() => navigate("chain-data", { kind: "account-storage", address: contractAddress })}>{locale === "zh" ? "查询代理槽位 / Code" : "Inspect proxy slots / Code"}</Button>}
           {abiError && <Alert type="error" showIcon title={abiError} />}
         </FormSection>

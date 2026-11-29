@@ -97,3 +97,21 @@ it("shows exact native units, gas fees, calldata, and hands off data without exe
   fireEvent.click(screen.getByRole("button", { name: "送入 ABI 解码" }));
   expect(navigate).toHaveBeenCalledExactlyOnceWith("abi", { kind: "abi-decode", data: operation.result.transaction_inspection.transaction.input });
 });
+
+it("hands off the inspected recipient and recorded connection to ABI transaction analysis", () => {
+  const navigate = vi.fn();
+  const operation = { ...base, observed_chain_id: "0x38", plan_snapshot: { endpoint: "https://bsc.example/__bk_session_credential__", expected_network: "0x38" }, result: { transaction_inspection: { ...base.result.transaction_inspection, transaction: { ...base.result.transaction_inspection.transaction, input: "0x12345678" } } } };
+  const view = render(<I18nProvider><ToolNavigationContext.Provider value={{ navigate }}><TransactionInspectionPanel operation={operation} /></ToolNavigationContext.Provider></I18nProvider>);
+  fireEvent.click(screen.getByRole("button", { name: "选择 ABI 分析交易" }));
+  expect(navigate).toHaveBeenCalledExactlyOnceWith("contract", { kind: "transaction-debug", hash: HASH, address: operation.result.transaction_inspection.transaction.to, endpoint: operation.plan_snapshot.endpoint, expectedNetwork: "0x38" });
+  view.rerender(<I18nProvider><ToolNavigationContext.Provider value={{ navigate }}><TransactionInspectionPanel operation={operation} active={false} /></ToolNavigationContext.Provider></I18nProvider>);
+  expect(screen.getByRole("button", { name: "选择 ABI 分析交易" })).toBeDisabled();
+});
+
+it.each([null, undefined])("does not hand a contract creation or missing connection to an unrelated ABI (%s)", (recipient) => {
+  const navigate = vi.fn();
+  const operation = { ...base, result: { transaction_inspection: { ...base.result.transaction_inspection, transaction: { ...base.result.transaction_inspection.transaction, to: recipient, input: "0x12345678" } } } };
+  render(<I18nProvider><ToolNavigationContext.Provider value={{ navigate }}><TransactionInspectionPanel operation={operation} /></ToolNavigationContext.Provider></I18nProvider>);
+  expect(screen.getByRole("button", { name: "选择 ABI 分析交易" })).toBeDisabled();
+  expect(navigate).not.toHaveBeenCalled();
+});

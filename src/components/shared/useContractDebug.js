@@ -36,6 +36,7 @@ export function useContractDebug({ active, chain, address, document }) {
     setBusy(false); setError("");
   }
   function editHash(value) { invalidate(); setHash(value); }
+  function importHash(value) { invalidate(); setSnapshot(null); setHash(value); }
   async function run(trace = false) {
     const view = current.current;
     if (!active || !view || view.controller.signal.aborted || view.pending || !selection || !address.trim() || !hash.trim()) return;
@@ -58,5 +59,5 @@ export function useContractDebug({ active, chain, address, document }) {
       if (!signal.aborted) setBusy(false);
     }
   }
-  return { hash, editHash, operation: snapshot?.operation, matches, busy, error, run, invalidate };
+  return { hash, editHash, importHash, operation: snapshot?.operation, matches, busy, error, run, invalidate };
 }

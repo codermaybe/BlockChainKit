@@ -6,8 +6,10 @@ import { describeEvmAbi, getOperation, prepareEvmWrite, startAccountInspection, 
 import { prepareContractSimulation, encodeContractCalldata, decodeContractOutput, decodeContractRevert } from "../../native/contractWorkbench.js";
 import { startTransactionDebug } from "../../native/transactionDebug.js";
 import { useContractDebug } from "./useContractDebug.js";
+import { ToolNavigationContext } from "../../state/ToolNavigationContext.jsx";
 
-vi.mock("../../hooks/useChainRpc.js", () => ({ useChainRpc: () => ({ chainKey: "eth", chainId: 1, rpc: "http://localhost:8545" }) }));
+const settings = vi.hoisted(() => ({ onChangeChain: vi.fn(), onChangeRpc: vi.fn() }));
+vi.mock("../../hooks/useChainRpc.js", () => ({ useChainRpc: () => ({ chainKey: "eth", chainId: 1, rpc: "http://localhost:8545", ...settings }) }));
 vi.mock("../../lib/i18n.jsx", () => ({ useI18n: () => ({ locale: "en" }) }));
 vi.mock("../../hooks/useSessionIdentity.js", () => ({ useSessionIdentity: () => ({ forgetting: false, getIdentity: async () => ({ reference: "session" }) }) }));
 vi.mock("../../native/client.js", () => ({
@@ -402,4 +404,66 @@ it("restores an existing debug task after hiding without starting another analys
   expect(screen.getByText("read(uint256)", { exact: true })).toBeInTheDocument();
   expect(getOperation).toHaveBeenCalledExactlyOnceWith(30);
   expect(startTransactionDebug).toHaveBeenCalledTimes(1);
+});
+
+it("imports a transaction into a local network draft and waits for ABI selection and explicit analysis", async () => {
+  const request = { token: "tx-1", payload: { kind: "transaction-debug", hash: HASH, address: ADDRESS, endpoint: "https://bsc.example/__bk_session_credential__", expectedNetwork: "0x38" } };
+  startTransactionDebug.mockResolvedValueOnce({ id: 30, state: "running" }); waitForOperation.mockResolvedValueOnce(debugOperation());
+  const view = render(<ToolNavigationContext.Provider value={{ request }}><ContractInteractPanel presets={PRESETS} /></ToolNavigationContext.Provider>);
+  expect(screen.getByLabelText("Contract mode")).toHaveValue("debug");
+  expect(screen.getByLabelText("Transaction hash")).toHaveValue(HASH);
+  expect(screen.getByLabelText("Contract Address")).toHaveValue(ADDRESS);
+  expect(screen.getByRole("button", { name: "Analyze transaction" })).toBeDisabled();
+  expect(startTransactionDebug).not.toHaveBeenCalled(); expect(readDirectoryAbi).not.toHaveBeenCalled();
+  await scan(); await select("Contract ABI", entries[0].relative_path); await click("Analyze transaction");
+  expect(startTransactionDebug).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ endpoint: "https://bsc.example/{credential}", expectedNetwork: "56", hash: HASH, focusAddress: ADDRESS, trace: false }));
+  expect(settings.onChangeChain).not.toHaveBeenCalled(); expect(settings.onChangeRpc).not.toHaveBeenCalled();
+  expect(prepareEvmWrite).not.toHaveBeenCalled();
+  await type("Transaction hash", `0x${"cd".repeat(32)}`);
+  view.rerender(<ToolNavigationContext.Provider value={{ request: { ...request } }}><ContractInteractPanel presets={PRESETS} /></ToolNavigationContext.Provider>);
+  expect(screen.getByLabelText("Transaction hash")).toHaveValue(`0x${"cd".repeat(32)}`);
+});
+
+it("discards the old ABI, write confirmation, and debug result on each new handoff", async () => {
+  const request = { token: "tx-2", payload: { kind: "transaction-debug", hash: HASH, address: `0x${"34".repeat(20)}`, endpoint: "http://localhost:9545", expectedNetwork: "9007199254740993" } };
+  const view = render(<ToolNavigationContext.Provider value={{ request: null }}><ContractInteractPanel presets={PRESETS} /></ToolNavigationContext.Provider>);
+  await adopt(); await prepareCurrent();
+  view.rerender(<ToolNavigationContext.Provider value={{ request }}><ContractInteractPanel presets={PRESETS} /></ToolNavigationContext.Provider>);
+  expect(screen.queryByText("Write #20")).toBeNull();
+  expect(screen.getByLabelText("Contract Address")).toHaveValue(request.payload.address);
+  expect(screen.getByLabelText("Contract ABI")).toHaveValue("");
+  expect(screen.getByRole("button", { name: "Analyze transaction" })).toBeDisabled();
+  await select("Contract ABI", entries[0].relative_path);
+  startTransactionDebug.mockResolvedValueOnce({ id: 30, state: "running" }); waitForOperation.mockResolvedValueOnce(debugOperation());
+  await click("Analyze transaction");
+  expect(startTransactionDebug).toHaveBeenCalledWith(expect.objectContaining({ expectedNetwork: "9007199254740993", focusAddress: request.payload.address }));
+  view.rerender(<ToolNavigationContext.Provider value={{ request: { ...request, token: "tx-3" } }}><ContractInteractPanel presets={PRESETS} /></ToolNavigationContext.Provider>);
+  expect(screen.queryByRole("button", { name: "View task #30" })).toBeNull();
+  expect(screen.getByLabelText("Contract ABI")).toHaveValue("");
+  expect(screen.getByRole("button", { name: "Analyze transaction" })).toBeDisabled();
+});
+
+it("does not apply a handoff until visible and rejects a creation transaction without a recipient", async () => {
+  const request = { token: "invalid", payload: { kind: "transaction-debug", hash: HASH, address: "", endpoint: "http://localhost:8545", expectedNetwork: "1" } };
+  const view = render(<ToolNavigationContext.Provider value={{ request }}><ContractInteractPanel presets={PRESETS} active={false} /></ToolNavigationContext.Provider>);
+  expect(screen.getByLabelText("Contract mode")).toHaveValue("call");
+  view.rerender(<ToolNavigationContext.Provider value={{ request }}><ContractInteractPanel presets={PRESETS} /></ToolNavigationContext.Provider>);
+  expect(screen.getByRole("alert")).toHaveTextContent("invalid network, RPC, recipient, or hash");
+  expect(screen.getByLabelText("Transaction hash")).toHaveValue("");
+  expect(screen.getByRole("button", { name: "Analyze transaction" })).toBeDisabled();
+  expect(startTransactionDebug).not.toHaveBeenCalled(); expect(settings.onChangeChain).not.toHaveBeenCalled();
+});
+
+it("rejects an ABI read started before the handoff until the user explicitly selects again", async () => {
+  const pendingAbi = deferred(); readDirectoryAbi.mockReturnValueOnce(pendingAbi.promise);
+  const view = render(<ToolNavigationContext.Provider value={{ request: null }}><ContractInteractPanel presets={PRESETS} /></ToolNavigationContext.Provider>);
+  await scan(); await select("Contract ABI", entries[0].relative_path);
+  const request = { token: "new-recipient", payload: { kind: "transaction-debug", hash: HASH, address: ADDRESS, endpoint: "http://localhost:8545", expectedNetwork: "1" } };
+  view.rerender(<ToolNavigationContext.Provider value={{ request }}><ContractInteractPanel presets={PRESETS} /></ToolNavigationContext.Provider>);
+  await act(async () => pendingAbi.resolve(document()));
+  expect(screen.getByLabelText("Contract ABI")).toHaveValue("");
+  expect(screen.getByRole("button", { name: "Analyze transaction" })).toBeDisabled();
+  await select("Contract ABI", entries[0].relative_path);
+  expect(screen.getByRole("button", { name: "Analyze transaction" })).not.toBeDisabled();
+  expect(startTransactionDebug).not.toHaveBeenCalled();
 });

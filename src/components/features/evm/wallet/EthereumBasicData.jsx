@@ -99,7 +99,7 @@ export default function EthereumBasicData({ active: requestedActive = true }) {
   const options = ["network", "transaction", "pending", "delegation", "storage"].map(value => ({ value, label: text[value] || (value === "delegation" ? (locale === "zh" ? "账户委托 / 7702" : "Delegation / 7702") : "Code / Storage") }));
   return <div className="tool-workspace">
     <div className="shrink-0 overflow-x-auto"><Segmented aria-label={text.mode} value={mode} options={options} onChange={value => { invalidate(); setMode(value); setVisited(current => current.includes(value) ? current : [...current, value]); }} /></div>
-    <div hidden={extraMode} className="tool-page !h-auto min-h-0 flex-1 !p-0"><ToolActivityProvider active={active && !extraMode}><ToolLayout
+    <div hidden={extraMode} className="min-h-0 flex-1"><ToolActivityProvider active={active && !extraMode}><ToolLayout
     form={<FormPanel footer={<>
       {error && !(mode === "transaction" && transaction?.error) && <Alert type="error" showIcon title={error} />}
       <Button type="primary" block loading={busy} disabled={mode === "pending" && !!activeObservation} onClick={() => start()}>
@@ -130,7 +130,7 @@ export default function EthereumBasicData({ active: requestedActive = true }) {
       {mode === "pending" && observation && <PendingTransactionsPanel active={active} key={observation.operation.id} observation={observation} onChange={setObservation} onInspect={inspect} />}
     </ResultPanel>}
   /></ToolActivityProvider></div>
-    {(mode === "delegation" || visited.includes("delegation")) && <div hidden={mode !== "delegation"} className="tool-page !h-auto min-h-0 flex-1 !p-0"><ToolActivityProvider active={active && mode === "delegation"}><DelegationInspectionPanel chain={chain} /></ToolActivityProvider></div>}
-    {(mode === "storage" || visited.includes("storage")) && <div hidden={mode !== "storage"} className="tool-page !h-auto min-h-0 flex-1 !p-0"><ToolActivityProvider active={active && mode === "storage"}><AccountStoragePanel chain={chain} /></ToolActivityProvider></div>}
+    {(mode === "delegation" || visited.includes("delegation")) && <div hidden={mode !== "delegation"} className="min-h-0 flex-1"><ToolActivityProvider active={active && mode === "delegation"}><DelegationInspectionPanel chain={chain} /></ToolActivityProvider></div>}
+    {(mode === "storage" || visited.includes("storage")) && <div hidden={mode !== "storage"} className="min-h-0 flex-1"><ToolActivityProvider active={active && mode === "storage"}><AccountStoragePanel chain={chain} /></ToolActivityProvider></div>}
   </div>;
 }
