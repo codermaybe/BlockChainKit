@@ -43,3 +43,15 @@ pub(crate) async fn read_abi_file(
         .await
         .map_err(structured_to_dto)
 }
+
+#[tauri::command]
+pub(crate) async fn read_directory_deployment(
+    state: tauri::State<'_, AppState>,
+    request: engine::domain::abi_directory::ReadDirectoryDeploymentRequest,
+) -> Result<engine::domain::abi_directory::DirectoryDeployment, ErrorDto> {
+    state
+        .engine
+        .read_directory_deployment(request)
+        .await
+        .map_err(structured_to_dto)
+}

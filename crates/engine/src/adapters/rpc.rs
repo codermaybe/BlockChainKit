@@ -219,6 +219,13 @@ impl ChainPort for JsonRpcChain {
         Ok(ReadEvidence { value, raw })
     }
 
+    async fn call_trace(&self, params: Value) -> Result<ReadEvidence, ChainCallError> {
+        let (result, raw) = self.call("debug_traceCall", params).await?;
+        let value = result.to_string();
+        self.validate_decoded_value(&value)?;
+        Ok(ReadEvidence { value, raw })
+    }
+
     async fn read(&self, call: ReadCall) -> Result<ReadEvidence, ChainCallError> {
         match call {
             ReadCall::DiagnosticRead { query } => {

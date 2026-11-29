@@ -109,11 +109,17 @@ async fn scans_the_selected_root_and_nested_layouts_without_merging_or_selecting
     assert_eq!(result.skipped.non_abi, 1);
     assert_eq!(result.skipped.ignored, 4);
     assert!(uuid::Uuid::parse_str(&result.scan_id).is_ok());
-    assert!(
-        !serde_json::to_string(&result)
-            .unwrap()
-            .contains("balanceOf")
-    );
+    let metadata = serde_json::to_value(&result).unwrap();
+    assert!(metadata.get("abi").is_none());
+    for entry in metadata["entries"].as_array().unwrap() {
+        assert!(entry.get("abi").is_none());
+        assert!(entry.get("inputs").is_none());
+        assert!(entry.get("outputs").is_none());
+        assert_eq!(
+            entry["selectors"],
+            json!([{"selector":"0x70a08231","signature":"balanceOf(address)"}])
+        );
+    }
     let document = engine
         .read_directory_abi(selection(&result, 1))
         .await
@@ -536,7 +542,7 @@ async fn schema_thirteen_and_fourteen_reopen_without_changing_legacy_rows_or_ope
                 |row| row.get(0),
             )
             .unwrap();
-        assert_eq!(saved_version, "19");
+        assert_eq!(saved_version, "20");
         for query in [
             "SELECT index_json FROM abi_project WHERE id='legacy'",
             "SELECT snapshot_json FROM contract_target WHERE id='legacy'",

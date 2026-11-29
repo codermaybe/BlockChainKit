@@ -5,8 +5,8 @@ use crate::{
         abi_directory::AbiDocument,
         plan::Address,
         transaction_debug::{
-            DecodeError, DecodeItem, DecodedReceiptLog, RevertDiagnostic, RevertSource,
-            RevertStatus, TransactionDebug,
+            CallDebugResult, CallTraceDiagnostic, DecodeError, DecodeItem, DecodedReceiptLog,
+            FrozenTraceAbiBinding, RevertDiagnostic, RevertSource, RevertStatus, TransactionDebug,
         },
         transaction_inspection::TransactionState,
     },
@@ -26,6 +26,8 @@ pub(super) async fn run(
         focus_address,
         abi,
         trace,
+        bindings,
+        candidates,
         ..
     } = method
     else {
@@ -35,7 +37,7 @@ pub(super) async fn run(
     };
     match observe(
         chain,
-        (hash, focus_address, abi, *trace),
+        (hash, focus_address, abi, *trace, bindings, candidates),
         &observed,
         timeout,
         ctx,
@@ -55,7 +57,14 @@ pub(super) async fn run(
 
 async fn observe(
     chain: &dyn ChainPort,
-    (hash, focus, abi, trace): (&str, &Address, &AbiDocument, bool),
+    (hash, focus, abi, trace, bindings, candidates): (
+        &str,
+        &Address,
+        &AbiDocument,
+        bool,
+        &[FrozenTraceAbiBinding],
+        &[crate::domain::transaction_debug::FrozenTraceCandidateAbi],
+    ),
     observed: &IdentityObservation,
     timeout: Duration,
     ctx: &ExecContext,
@@ -164,14 +173,64 @@ async fn observe(
             .receipt
             .as_ref()
             .is_some_and(|r| r.execution_success == Some(false));
+    let call_trace =
+        if trace && inspection.state == TransactionState::Mined && inspection.receipt.is_some() {
+            let mut diagnostic = acquire_trace(
+                chain,
+                Some(hash),
+                crate::ports::chain::transaction_trace_params(hash),
+                focus,
+                abi,
+                bindings,
+                candidates,
+                timeout,
+                ctx,
+            )
+            .await?;
+            if let Some(raw) = diagnostic.raw.as_ref() {
+                let matches = inspection.transaction.as_ref().is_some_and(|tx| {
+                    raw.get("from")
+                        .and_then(Value::as_str)
+                        .is_some_and(|from| from.eq_ignore_ascii_case(&tx.from))
+                        && raw
+                            .get("to")
+                            .and_then(Value::as_str)
+                            .map(str::to_ascii_lowercase)
+                            .as_deref()
+                            == tx.to.as_deref()
+                        && raw
+                            .get("input")
+                            .and_then(Value::as_str)
+                            .is_some_and(|input| input.eq_ignore_ascii_case(&tx.input))
+                        && crate::adapters::transaction_debug::log_quantity(&raw["value"])
+                            .as_deref()
+                            == Some(tx.value.as_str())
+                        && (raw
+                            .get("error")
+                            .and_then(Value::as_str)
+                            .is_some_and(|error| !error.is_empty())
+                            == failed)
+                });
+                if !matches {
+                    diagnostic.root = None;
+                    diagnostic.error = Some(DecodeError::new(
+                        "malformed_trace",
+                        "Top call trace does not match transaction evidence",
+                    ));
+                }
+            }
+            Some(diagnostic)
+        } else {
+            None
+        };
     let error = if !failed {
         RevertDiagnostic::without_trace(RevertStatus::NotNeeded)
-    } else if !trace {
-        RevertDiagnostic::without_trace(RevertStatus::NotRequested)
+    } else if let Some(diagnostic) = &call_trace {
+        trace_revert(diagnostic, focus, &inspection, &decoder)
     } else {
-        trace_revert(chain, hash, focus, &inspection, &decoder, timeout, ctx).await?
+        RevertDiagnostic::without_trace(RevertStatus::NotRequested)
     };
-    let result = TransactionDebug {
+    let mut result = TransactionDebug {
         inspection,
         focus_address: focus.as_str().into(),
         abi_digest: abi.abi_digest.clone(),
@@ -179,12 +238,28 @@ async fn observe(
         input,
         events,
         error,
+        call_trace,
     };
-    let value = serde_json::to_string(&result).map_err(|_| {
+    let mut value = serde_json::to_string(&result).map_err(|_| {
         Box::new(WorkOutcome::EngineFailed(
             crate::domain::error::invalid_request("Cannot serialize transaction diagnosis"),
         ))
     })?;
+    if value.len() > MAX_RESULT_BYTES
+        && let Some(trace) = &mut result.call_trace
+    {
+        trace.root = None;
+        trace.raw = None;
+        trace.error = Some(DecodeError::new(
+            "trace_size_limit",
+            "Call tree projection exceeds the result budget; raw trace is retained in operation evidence",
+        ));
+        value = serde_json::to_string(&result).map_err(|_| {
+            Box::new(WorkOutcome::EngineFailed(
+                crate::domain::error::invalid_request("Cannot serialize bounded diagnosis"),
+            ))
+        })?;
+    }
     if value.len() > MAX_RESULT_BYTES {
         return Err(read_steps::failed(
             observed,
@@ -201,83 +276,36 @@ async fn observe(
     Ok((value, raw_size, artifact))
 }
 
-async fn trace_revert(
-    chain: &dyn ChainPort,
-    hash: &str,
+fn trace_revert(
+    diagnostic: &CallTraceDiagnostic,
     focus: &Address,
     inspection: &crate::domain::transaction_inspection::TransactionInspection,
     decoder: &DebugAbi,
-    timeout: Duration,
-    ctx: &ExecContext,
-) -> Result<RevertDiagnostic, Box<WorkOutcome>> {
-    let method = "debug_traceTransaction";
-    let receipt = ctx.inner.store.append_entries(ctx.op, vec![NewEntry::new(now_ms(), TraceKind::RpcRequest, json!({"method":method,"params":crate::ports::chain::transaction_trace_params(hash),"endpoint":ctx.endpoint_display,"stage":"transaction_trace"}))]).await.map_err(|e| Box::new(WorkOutcome::EngineFailed(storage_error(e))))?;
-    ctx.publish(receipt.last_seq, receipt.record.state);
-    let evidence = tokio::time::timeout(
-        timeout.min(Duration::from_secs(5)),
-        chain.transaction_trace(hash),
-    )
-    .await
-    .unwrap_or_else(|_| {
-        Err(ChainCallError::Timeout {
-            after_ms: timeout.min(Duration::from_secs(5)).as_millis() as u64,
-        })
-    });
-    let evidence = match evidence {
-        Ok(evidence) => {
-            if let Err(error) = chain.validate_decoded_value(&evidence.value) {
-                return trace_failure(error, ctx).await;
-            }
-            read_steps::record_response(ctx, method, &evidence).await?;
-            evidence
+) -> RevertDiagnostic {
+    if let Some(error) = &diagnostic.error {
+        let mut result = trace_error(&error.kind, &error.message);
+        if diagnostic.raw.is_none() {
+            result.status = RevertStatus::Unavailable;
+            result.source = RevertSource::Unavailable;
         }
-        Err(error) => return trace_failure(error, ctx).await,
-    };
-    let value: Value = match serde_json::from_str(&evidence.value) {
-        Ok(value) => value,
-        Err(_) => return Ok(trace_error("malformed_trace", "Trace result is not JSON")),
-    };
-    let Some(tx) = inspection.transaction.as_ref() else {
-        return Ok(trace_error(
-            "malformed_trace",
-            "Failed receipt has no transaction",
-        ));
-    };
-    if !value.is_object()
-        || value
-            .get("from")
-            .and_then(Value::as_str)
-            .map(str::to_ascii_lowercase)
-            .as_deref()
-            != Some(tx.from.as_str())
-        || value
-            .get("to")
-            .and_then(Value::as_str)
-            .map(str::to_ascii_lowercase)
-            .as_deref()
-            != tx.to.as_deref()
-        || value
-            .get("input")
-            .and_then(Value::as_str)
-            .is_none_or(|input| !input.eq_ignore_ascii_case(&tx.input))
-        || value
-            .get("error")
-            .and_then(Value::as_str)
-            .is_none_or(str::is_empty)
-    {
-        return Ok(trace_error(
-            "malformed_trace",
-            "Top call trace does not match the failed transaction",
-        ));
+        return result;
     }
-    if tx.to.as_deref() != Some(focus.as_str()) {
-        return Ok(trace_error(
+    if inspection
+        .transaction
+        .as_ref()
+        .and_then(|tx| tx.to.as_deref())
+        != Some(focus.as_str())
+    {
+        return trace_error(
             "address_mismatch",
             "Top call destination differs from the focus contract",
-        ));
+        );
     }
+    let Some(value) = diagnostic.raw.as_ref() else {
+        return trace_error("trace_unavailable", "Trace is unavailable");
+    };
     let Some(raw) = value.get("output").and_then(Value::as_str) else {
-        return Ok(RevertDiagnostic {
+        return RevertDiagnostic {
             status: RevertStatus::Unavailable,
             source: RevertSource::TransactionTrace,
             raw: None,
@@ -286,10 +314,10 @@ async fn trace_revert(
                 "no_revert_data",
                 "Trace contains no revert bytes",
             )),
-        });
+        };
     };
     if raw == "0x" {
-        return Ok(RevertDiagnostic {
+        return RevertDiagnostic {
             status: RevertStatus::Unavailable,
             source: RevertSource::TransactionTrace,
             raw: Some(raw.into()),
@@ -298,20 +326,20 @@ async fn trace_revert(
                 "no_revert_data",
                 "Execution failed without revert bytes",
             )),
-        });
+        };
     }
     let decode = decoder.revert(raw);
     let (status, error) = match &decode {
         DecodeItem::Decoded { .. } => (RevertStatus::Decoded, None),
         DecodeItem::Error { error, .. } => (RevertStatus::Error, Some(error.clone())),
     };
-    Ok(RevertDiagnostic {
+    RevertDiagnostic {
         status,
         source: RevertSource::TransactionTrace,
         raw: Some(raw.into()),
         decode: Some(decode),
         error,
-    })
+    }
 }
 
 fn trace_error(kind: &str, message: &str) -> RevertDiagnostic {
@@ -370,4 +398,201 @@ async fn trace_failure(
             "Trace is unavailable; consult the operation evidence",
         )),
     })
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn acquire_trace(
+    chain: &dyn ChainPort,
+    hash: Option<&str>,
+    params: Value,
+    focus: &Address,
+    abi: &AbiDocument,
+    bindings: &[FrozenTraceAbiBinding],
+    candidates: &[crate::domain::transaction_debug::FrozenTraceCandidateAbi],
+    timeout: Duration,
+    ctx: &ExecContext,
+) -> Result<CallTraceDiagnostic, Box<WorkOutcome>> {
+    let method = if hash.is_some() {
+        "debug_traceTransaction"
+    } else {
+        "debug_traceCall"
+    };
+    let receipt=ctx.inner.store.append_entries(ctx.op,vec![NewEntry::new(now_ms(),TraceKind::RpcRequest,json!({"method":method,"params":params,"endpoint":ctx.endpoint_display,"stage":"call_trace"}))]).await.map_err(|e|Box::new(WorkOutcome::EngineFailed(storage_error(e))))?;
+    ctx.publish(receipt.last_seq, receipt.record.state);
+    let bounded = timeout.min(Duration::from_secs(5));
+    let evidence = tokio::time::timeout(bounded, async {
+        match hash {
+            Some(hash) => chain.transaction_trace(hash).await,
+            None => chain.call_trace(params).await,
+        }
+    })
+    .await
+    .unwrap_or({
+        Err(ChainCallError::Timeout {
+            after_ms: bounded.as_millis() as u64,
+        })
+    });
+    let evidence = match evidence {
+        Ok(evidence) => match chain.validate_decoded_value(&evidence.value) {
+            Ok(()) => evidence,
+            Err(error) => {
+                let diagnostic = trace_failure(error, ctx).await?;
+                return Ok(CallTraceDiagnostic {
+                    source: method.into(),
+                    root: None,
+                    frame_count: 0,
+                    error: diagnostic.error,
+                    raw: None,
+                });
+            }
+        },
+        Err(error) => {
+            let diagnostic = trace_failure(error, ctx).await?;
+            return Ok(CallTraceDiagnostic {
+                source: method.into(),
+                root: None,
+                frame_count: 0,
+                error: diagnostic.error,
+                raw: None,
+            });
+        }
+    };
+    read_steps::record_response(ctx, method, &evidence).await?;
+    let raw = match serde_json::from_str::<Value>(&evidence.value) {
+        Ok(raw) => raw,
+        Err(_) => {
+            return Ok(CallTraceDiagnostic {
+                source: method.into(),
+                root: None,
+                frame_count: 0,
+                error: Some(DecodeError::new(
+                    "malformed_trace",
+                    "Trace result is not JSON",
+                )),
+                raw: None,
+            });
+        }
+    };
+    Ok(crate::adapters::transaction_debug::call_tree::project(
+        raw, method, focus, abi, bindings, candidates,
+    ))
+}
+
+pub(super) async fn run_call(
+    chain: &dyn ChainPort,
+    method: &InspectionMethod,
+    observed: IdentityObservation,
+    timeout: Duration,
+    ctx: &ExecContext,
+) -> WorkOutcome {
+    let InspectionMethod::CallDebug {
+        focus_address,
+        abi,
+        params,
+        bindings,
+        candidates,
+        ..
+    } = method
+    else {
+        return WorkOutcome::EngineFailed(crate::domain::error::invalid_request(
+            "Call-debug method is required",
+        ));
+    };
+    let mut diagnostic = match acquire_trace(
+        chain,
+        None,
+        params.clone(),
+        focus_address,
+        abi,
+        bindings,
+        candidates,
+        timeout,
+        ctx,
+    )
+    .await
+    {
+        Ok(value) => value,
+        Err(outcome) => return *outcome,
+    };
+    if let Some(raw) = diagnostic.raw.as_ref() {
+        let call = &params[0];
+        let matches = raw
+            .get("to")
+            .and_then(Value::as_str)
+            .is_some_and(|to| to.eq_ignore_ascii_case(focus_address.as_str()))
+            && raw
+                .get("input")
+                .and_then(Value::as_str)
+                .is_some_and(|data| {
+                    Some(data.to_ascii_lowercase())
+                        == call["data"].as_str().map(str::to_ascii_lowercase)
+                })
+            && call.get("from").and_then(Value::as_str).is_none_or(|from| {
+                raw.get("from")
+                    .and_then(Value::as_str)
+                    .is_some_and(|actual| actual.eq_ignore_ascii_case(from))
+            });
+        let matches = matches
+            && crate::adapters::transaction_debug::log_quantity(&raw["value"])
+                == crate::adapters::transaction_debug::log_quantity(&call["value"]);
+        if !matches {
+            diagnostic.root = None;
+            diagnostic.error = Some(DecodeError::new(
+                "malformed_trace",
+                "Top call trace does not match the frozen simulation",
+            ));
+        }
+    }
+    let mut result = CallDebugResult {
+        focus_address: focus_address.as_str().into(),
+        abi_digest: abi.abi_digest.clone(),
+        abi_source: abi.source.clone(),
+        params: params.clone(),
+        call_trace: diagnostic,
+    };
+    let mut value = match serde_json::to_string(&result) {
+        Ok(value) => value,
+        Err(_) => {
+            return WorkOutcome::EngineFailed(crate::domain::error::invalid_request(
+                "Cannot serialize call trace",
+            ));
+        }
+    };
+    if value.len() > MAX_RESULT_BYTES {
+        result.call_trace.root = None;
+        result.call_trace.raw = None;
+        result.call_trace.error = Some(DecodeError::new(
+            "trace_size_limit",
+            "Call tree projection exceeds the result budget; raw trace is retained in operation evidence",
+        ));
+        value = match serde_json::to_string(&result) {
+            Ok(value) => value,
+            Err(_) => {
+                return WorkOutcome::EngineFailed(crate::domain::error::invalid_request(
+                    "Cannot serialize bounded call trace",
+                ));
+            }
+        };
+    }
+    if value.len() > MAX_RESULT_BYTES {
+        return *read_steps::failed(
+            &observed,
+            "call_trace",
+            ChainCallError::TooLarge {
+                size: value.len() as u64,
+                limit: MAX_RESULT_BYTES as u64,
+            },
+        );
+    }
+    if let Err(error) = chain.validate_decoded_value(&value) {
+        return *read_steps::failed(&observed, "call_trace", error);
+    }
+    let raw_size = value.len() as u64;
+    WorkOutcome::ProjectedDone {
+        observed,
+        kind: ReadKind::CallDebug,
+        value,
+        raw_size,
+        artifact: None,
+    }
 }

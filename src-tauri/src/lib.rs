@@ -5,6 +5,7 @@
 #![forbid(unsafe_code)]
 
 mod abi_directory;
+mod address_book;
 mod chain_inspector;
 mod contract_workbench;
 mod rpc_console;
@@ -107,6 +108,18 @@ pub fn run() -> tauri::Result<()> {
         })
         .invoke_handler(tauri::generate_handler![
             handshake,
+            address_book::address_labels,
+            address_book::save_address_label,
+            address_book::delete_address_label,
+            scratchpad::calculate_storage_slot,
+            scratchpad::decode_raw_transaction,
+            scratchpad::predict_deployment_address,
+            rpc_console::describe_dev_node_action,
+            rpc_console::start_dev_node_action,
+            rpc_console::inspect_rpc_json,
+            rpc_console::recent_rpc_console,
+            transaction_debug::start_call_debug,
+            abi_directory::read_directory_deployment,
             decode_base64,
             scratchpad::run_scratchpad,
             scratchpad::read_draft_text,

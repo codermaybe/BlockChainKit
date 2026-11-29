@@ -1,5 +1,8 @@
 //! Strict and bounded ABI interpretation, with one error per evidence item.
-use alloy_dyn_abi::{DynSolType, DynSolValue, EventExt, JsonAbiExt, Specifier};
+pub(crate) mod call_tree;
+pub mod simulation;
+mod state_overrides;
+use alloy_dyn_abi::{DynSolType, DynSolValue, EventExt, FunctionExt, JsonAbiExt, Specifier};
 use alloy_json_abi::{JsonAbi, Param};
 use alloy_primitives::{B256, U256};
 use serde_json::Value;
@@ -91,6 +94,35 @@ impl DebugAbi {
                 signature: function.signature(),
                 selector: Some(format!("0x{}", hex::encode(selector))),
                 parameters: params(&function.inputs, &values),
+            })
+        })();
+        item(raw, result)
+    }
+
+    pub(crate) fn output(&self, input: &str, raw: &str) -> DecodeItem {
+        let result = (|| {
+            let input_bytes = data(input)?;
+            let selector = input_bytes
+                .get(..4)
+                .ok_or_else(|| failure("missing_selector", "Input has no four-byte selector"))?;
+            let candidates: Vec<_> = self
+                .abi
+                .functions
+                .values()
+                .flatten()
+                .filter(|f| f.selector().as_slice() == selector)
+                .collect();
+            let function = unique(&candidates)?;
+            let bytes = data(raw)?;
+            preflight(&function.outputs, &bytes)?;
+            let values = function.abi_decode_output(&bytes).map_err(|_| layout())?;
+            if function.abi_encode_output(&values).map_err(|_| layout())? != bytes {
+                return Err(layout());
+            }
+            Ok(DecodedAbiValue {
+                signature: function.signature(),
+                selector: Some(format!("0x{}", hex::encode(selector))),
+                parameters: params(&function.outputs, &values),
             })
         })();
         item(raw, result)

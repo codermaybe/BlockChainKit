@@ -126,6 +126,7 @@ pub struct ExternalServices {
 }
 
 struct Inner {
+    console_recent: Mutex<Vec<OperationId>>,
     signature_runtime: Mutex<HashMap<OperationId, signatures::SignatureRuntime>>,
     signature_gate: Mutex<()>,
     abi_files: Option<Arc<dyn crate::ports::abi_files::AbiFilesPort>>,
@@ -311,6 +312,7 @@ impl Engine {
         let (events, _) = broadcast::channel(config.event_capacity.max(4));
         Ok(Arc::new(Engine {
             inner: Arc::new(Inner {
+                console_recent: Mutex::new(Vec::new()),
                 signature_runtime: Mutex::new(HashMap::new()),
                 signature_gate: Mutex::new(()),
                 abi_files: services.abi_files,
@@ -616,6 +618,7 @@ impl Engine {
         let response_limit = if matches!(
             method,
             crate::domain::plan::InspectionMethod::TransactionDebug { .. }
+                | crate::domain::plan::InspectionMethod::CallDebug { .. }
                 | crate::domain::plan::InspectionMethod::TransactionRescue { .. }
         ) {
             self.config
@@ -859,3 +862,5 @@ fn scenario_label(scenario: &Scenario) -> &'static str {
 }
 
 mod solana;
+
+mod address_book;

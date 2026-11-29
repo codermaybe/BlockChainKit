@@ -563,6 +563,7 @@ impl ExecContext {
             InspectionMethod::Delegation(_) => json!(["latest", false]),
             InspectionMethod::TransactionInspection { hash } => json!([hash]),
             InspectionMethod::TransactionDebug { hash, .. } => json!([hash]),
+            InspectionMethod::CallDebug { params, .. } => params.clone(),
             InspectionMethod::DiagnosticRead { query } => query.params(),
             InspectionMethod::RpcRead { params, .. } => params.clone(),
             InspectionMethod::ChainId => json!([]),
@@ -663,6 +664,12 @@ async fn run_work(
         }
         return transaction_rescue::run(chain, method, observed, timeout, ctx).await;
     }
+    if matches!(method, InspectionMethod::CallDebug { .. }) {
+        if let Err(error) = ctx.record_read_start(&observed).await {
+            return WorkOutcome::EngineFailed(error);
+        }
+        return transaction_debug::run_call(chain, method, observed, timeout, ctx).await;
+    }
     if matches!(method, InspectionMethod::TransactionDebug { .. }) {
         if let Err(error) = ctx.record_read_start(&observed).await {
             return WorkOutcome::EngineFailed(error);
@@ -698,6 +705,7 @@ async fn run_work(
         InspectionMethod::TransactionCount(address) => ReadCall::TransactionCount(address.clone()),
         InspectionMethod::Delegation(_)
         | InspectionMethod::TransactionInspection { .. }
+        | InspectionMethod::CallDebug { .. }
         | InspectionMethod::TransactionDebug { .. }
         | InspectionMethod::TransactionRescue { .. } => {
             return WorkOutcome::EngineFailed(error(
@@ -798,6 +806,7 @@ fn read_kind_of(method: &InspectionMethod) -> ReadKind {
         InspectionMethod::Delegation(_) => ReadKind::Delegation,
         InspectionMethod::TransactionInspection { .. } => ReadKind::TransactionInspection,
         InspectionMethod::TransactionDebug { .. } => ReadKind::TransactionDebug,
+        InspectionMethod::CallDebug { .. } => ReadKind::CallDebug,
         InspectionMethod::TransactionRescue { .. } => ReadKind::TransactionRescue,
         InspectionMethod::ContractCall { .. } => ReadKind::ContractCall,
     }

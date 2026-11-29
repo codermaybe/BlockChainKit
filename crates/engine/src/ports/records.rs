@@ -116,6 +116,19 @@ pub struct CommitReceipt {
 /// appends inside one call are atomic (code-constraints §3).
 #[async_trait]
 pub trait RecordsPort: Send + Sync {
+    async fn address_labels(
+        &self,
+    ) -> Result<Vec<crate::domain::address_book::AddressLabel>, StorageError>;
+    async fn save_address_label(
+        &self,
+        label: crate::domain::address_book::AddressLabel,
+    ) -> Result<(), StorageError>;
+    async fn delete_address_label(
+        &self,
+        chain_id: String,
+        address: String,
+    ) -> Result<(), StorageError>;
+
     async fn get_by_request_id(
         &self,
         request_id: &str,

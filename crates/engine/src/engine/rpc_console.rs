@@ -28,6 +28,50 @@ use std::{
 use tokio::sync::watch;
 
 impl Engine {
+    pub async fn start_dev_node_action(
+        &self,
+        request: crate::domain::rpc_console::StartDevNodeRequest,
+    ) -> Result<OperationRecord, StructuredError> {
+        if !request.confirmed {
+            return Err(invalid_request(
+                "Click the labelled development action to authorize this request",
+            ));
+        }
+        crate::adapters::rpc_console_tools::validate_dev_connection(
+            &request.endpoint,
+            &request.expected_network,
+        )?;
+        let description = crate::adapters::rpc_console_tools::dev_node_request(request.action)?;
+        self.start_rpc_console(StartRpcConsoleRequest {
+            request_id: request.request_id,
+            endpoint: request.endpoint,
+            credential_ref: None,
+            expected_network: request.expected_network,
+            method: description.method,
+            params_json: description.params_json,
+            confirmed: true,
+        })
+        .await
+    }
+
+    /// Session-local references to durable records; returning here never executes them.
+    pub async fn recent_rpc_console(&self) -> Result<Vec<OperationRecord>, StructuredError> {
+        let ids = self.inner.console_recent.lock().await.clone();
+        let mut records = Vec::new();
+        for id in ids {
+            if let Some(record) = self.get_operation(id).await? {
+                records.push(record);
+            }
+        }
+        Ok(records)
+    }
+    async fn remember_console(&self, id: OperationId) {
+        let mut recent = self.inner.console_recent.lock().await;
+        recent.retain(|existing| *existing != id);
+        recent.insert(0, id);
+        recent.truncate(15);
+    }
+
     pub async fn start_rpc_console(
         &self,
         request: StartRpcConsoleRequest,
@@ -65,7 +109,9 @@ impl Engine {
             .await
             .map_err(storage_error)?
         {
-            return console_existing(existing, &digest);
+            let existing = console_existing(existing, &digest)?;
+            self.remember_console(existing.id).await;
+            return Ok(existing);
         }
         let endpoint = self
             .connection_endpoint(
@@ -104,8 +150,11 @@ impl Engine {
             ],
         }).await.map_err(storage_error)?;
         if claimed.existed {
-            return console_existing(claimed.record, &digest);
+            let existing = console_existing(claimed.record, &digest)?;
+            self.remember_console(existing.id).await;
+            return Ok(existing);
         }
+        self.remember_console(claimed.record.id).await;
         let op = claimed.record.id;
         let adapter = ChainAdapterConfig::JsonRpc {
             endpoint: endpoint.raw,

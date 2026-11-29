@@ -33,3 +33,5 @@ pub mod pending;
 pub mod transaction_debug;
 pub mod transaction_inspection;
 pub mod transaction_rescue;
+
+pub mod address_book;

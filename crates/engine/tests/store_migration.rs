@@ -79,7 +79,7 @@ async fn newer_schema_is_refused_never_downgraded() {
     match refusal {
         Err(StorageError::SchemaTooNew { found, supported }) => {
             assert_eq!(found, 99);
-            assert_eq!(supported, 19);
+            assert_eq!(supported, 20);
         }
         other => panic!("expected SchemaTooNew, got {other:?}"),
     }
@@ -119,7 +119,7 @@ async fn version_two_records_survive_the_write_lifecycle_migration() {
             |row| row.get(0),
         )
         .unwrap();
-    assert_eq!(version, "19");
+    assert_eq!(version, "20");
 }
 
 #[tokio::test]
@@ -149,7 +149,7 @@ async fn version_three_migration_preserves_write_results_claims_and_nonce_owners
             |row| row.get::<_, String>(0)
         )
         .unwrap(),
-        "19"
+        "20"
     );
     assert_eq!(conn.query_row("SELECT operation_id FROM nonce_claim WHERE chain_id = '1' AND address = 'sender' AND nonce = '7'", [], |row| row.get::<_, i64>(0)).unwrap(), 7);
 }
@@ -328,7 +328,7 @@ async fn version_six_read_result_trace_and_request_claim_survive_observation_mig
             |r| r.get::<_, String>(0)
         )
         .unwrap(),
-        "19"
+        "20"
     );
 }
 
@@ -403,7 +403,7 @@ async fn version_seven_dormant_observation_and_checkpoint_survive_preparation_mi
             |r| r.get::<_, String>(0)
         )
         .unwrap(),
-        "19"
+        "20"
     );
 }
 
@@ -612,7 +612,7 @@ async fn version_ten_records_and_claims_survive_diagnostic_grammar_migration() {
             |row| row.get::<_, String>(0)
         )
         .unwrap(),
-        "19"
+        "20"
     );
 }
 
@@ -723,7 +723,7 @@ async fn assert_recent_schema_migration(version: u32) {
             |row| row.get::<_, String>(0)
         )
         .unwrap(),
-        "19"
+        "20"
     );
     assert_eq!(conn.query_row("SELECT operation_id FROM nonce_claim WHERE chain_id='1' AND address='sender' AND nonce='7'", [], |row| row.get::<_, i64>(0)).unwrap(), record.id.0);
     if version == 12 {
@@ -1282,7 +1282,7 @@ async fn version_eighteen_preserves_signed_evidence_and_accepts_rescue_results()
             |row| row.get::<_, String>(0)
         )
         .unwrap(),
-        "19"
+        "20"
     );
     drop(conn);
     let store = open_store(dir.path()).await;

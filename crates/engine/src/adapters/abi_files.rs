@@ -10,7 +10,8 @@ use sha2::{Digest, Sha256};
 
 use crate::domain::abi_directory::*;
 use crate::domain::error::{ErrorCode, StructuredError, invalid_request};
-use crate::domain::plan::digest_hex;
+use crate::domain::plan::{Address, digest_hex, normalize_network};
+mod deployments;
 use crate::ports::abi_files::AbiFilesPort;
 
 const MAX_FILE_BYTES: u64 = 8 * 1024 * 1024;
@@ -174,7 +175,9 @@ fn read_bytes(root: &Path, path: &Path, deadline: Instant) -> Result<Vec<u8>, St
     Ok(bytes)
 }
 
-fn normalize_abi(value: &Value) -> Result<(String, String, u32, u32), StructuredError> {
+fn normalize_abi(
+    value: &Value,
+) -> Result<(String, String, u32, u32, Vec<AbiSelector>), StructuredError> {
     if !value.is_array() {
         return Err(fail("invalid_abi", "ABI must be a JSON array"));
     }
@@ -191,6 +194,14 @@ fn normalize_abi(value: &Value) -> Result<(String, String, u32, u32), Structured
         digest,
         description.functions.len() as u32,
         description.events.len() as u32,
+        description
+            .functions
+            .iter()
+            .map(|function| AbiSelector {
+                selector: function.selector.clone(),
+                signature: function.signature.clone(),
+            })
+            .collect(),
     ))
 }
 
@@ -208,7 +219,7 @@ fn parse_file(
             .get("abi")
             .ok_or_else(|| fail("non_abi", "JSON does not contain an ABI"))?
     };
-    let (abi, abi_digest, function_count, event_count) = normalize_abi(abi_value)?;
+    let (abi, abi_digest, function_count, event_count, selectors) = normalize_abi(abi_value)?;
     let fallback = Path::new(relative_path)
         .file_stem()
         .and_then(|part| part.to_str())
@@ -244,6 +255,7 @@ fn parse_file(
         file_digest: file_digest.clone(),
         function_count,
         event_count,
+        selectors,
     };
     let source = AbiSource {
         root: path_text(root)?,
@@ -272,6 +284,7 @@ impl AbiFilesPort for LocalAbiFiles {
         let root = root_path(&request.root)?;
         let mut queue = VecDeque::from([(PathBuf::new(), 0)]);
         let mut entries = Vec::new();
+        let mut deployments = Vec::new();
         let mut skipped = AbiSkipped::default();
         let mut visited = 0;
         let mut total_bytes = 0u64;
@@ -345,6 +358,7 @@ impl AbiFilesPort for LocalAbiFiles {
                     if total_bytes > MAX_SCAN_BYTES {
                         return Err(fail("capacity", "ABI scan exceeds 256 MiB"));
                     }
+                    deployments::discover(&relative_path, &bytes, &mut deployments)?;
                     parse_file(&root, &relative_path, &bytes)
                 });
                 match parsed {
@@ -376,12 +390,14 @@ impl AbiFilesPort for LocalAbiFiles {
             );
         }
         entries.sort_by(|left, right| left.relative_path.cmp(&right.relative_path));
-        let revision = digest_hex(&json!([entries, skipped]).to_string());
+        deployments::bind_abis(&mut deployments, &entries);
+        let revision = digest_hex(&json!([entries, skipped, deployments]).to_string());
         let directory = AbiDirectoryIndex {
             root: path_text(&root)?,
             revision,
             entries,
             skipped,
+            deployments,
         };
         if serde_json::to_vec(&directory)
             .map_err(|_| fail("invalid", "Cannot encode directory index"))?
@@ -425,6 +441,35 @@ impl AbiFilesPort for LocalAbiFiles {
             ));
         }
         Ok(document)
+    }
+
+    fn verify_deployment(
+        &self,
+        directory_root: &str,
+        entry: &DirectoryDeployment,
+        deadline: Instant,
+    ) -> Result<(), StructuredError> {
+        let root = root_path(directory_root)?;
+        if root != Path::new(directory_root) {
+            return Err(fail("stale", "Deployment directory changed; scan again"));
+        }
+        let bytes = read_bytes(&root, &relative(&entry.relative_path)?, deadline)?;
+        if hex::encode(Sha256::digest(&bytes)) != entry.file_digest {
+            return Err(fail("stale", "Deployment record changed; scan again"));
+        }
+        let mut discovered = Vec::new();
+        deployments::discover(&entry.relative_path, &bytes, &mut discovered)?;
+        if !discovered.iter().any(|item| {
+            item.address == entry.address
+                && item.chain_id == entry.chain_id
+                && item.contract_name == entry.contract_name
+        }) {
+            return Err(fail(
+                "stale",
+                "Deployment record no longer contains this selection",
+            ));
+        }
+        Ok(())
     }
 
     fn read_file(

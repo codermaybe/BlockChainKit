@@ -9,6 +9,13 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 
 const LIMIT: usize = 64 * 1024;
 
+mod deployment;
+mod raw_transaction;
+mod storage;
+pub use deployment::predict_deployment_address;
+pub use raw_transaction::decode_raw_transaction;
+pub use storage::calculate_storage_slot;
+
 fn invalid(message: &str) -> StructuredError {
     StructuredError::new(ErrorCode::InvalidRequest, message)
 }

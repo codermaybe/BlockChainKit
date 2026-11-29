@@ -122,7 +122,7 @@ fn receipt(success: bool, logs: Value) -> Value {
     json!({"transactionHash":hash(1),"blockNumber":"0x10","blockHash":hash(2),"transactionIndex":"0x0","status":if success {"0x1"}else{"0x0"},"gasUsed":"0x5208","effectiveGasPrice":"0x1","contractAddress":null,"logs":logs})
 }
 fn trace(output: &str) -> Value {
-    json!({"type":"CALL","from":"0x2222222222222222222222222222222222222222","to":FOCUS,"input":input(),"error":"execution reverted","output":output})
+    json!({"type":"CALL","from":"0x2222222222222222222222222222222222222222","to":FOCUS,"input":input(),"value":"0x0","error":"execution reverted","output":output})
 }
 fn serve(tx: Value, receipt: Value, trace: Value) -> Stub {
     Stub::new(move |req| {
@@ -175,6 +175,7 @@ async fn request(
             expected_file_digest: scan.entries[0].file_digest.clone(),
         },
         trace,
+        bindings: vec![],
     }
 }
 async fn result(
@@ -290,7 +291,7 @@ async fn input_individual_logs_and_frozen_abi_survive_file_change_and_restart() 
 }
 
 #[tokio::test]
-async fn trace_only_runs_for_explicitly_requested_failed_mined_receipts() {
+async fn trace_runs_for_explicitly_requested_successful_or_failed_mined_receipts() {
     for (tx, receipt, trace_requested, status, count) in [
         (Value::Null, Value::Null, true, "not_needed", 3),
         (transaction(false), Value::Null, true, "not_needed", 3),
@@ -300,7 +301,7 @@ async fn trace_only_runs_for_explicitly_requested_failed_mined_receipts() {
             receipt(true, json!([])),
             true,
             "not_needed",
-            3,
+            4,
         ),
         (
             transaction(true),
@@ -318,22 +319,32 @@ async fn trace_only_runs_for_explicitly_requested_failed_mined_receipts() {
         ),
     ] {
         let panic = format!("0x4e487b71{:064x}", 17);
-        let stub = serve(tx, receipt, trace(&panic));
+        let mut traced = trace(&panic);
+        if receipt["status"] == "0x1" {
+            traced.as_object_mut().unwrap().remove("error");
+            traced["output"] = json!("0x");
+        }
+        let stub = serve(tx, receipt, traced);
         let data = TempDir::new("debug-gating-data");
         let files = TempDir::new("debug-gating-files");
         let engine = open(data.path(), config_with(4096, Duration::from_secs(2))).await;
         let req = request(&engine, files.path(), &stub.url, trace_requested).await;
         let (_, value) = result(&engine, req).await;
         assert_eq!(value["error"]["status"], status);
+        if count == 4 && status == "not_needed" {
+            assert_eq!(value["call_trace"]["root"]["output"]["status"], "decoded");
+        }
         assert_eq!(stub.count(), count);
         if count == 4 {
-            assert_eq!(
-                value["error"]["decode"]["decoded"]["signature"],
-                "Panic(uint256)"
-            );
+            if status == "decoded" {
+                assert_eq!(
+                    value["error"]["decode"]["decoded"]["signature"],
+                    "Panic(uint256)"
+                );
+            }
             assert_eq!(
                 stub.requests.lock().unwrap()[3]["params"],
-                json!([hash(1),{"tracer":"callTracer","timeout":"5s","tracerConfig":{"onlyTopCall":true}}])
+                json!([hash(1),{"tracer":"callTracer","timeout":"5s","tracerConfig":{"onlyTopCall":false}}])
             );
         }
     }
@@ -551,4 +562,216 @@ async fn trace_timeout_retains_earlier_facts_and_cancellation_does_not_retry() {
                 .any(|e| e.kind == engine::domain::trace::TraceKind::ArtifactStored)
         );
     }
+}
+
+#[tokio::test]
+async fn unsent_call_trace_freezes_exact_overrides_and_abi_then_replays_without_filesystem_reads() {
+    use engine::domain::transaction_debug::{
+        ContractCallDraft, StartCallDebugRequest, StateOverride, StorageOverride,
+    };
+    let stub = Stub::new(|req| {
+        envelope(match req["method"].as_str().unwrap() {
+            "eth_chainId" => json!("0x1"),
+            "debug_traceCall" => {
+                json!({"type":"CALL","from":req["params"][0]["from"],"to":req["params"][0]["to"],"input":req["params"][0]["data"],"output":"0x","gas":"0x10000","gasUsed":"0x100","value":"0x0"})
+            }
+            other => panic!("unexpected write or fallback method: {other}"),
+        })
+    });
+    let data = TempDir::new("call-debug-data");
+    let files = TempDir::new("call-debug-files");
+    let engine = open(data.path(), config_with(4096, Duration::from_secs(2))).await;
+    let selection = request(&engine, files.path(), &stub.url, false).await.abi;
+    let call = StartCallDebugRequest {
+        request_id: "call-debug-one".into(),
+        endpoint: stub.url.clone(),
+        credential_ref: None,
+        expected_network: "0x1".into(),
+        abi: selection.clone(),
+        bindings: vec![],
+        call: ContractCallDraft {
+            function: "inspect(uint256)".into(),
+            args: vec!["9007199254740993".into()],
+            address: FOCUS.into(),
+            from: Some(format!("0x{}", "22".repeat(20))),
+            block: "9007199254740993".into(),
+            value: "0".into(),
+            state_overrides: vec![StateOverride {
+                address: FOCUS.into(),
+                balance: Some("9007199254740993".into()),
+                nonce: None,
+                code: None,
+                state_diff: vec![StorageOverride {
+                    slot: "1".into(),
+                    value: "2".into(),
+                }],
+            }],
+        },
+    };
+    let started = engine.start_call_debug(call.clone()).await.unwrap();
+    let done = until_terminal(&engine, started.id).await;
+    assert_eq!(done.state, OperationState::Succeeded, "{:?}", done.error);
+    let result: Value = serde_json::from_str(&done.result.unwrap().value).unwrap();
+    assert_eq!(
+        result["call_trace"]["root"]["input"]["decoded"]["parameters"][0]["value"],
+        "9007199254740993"
+    );
+    assert_eq!(result["call_trace"]["root"]["output"]["status"], "decoded");
+    let requests = stub.requests.lock().unwrap().clone();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[1]["method"], "debug_traceCall");
+    assert_eq!(requests[1]["params"][1], "0x20000000000001");
+    assert_eq!(
+        requests[1]["params"][2]["stateOverrides"][FOCUS]["balance"],
+        "0x20000000000001"
+    );
+    assert_eq!(
+        requests[1]["params"][2]["stateOverrides"][FOCUS]["stateDiff"][format!("0x{:064x}", 1)],
+        format!("0x{:064x}", 2)
+    );
+    assert_eq!(
+        requests[1]["params"][2]["tracerConfig"]["onlyTopCall"],
+        false
+    );
+    std::fs::write(files.path().join(&selection.relative_path), "changed").unwrap();
+    assert_eq!(
+        engine.start_call_debug(call.clone()).await.unwrap().id,
+        started.id
+    );
+    assert_eq!(stub.count(), 2);
+    let mut conflict = call;
+    conflict.call.state_overrides[0].balance = Some("1".into());
+    assert_eq!(
+        engine.start_call_debug(conflict).await.unwrap_err().code,
+        ErrorCode::RequestIdConflict
+    );
+}
+
+#[tokio::test]
+async fn unsupported_trace_call_retains_rpc_error_without_retry_or_sending() {
+    use engine::domain::transaction_debug::{ContractCallDraft, StartCallDebugRequest};
+    let stub = Stub::new(|req| {
+        match req["method"].as_str().unwrap() {
+        "eth_chainId"=>envelope(json!("0x1")),
+        "debug_traceCall"=>json!({"jsonrpc":"2.0","id":1,"error":{"code":-32601,"message":"traceCall unavailable"}}).to_string(),
+        other=>panic!("unexpected fallback: {other}"),
+    }
+    });
+    let data = TempDir::new("call-debug-unavailable-data");
+    let files = TempDir::new("call-debug-unavailable-files");
+    let engine = open(data.path(), config_with(4096, Duration::from_secs(2))).await;
+    let selection = request(&engine, files.path(), &stub.url, false).await.abi;
+    let call = StartCallDebugRequest {
+        request_id: "call-debug-unavailable".into(),
+        endpoint: stub.url.clone(),
+        credential_ref: None,
+        expected_network: "0x1".into(),
+        abi: selection,
+        bindings: vec![],
+        call: ContractCallDraft {
+            function: "inspect(uint256)".into(),
+            args: vec!["1".into()],
+            address: FOCUS.into(),
+            from: None,
+            block: "latest".into(),
+            value: "0".into(),
+            state_overrides: vec![],
+        },
+    };
+    let started = engine.start_call_debug(call).await.unwrap();
+    let done = until_terminal(&engine, started.id).await;
+    assert_eq!(done.state, OperationState::Succeeded);
+    let result: Value = serde_json::from_str(&done.result.unwrap().value).unwrap();
+    assert_eq!(result["call_trace"]["error"]["kind"], "trace_rpc_error");
+    assert_eq!(stub.count(), 2);
+    let trace = engine
+        .trace_page(done.id, None, 100)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        trace
+            .entries
+            .iter()
+            .any(|entry| entry.kind == engine::domain::trace::TraceKind::RpcError)
+    );
+}
+
+#[tokio::test]
+async fn deployment_selection_revalidates_chain_and_source_digest_without_saving_targets() {
+    use engine::domain::abi_directory::ReadDirectoryDeploymentRequest;
+    let data = TempDir::new("deployments-data");
+    let files = TempDir::new("deployments-files");
+    let engine = open(data.path(), config_with(4096, Duration::from_secs(2))).await;
+    std::fs::write(
+        files.path().join("Vault.json"),
+        json!({"abi":[],"contractName":"Vault"}).to_string(),
+    )
+    .unwrap();
+    let relative = "run-latest.json";
+    let path = files.path().join(relative);
+    std::fs::write(&path,json!({"chain":1,"transactions":[{"transactionType":"CREATE","contractName":"Vault","contractAddress":FOCUS}]}).to_string()).unwrap();
+    let scan = engine
+        .scan_abi_directory(ScanAbiDirectoryRequest {
+            root: files.path().to_str().unwrap().into(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(scan.deployments.len(), 1);
+    assert_eq!(scan.deployments[0].abi_paths, vec!["Vault.json"]);
+    let request = ReadDirectoryDeploymentRequest {
+        scan_id: scan.scan_id,
+        relative_path: relative.into(),
+        expected_file_digest: scan.deployments[0].file_digest.clone(),
+        address: FOCUS.into(),
+        expected_network: "0x2".into(),
+    };
+    assert!(engine.read_directory_deployment(request).await.is_err());
+    let request = ReadDirectoryDeploymentRequest {
+        scan_id: scan.deployments[0].file_digest.clone(),
+        relative_path: relative.into(),
+        expected_file_digest: scan.deployments[0].file_digest.clone(),
+        address: FOCUS.into(),
+        expected_network: "0x1".into(),
+    };
+    assert!(engine.read_directory_deployment(request).await.is_err());
+    let scan = engine
+        .scan_abi_directory(ScanAbiDirectoryRequest {
+            root: files.path().to_str().unwrap().into(),
+        })
+        .await
+        .unwrap();
+    let request = ReadDirectoryDeploymentRequest {
+        scan_id: scan.scan_id,
+        relative_path: relative.into(),
+        expected_file_digest: scan.deployments[0].file_digest.clone(),
+        address: FOCUS.into(),
+        expected_network: "0x1".into(),
+    };
+    assert_eq!(
+        engine
+            .read_directory_deployment(request.clone())
+            .await
+            .unwrap()
+            .address,
+        FOCUS
+    );
+    std::fs::write(&path, "{}").unwrap();
+    assert!(engine.read_directory_deployment(request).await.is_err());
+}
+
+#[tokio::test]
+async fn transaction_trace_rejects_mismatched_value_but_retains_the_raw_tree() {
+    let mut traced = trace("0x12345678");
+    traced["value"] = json!("0x1");
+    let stub = serve(transaction(true), receipt(false, json!([])), traced);
+    let data = TempDir::new("debug-value-mismatch-data");
+    let files = TempDir::new("debug-value-mismatch-files");
+    let engine = open(data.path(), config_with(4096, Duration::from_secs(2))).await;
+    let req = request(&engine, files.path(), &stub.url, true).await;
+    let (_, value) = result(&engine, req).await;
+    assert_eq!(value["call_trace"]["error"]["kind"], "malformed_trace");
+    assert!(value["call_trace"]["root"].is_null());
+    assert_eq!(value["call_trace"]["raw"]["value"], "0x1");
+    assert_eq!(value["inspection"]["transaction"]["value"], "0");
 }

@@ -17,6 +17,16 @@ pub trait AbiFilesPort: Send + Sync {
         entry: &AbiEntry,
         deadline: Instant,
     ) -> Result<AbiDocument, StructuredError>;
+    fn verify_deployment(
+        &self,
+        _root: &str,
+        _entry: &DirectoryDeployment,
+        _deadline: Instant,
+    ) -> Result<(), StructuredError> {
+        Err(crate::domain::error::invalid_request(
+            "Deployment discovery is unavailable",
+        ))
+    }
     fn read_file(
         &self,
         request: ReadAbiFileRequest,

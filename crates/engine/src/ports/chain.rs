@@ -136,10 +136,16 @@ pub trait ChainPort: Send + Sync {
             reason: "RPC console is unsupported by this adapter".into(),
         })
     }
-    /// Fixed, bounded historical top-call trace; never accepts caller-supplied code.
+    /// Fixed, bounded historical call trace; never accepts caller-supplied code.
     async fn transaction_trace(&self, _hash: &str) -> Result<ReadEvidence, ChainCallError> {
         Err(ChainCallError::Internal {
             reason: "transaction tracing is unsupported by this adapter".into(),
+        })
+    }
+    /// Fixed callTracer configuration, with Native-normalized simulation input.
+    async fn call_trace(&self, _params: Value) -> Result<ReadEvidence, ChainCallError> {
+        Err(ChainCallError::Internal {
+            reason: "call tracing is unsupported by this adapter".into(),
         })
     }
     async fn pending_filter(
@@ -158,7 +164,7 @@ pub trait ChainPort: Send + Sync {
 }
 
 pub(crate) fn transaction_trace_params(hash: &str) -> Value {
-    serde_json::json!([hash, {"tracer":"callTracer","timeout":"5s","tracerConfig":{"onlyTopCall":true}}])
+    serde_json::json!([hash, {"tracer":"callTracer","timeout":"5s","tracerConfig":{"onlyTopCall":false}}])
 }
 
 /// Secret-bearing, operation-scoped adapter input. It is deliberately not

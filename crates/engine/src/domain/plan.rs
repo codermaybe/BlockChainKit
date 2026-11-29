@@ -55,6 +55,19 @@ pub enum InspectionMethod {
         abi: super::abi_directory::AbiDocument,
         abi_selection: super::abi_directory::ReadDirectoryAbiRequest,
         trace: bool,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        bindings: Vec<super::transaction_debug::FrozenTraceAbiBinding>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        candidates: Vec<super::transaction_debug::FrozenTraceCandidateAbi>,
+    },
+    CallDebug {
+        focus_address: Address,
+        abi: super::abi_directory::AbiDocument,
+        abi_selection: super::abi_directory::ReadDirectoryAbiRequest,
+        params: Value,
+        bindings: Vec<super::transaction_debug::FrozenTraceAbiBinding>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        candidates: Vec<super::transaction_debug::FrozenTraceCandidateAbi>,
     },
     ContractCall {
         to: Address,
@@ -82,6 +95,7 @@ impl InspectionMethod {
             InspectionMethod::Delegation(_) => "eth_getCode",
             InspectionMethod::TransactionInspection { .. } => "eth_getTransactionByHash",
             InspectionMethod::TransactionDebug { .. } => "eth_getTransactionByHash",
+            InspectionMethod::CallDebug { .. } => "debug_traceCall",
             InspectionMethod::ContractCall { .. } => "eth_call",
             InspectionMethod::RpcRead { method, .. } => method.as_str(),
         }

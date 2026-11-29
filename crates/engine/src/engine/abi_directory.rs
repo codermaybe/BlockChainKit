@@ -139,6 +139,7 @@ impl Engine {
             revision: index.revision,
             entries: index.entries,
             skipped: index.skipped,
+            deployments: index.deployments,
         };
         Self::guard_abi_value(&scan, &self.abi_redactions().await?)?;
         let mut state = self.inner.abi_directory.lock().await;
@@ -197,5 +198,107 @@ impl Engine {
             .await?;
         Self::guard_abi_value(&document, &self.abi_redactions().await?)?;
         Ok(document)
+    }
+}
+
+impl Engine {
+    pub async fn read_directory_deployment(
+        &self,
+        request: ReadDirectoryDeploymentRequest,
+    ) -> Result<DirectoryDeployment, StructuredError> {
+        let network = crate::domain::plan::normalize_network(&request.expected_network)?;
+        let address = crate::domain::plan::Address::parse(&request.address)?;
+        let scan = {
+            let state = self.inner.abi_directory.lock().await;
+            state
+                .current
+                .as_ref()
+                .filter(|scan| scan.scan_id == request.scan_id)
+                .cloned()
+                .ok_or_else(stale)?
+        };
+        let entry = scan
+            .deployments
+            .iter()
+            .find(|entry| {
+                entry.relative_path == request.relative_path
+                    && entry.file_digest == request.expected_file_digest
+                    && entry.address == address.as_str()
+                    && entry.chain_id == network
+            })
+            .cloned()
+            .ok_or_else(|| {
+                invalid_request("Deployment is absent, stale, or belongs to another chain")
+            })?;
+        let root = scan.root.clone();
+        let checked = entry.clone();
+        self.abi_file_work(move |files, deadline| {
+            files.verify_deployment(&root, &checked, deadline)
+        })
+        .await?;
+        Self::guard_abi_value(&entry, &self.abi_redactions().await?)?;
+        if self
+            .inner
+            .abi_directory
+            .lock()
+            .await
+            .current
+            .as_ref()
+            .is_none_or(|current| current.scan_id != scan.scan_id)
+        {
+            return Err(stale());
+        }
+        Ok(entry)
+    }
+}
+
+impl Engine {
+    pub(super) async fn freeze_trace_candidates(
+        &self,
+        selection: &crate::domain::abi_directory::ReadDirectoryAbiRequest,
+    ) -> Result<Vec<crate::domain::transaction_debug::FrozenTraceCandidateAbi>, StructuredError>
+    {
+        use crate::domain::{
+            abi_directory::{AbiSource, ReadDirectoryAbiRequest},
+            transaction_debug::FrozenTraceCandidateAbi,
+        };
+        let state = self.inner.abi_directory.lock().await;
+        let scan = state
+            .current
+            .as_ref()
+            .filter(|scan| scan.scan_id == selection.scan_id)
+            .ok_or_else(|| invalid_request("Trace ABI directory changed; scan and select again"))?;
+        let candidates: Vec<_> = scan
+            .entries
+            .iter()
+            .filter(|entry| !entry.selectors.is_empty())
+            .map(|entry| FrozenTraceCandidateAbi {
+                source: AbiSource {
+                    root: scan.root.clone(),
+                    relative_path: entry.relative_path.clone(),
+                    contract_name: entry.contract_name.clone(),
+                    source_name: entry.source_name.clone(),
+                    file_digest: entry.file_digest.clone(),
+                },
+                selection: ReadDirectoryAbiRequest {
+                    scan_id: scan.scan_id.clone(),
+                    relative_path: entry.relative_path.clone(),
+                    expected_file_digest: entry.file_digest.clone(),
+                },
+                selectors: entry.selectors.clone(),
+            })
+            .collect();
+        if candidates
+            .iter()
+            .map(|entry| entry.selectors.len())
+            .sum::<usize>()
+            > 8192
+            || serde_json::to_vec(&candidates).map_or(usize::MAX, |bytes| bytes.len()) > 512 * 1024
+        {
+            return Err(invalid_request(
+                "Trace selector index exceeds 8192 functions or 512 KiB; select a narrower ABI directory",
+            ));
+        }
+        Ok(candidates)
     }
 }

@@ -432,3 +432,152 @@ async fn recovery_marks_a_dispatched_console_request_uncertain_and_never_execute
         OperationState::Indeterminate
     );
 }
+
+#[test]
+fn local_shortcuts_construct_exact_units_and_bounded_arguments() {
+    use engine::{
+        domain::rpc_console::DevNodeAction, interface::rpc_console::describe_dev_node_action,
+    };
+    let address = "0x0000000000000000000000000000000000000001".to_string();
+    let value = describe_dev_node_action(DevNodeAction::SetBalance {
+        address: address.clone(),
+        ether: "1.000000000000000001".into(),
+    })
+    .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&value.params_json).unwrap(),
+        json!([address, "0xde0b6b3a7640001"])
+    );
+    let slot = describe_dev_node_action(DevNodeAction::SetStorage {
+        address,
+        slot: "2".into(),
+        value: "9007199254740993".into(),
+    })
+    .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&slot.params_json).unwrap()[2],
+        format!("0x{:064x}", 9007199254740993u64)
+    );
+    assert!(
+        describe_dev_node_action(DevNodeAction::IncreaseTime {
+            seconds: "315360001".into()
+        })
+        .is_err()
+    );
+    assert!(
+        describe_dev_node_action(DevNodeAction::Revert {
+            snapshot_id: "-1".into()
+        })
+        .is_err()
+    );
+}
+
+#[test]
+fn response_annotations_keep_large_json_numbers_hex_and_paths_exact() {
+    use engine::{
+        domain::rpc_console::InspectRpcJsonRequest, interface::rpc_console::inspect_rpc_json,
+    };
+    let result = inspect_rpc_json(InspectRpcJsonRequest {
+        json: r#"{"amount":9007199254740993,"a.b":["0x12a05f200","0xzz"]}"#.into(),
+    })
+    .unwrap();
+    assert!(result.formatted_json.contains("9007199254740993"));
+    assert_eq!(
+        result
+            .segments
+            .iter()
+            .map(|part| part.text.as_str())
+            .collect::<String>(),
+        result.formatted_json
+    );
+    let hex = result
+        .segments
+        .iter()
+        .find(|part| part.decimal.is_some())
+        .unwrap();
+    assert_eq!(hex.decimal.as_deref(), Some("5000000000"));
+    assert_eq!(hex.path.as_deref(), Some("$[\"a.b\"][0]"));
+    assert!(
+        inspect_rpc_json(InspectRpcJsonRequest {
+            json: "x".repeat(256 * 1024 + 1)
+        })
+        .is_err()
+    );
+}
+
+#[tokio::test]
+async fn typed_dev_actions_require_loopback_local_identity_and_one_explicit_authorization() {
+    use engine::domain::rpc_console::{DevNodeAction, StartDevNodeRequest};
+    let stub = Stub::new(|req| {
+        response(if req["method"] == "eth_chainId" {
+            json!("0x7a69")
+        } else {
+            json!("0x1")
+        })
+    });
+    let dir = TempDir::new("dev-node");
+    let engine = open_engine(open_store(dir.path()).await, fast_config()).await;
+    let mut request = StartDevNodeRequest {
+        request_id: "dev-snapshot-once".into(),
+        endpoint: stub.url.clone(),
+        expected_network: "0x7a69".into(),
+        action: DevNodeAction::Snapshot,
+        confirmed: false,
+    };
+    assert!(engine.start_dev_node_action(request.clone()).await.is_err());
+    request.confirmed = true;
+    request.expected_network = "0x1".into();
+    assert!(engine.start_dev_node_action(request.clone()).await.is_err());
+    request.expected_network = "0x7a69".into();
+    for endpoint in [
+        "https://example.invalid",
+        "http://localhost.evil.invalid",
+        "http://127.0.0.1:1/?token=value",
+        "http://user@127.0.0.1:1",
+    ] {
+        request.endpoint = endpoint.into();
+        assert!(engine.start_dev_node_action(request.clone()).await.is_err());
+    }
+    assert_eq!(stub.count(), 0);
+    request.endpoint = stub.url.clone();
+    let started = engine.start_dev_node_action(request.clone()).await.unwrap();
+    assert_eq!(
+        until_terminal(&engine, started.id).await.state,
+        OperationState::Succeeded
+    );
+    assert_eq!(
+        engine.start_dev_node_action(request).await.unwrap().id,
+        started.id
+    );
+    assert_eq!(stub.count(), 2);
+    assert_eq!(engine.recent_rpc_console().await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn console_session_history_is_bounded_and_reopen_does_not_replay() {
+    let stub = Stub::new(|req| {
+        response(if req["method"] == "eth_chainId" {
+            json!("0x1")
+        } else {
+            json!("0x2")
+        })
+    });
+    let dir = TempDir::new("console-recent");
+    let store = open_store(dir.path()).await;
+    let engine = open_engine(store.clone(), fast_config()).await;
+    for index in 0..17 {
+        let mut input = request(&stub.url, "eth_blockNumber", "[]");
+        input.request_id = format!("history-{index}");
+        let record = engine.start_rpc_console(input).await.unwrap();
+        until_terminal(&engine, record.id).await;
+    }
+    let history = engine.recent_rpc_console().await.unwrap();
+    assert_eq!(history.len(), 15);
+    assert_eq!(history[0].request_id, "history-16");
+    assert_eq!(history[14].request_id, "history-2");
+    engine.wait_for_idle().await.unwrap();
+    drop(engine);
+    let reopened = open_engine(store, fast_config()).await;
+    assert!(reopened.recent_rpc_console().await.unwrap().is_empty());
+    assert_eq!(stub.count(), 34);
+}

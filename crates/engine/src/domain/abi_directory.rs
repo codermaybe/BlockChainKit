@@ -31,6 +31,8 @@ pub struct AbiEntry {
     pub file_digest: String,
     pub function_count: u32,
     pub event_count: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub selectors: Vec<AbiSelector>,
 }
 
 /// Filesystem result before the Engine assigns a current-snapshot identity.
@@ -40,6 +42,8 @@ pub struct AbiDirectoryIndex {
     pub revision: String,
     pub entries: Vec<AbiEntry>,
     pub skipped: AbiSkipped,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub deployments: Vec<DirectoryDeployment>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -50,6 +54,8 @@ pub struct AbiDirectoryScan {
     pub revision: String,
     pub entries: Vec<AbiEntry>,
     pub skipped: AbiSkipped,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub deployments: Vec<DirectoryDeployment>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -82,4 +88,33 @@ pub struct AbiDocument {
     pub abi: String,
     pub abi_digest: String,
     pub source: Option<AbiSource>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DirectoryDeployment {
+    pub relative_path: String,
+    pub file_digest: String,
+    pub contract_name: String,
+    pub address: String,
+    pub chain_id: String,
+    pub transaction_hash: Option<String>,
+    pub abi_paths: Vec<String>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReadDirectoryDeploymentRequest {
+    pub scan_id: String,
+    pub relative_path: String,
+    pub expected_file_digest: String,
+    pub address: String,
+    pub expected_network: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AbiSelector {
+    pub selector: String,
+    pub signature: String,
 }

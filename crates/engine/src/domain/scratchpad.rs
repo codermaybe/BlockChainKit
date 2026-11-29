@@ -1,6 +1,9 @@
 //! Bounded, local-only codec requests. No operations, network, or secrets.
 use serde::{Deserialize, Serialize};
 
+mod local_evm;
+pub use local_evm::*;
+
 #[derive(Debug, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ScratchpadRequest {

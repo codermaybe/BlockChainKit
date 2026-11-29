@@ -10,11 +10,12 @@ mod artifacts;
 pub mod chain_inspector;
 pub mod contract_workbench;
 mod local_tools;
+pub mod rpc_console;
 pub mod signatures;
 pub use artifacts::{ArtifactEncodingDto, ArtifactPageDto, ArtifactPageRequest, artifact_page_dto};
 pub use local_tools::{
-    Base64Content, Base64DecodeDto, Base64DecodeRequest, decode_base64, read_draft_text,
-    run_scratchpad,
+    Base64Content, Base64DecodeDto, Base64DecodeRequest, calculate_storage_slot, decode_base64,
+    decode_raw_transaction, predict_deployment_address, read_draft_text, run_scratchpad,
 };
 
 use crate::domain::error::StructuredError;
@@ -28,7 +29,7 @@ use crate::engine::{CancelOutcome, EngineEvent, StartRequest};
 /// Exact protocol handshake between bundled Interaction Layer and Native
 /// Core (architecture-plan B14): versions must match exactly; there is no
 /// compatibility matrix.
-pub const PROTOCOL_VERSION: u32 = 14;
+pub const PROTOCOL_VERSION: u32 = 15;
 pub const CORE_IDENTITY: &str = "blockchainkit-native-core";
 pub const CAPABILITY_ACCOUNT_INSPECTION: &str = "account-inspection";
 
@@ -74,6 +75,12 @@ pub fn handshake() -> HandshakeDto {
             "evm-transaction-debug".into(),
             "evm-message-signatures".into(),
             "evm-transaction-rescue".into(),
+            "local-evm-inspection".into(),
+            "evm-call-trace".into(),
+            "evm-state-overrides".into(),
+            "local-deployment-discovery".into(),
+            "rpc-console-workbench".into(),
+            "local-address-labels".into(),
         ],
     }
 }
@@ -288,6 +295,8 @@ pub struct ArtifactDto {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ReadResultDto {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call_debug: Option<crate::domain::transaction_debug::CallDebugResult>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transaction_rescue: Option<crate::domain::transaction_rescue::TransactionRescue>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -632,6 +641,11 @@ pub fn operation_dto(record: &OperationRecord) -> OperationDto {
 
 fn read_result_dto(result: &ReadResult) -> ReadResultDto {
     ReadResultDto {
+        call_debug: if result.kind == ReadKind::CallDebug {
+            serde_json::from_str(&result.value).ok()
+        } else {
+            None
+        },
         transaction_rescue: if result.kind == ReadKind::TransactionRescue {
             serde_json::from_str(&result.value).ok()
         } else {
@@ -652,6 +666,7 @@ fn read_result_dto(result: &ReadResult) -> ReadResultDto {
             ReadKind::Signature => "signature",
             ReadKind::TransactionInspection => "transaction_inspection",
             ReadKind::TransactionDebug => "transaction_debug",
+            ReadKind::CallDebug => "call_debug",
             ReadKind::PendingObservation => "pending_observation",
             ReadKind::Diagnostic => "diagnostic",
             ReadKind::ChainId => "chain_id",

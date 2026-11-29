@@ -196,3 +196,53 @@ pub fn advance_console(
         _ => advance(from, transition),
     }
 }
+
+#[derive(Clone, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum DevNodeAction {
+    IncreaseTime {
+        seconds: String,
+    },
+    SetBalance {
+        address: String,
+        ether: String,
+    },
+    SetStorage {
+        address: String,
+        slot: String,
+        value: String,
+    },
+    Snapshot,
+    Revert {
+        snapshot_id: String,
+    },
+    Mine,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StartDevNodeRequest {
+    pub request_id: String,
+    pub endpoint: String,
+    pub expected_network: String,
+    pub action: DevNodeAction,
+    /// The explicitly labelled shortcut click authorizes exactly this action.
+    pub confirmed: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InspectRpcJsonRequest {
+    pub json: String,
+}
+#[derive(Debug, Serialize)]
+pub struct RpcJsonSegment {
+    pub text: String,
+    pub path: Option<String>,
+    pub decimal: Option<String>,
+}
+#[derive(Debug, Serialize)]
+pub struct RpcJsonPresentation {
+    pub formatted_json: String,
+    pub segments: Vec<RpcJsonSegment>,
+}

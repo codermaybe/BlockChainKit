@@ -33,7 +33,7 @@ use crate::ports::records::{
 };
 
 /// Current schema version. Bump only with a migration step in [`migrate`].
-const SCHEMA_VERSION: i64 = 19;
+const SCHEMA_VERSION: i64 = 20;
 const MAX_MANAGED_ARTIFACT_BYTES: u64 = 16 * 1024 * 1024;
 
 const SCHEMA_V1: &str = "
@@ -241,6 +241,10 @@ fn migrate(conn: &mut Connection) -> Result<(), StorageError> {
         CREATE INDEX IF NOT EXISTS idx_contract_target_context ON contract_target(chain_id, endpoint_fingerprint);")
             .map_err(sqlite_err)?;
     }
+    if found < 20 {
+        tx.execute_batch("CREATE TABLE IF NOT EXISTS address_label (chain_id TEXT NOT NULL,address TEXT NOT NULL,label TEXT NOT NULL,PRIMARY KEY(chain_id,address));").map_err(sqlite_err)?;
+    }
+    // V20 also adds frozen call-debug plans and call-tree results.
     // V19 adds verified transaction-rescue evidence and external replacement claims; no DDL changes.
     // V18 adds local message-signature plans/results and sign/local labels; no DDL changes.
     // V17 adds advanced/replacement plans and atomic nonce-owner transfer; no DDL changes.
@@ -1036,6 +1040,25 @@ where
 
 #[async_trait]
 impl RecordsPort for SqliteStore {
+    async fn address_labels(
+        &self,
+    ) -> Result<Vec<crate::domain::address_book::AddressLabel>, StorageError> {
+        address_book::list(self).await
+    }
+    async fn save_address_label(
+        &self,
+        label: crate::domain::address_book::AddressLabel,
+    ) -> Result<(), StorageError> {
+        address_book::save(self, label).await
+    }
+    async fn delete_address_label(
+        &self,
+        chain_id: String,
+        address: String,
+    ) -> Result<(), StorageError> {
+        address_book::delete(self, chain_id, address).await
+    }
+
     async fn claim_batch(
         &self,
         parent: ClaimRequest,
@@ -1303,3 +1326,5 @@ impl RecordsPort for SqliteStore {
         .await
     }
 }
+
+mod address_book;

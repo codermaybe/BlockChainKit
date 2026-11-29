@@ -20,3 +20,23 @@ pub fn run_scratchpad(
 pub fn read_draft_text(path: &str) -> Result<String, crate::domain::error::StructuredError> {
     crate::adapters::draft_text::read(path)
 }
+
+pub fn calculate_storage_slot(
+    request: crate::domain::scratchpad::StorageSlotRequest,
+) -> Result<crate::domain::scratchpad::StorageSlotResult, crate::domain::error::StructuredError> {
+    crate::adapters::scratchpad::calculate_storage_slot(request)
+}
+
+pub fn decode_raw_transaction(
+    request: crate::domain::scratchpad::RawTransactionRequest,
+) -> Result<crate::domain::scratchpad::RawTransactionResult, crate::domain::error::StructuredError>
+{
+    crate::adapters::scratchpad::decode_raw_transaction(request)
+}
+
+pub fn predict_deployment_address(
+    request: crate::domain::scratchpad::DeploymentAddressRequest,
+) -> Result<crate::domain::scratchpad::DeploymentAddressResult, crate::domain::error::StructuredError>
+{
+    crate::adapters::scratchpad::predict_deployment_address(request)
+}

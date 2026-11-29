@@ -17,3 +17,16 @@ pub(crate) async fn start_transaction_debug(
         .map(|record| interface::operation_dto(&record))
         .map_err(structured_to_dto)
 }
+
+#[tauri::command]
+pub(crate) async fn start_call_debug(
+    state: tauri::State<'_, AppState>,
+    request: engine::domain::transaction_debug::StartCallDebugRequest,
+) -> Result<OperationDto, ErrorDto> {
+    state
+        .engine
+        .start_call_debug(request)
+        .await
+        .map(|record| interface::operation_dto(&record))
+        .map_err(structured_to_dto)
+}
