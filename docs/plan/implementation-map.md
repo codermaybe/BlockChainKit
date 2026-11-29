@@ -501,3 +501,23 @@ Status: `BLOCKED`
 - 真实 Native loopback 验证 Storage、两行合约读取、节点管理请求未确认拒绝/确认执行/同 request_id 不重复执行、广播别名拒绝、Solana 账户 u64 最大值与交易状态/fee；UI 实际计算 transfer selector 得到 `0xa9059cbb`。共 13 个 localhost RPC，节点管理请求恰好派发一次，无 send 方法，无真实密钥或外部链调用。结果位于 `/tmp/blockchainkit-night-validation/native-results.json`、`native-rpc-calls.json`、`native-run.log`；数据目录与 app 日志一并留存。
 - 此验收范围为本机 Linux/WebKit、生产 Chromium 合成 IPC 与本地协议夹具；不宣称真实公共 RPC、Windows/macOS packaged 或人工鼠标/触控板全场景验证。专用 9234/9237 inspector 和 9766 预览进程已关闭，未操作用户 9754 服务。
 - Tauri workspace / all-targets / all-features Clippy `-D warnings` 最终通过（`/tmp/blockchainkit-night-tauri-clippy.log`），最终 diff --check 通过。桌面程序于 2026-11-29 04:19（Asia/Shanghai）生成。本轮停止在源代码、测试、生产前端和可运行桌面程序一致的验收版本，所有实现子任务已保存 Git，未推送。
+
+
+## 2026-11-29 后续：签名、交易 ABI 接力与滚动修复
+
+- 用户继续授权可选 EIP-191 / EIP-712 签名与地址恢复，并反馈 7702、Code / Storage 纵向滚动卡住。本轮仍保留单 ABI 目录，不恢复项目/目标管理；由两个执行者分别处理签名与链检查，统筹者负责公共接线、交叉审阅和整体验收。
+- 新增独立“签名与验签”入口。EIP-191 personal-sign 接受 UTF-8 或完整 hex 字节；EIP-712 接受完整 JSON 文本，展示 signing digest、domain separator、struct hash 与完整消息。恢复/比对预期地址无需身份，支持 65 字节 r/s/v 与 ERC-2098 紧凑签名；恢复只代表 EOA 密码学结果，不声称 EIP-1271 或业务授权成立。
+- 签名通过既有 Session Identity owner，使用 `prepare_message_signature` → 精确 plan digest 二次确认 → `execute_message_signature`。新增 `sign` Effect Class / `local` Adapter / `signature` Result grammar，以既有 Finite 状态转换、durable claim/record/event 实现，schema 18 阻止旧程序误读；IPC protocol 13 增量能力 `evm-message-signatures`。无通用 sign_hash IPC、无网络发送。签名可作为可执行授权，结果显式提示分享含义；成功记录落盘后才交付结果，重复执行只取原记录。
+- 输入/身份编辑、隐藏、模式切换使旧确认失效；离开签名模式清空未导入私钥。任务中心可重建只读签名结果，不恢复确认。Native 限制消息 128 KiB、JSON 深度/节点/数组/类型展开，拒绝重复键、丢失/未声明字段、超范围数值和事务 v；大整数使用带引号的十进制字符串。当前要求标准 EIP712Domain 字段顺序，明确拒绝递归类型。
+- 滚动缺陷已建立真实 CDP mouseWheel 红测：窄屏存在超出视区的内容但 scrollTop 始终为 0；移除内层 `.tool-page` 的滚动隔离后恢复。修复只撤掉链检查保留子页上的重复页面容器类，保持宽屏 ToolLayout 两栏独立滚动、窄屏壳层整页滚动。可重复脚本在 `scripts/browser/chain-inspector-scroll.mjs`，覆盖 7702、Code、Storage 两种宽度及左右内容区。
+- 交易结果新增“选择 ABI 分析交易”，将哈希、接收地址、原查询 RPC/网络作为一次性草稿带到合约交易调试。接收页清除旧 ABI/结果/写确认，要求重新明确选择目录 ABI 再分析；不自动 trace/发送，不修改全局 RPC 配置，Native 继续核验网络、交易 recipient 与实际文件 digest。
+- 实现版本：`2dc6359` 保存滚动修复、真实滚轮复验脚本与交易 ABI 接力；`cac710d` 保存签名/恢复、Native 生命周期、schema 18 与任务中心接线。未新增 SDK 或独立身份库，仅开启既有 Alloy 的 `eip712` feature。
+- Engine 最终回归覆盖 334 项通过、8 项预期忽略：完整轮次 333 passed / 1 failed / 8 ignored，唯一失败是未来 schema 拒绝测试仍断言 supported=17；更新为 18 后迁移文件 21/21 通过。签名专项 12/12，涵盖 EIP-712 Mail/2098 标准向量、UTF-8 字节长度、high-s 归一化、精确数值/输入边界、确认/取消竞争、重启恢复与秘密扫描。原失败日志保留于 `/tmp/blockchainkit-followup-engine.log`，迁移复验为 `/tmp/blockchainkit-followup-migration-final.log`。
+- 冻结源码后的完整前端测试 74 文件 / 348 项一次通过（745.75 秒，包含文件系统导入等待），报告 `/tmp/blockchainkit-followup-full-ui.{log,json}`。保留既有 React act 与高度测量提示；此前发现的签名隐藏后迟到 prepare 响应已通过取消当前 AbortController 修复，并有回归断言。Engine/Tauri workspace、all-targets、all-features Clippy `-D warnings`、两侧 fmt、全仓 ESLint 及 diff --check 通过。
+- 最终 Vite 构建与 Tauri `custom-protocol` 离线桌面调试构建通过，程序位于 `src-tauri/target/debug/blockchainkit`。保留 Browserslist 陈旧数据、入口 chunk 大于 500 kB 和插件耗时提示。日志为 `/tmp/blockchainkit-followup-vite-final.log`、`/tmp/blockchainkit-followup-tauri-build.log`、`/tmp/blockchainkit-followup-{engine,tauri}-clippy.log`、`/tmp/blockchainkit-followup-eslint-final.log`。
+- 最终生产产物入口 SHA-256 为 `562c199e9828e31228c75199d3057685c07bd2ff021c0b816268c54ce3f83b7e`。禁用缓存后重新完成 7702/Code/Storage 12/12 真实滚轮检查，底部实际进入视口；交易 → 原 BSC RPC/网络 → 目录 ABI → 显式参数分析全流程通过，仅一次 `start_transaction_debug`，`trace=false`，全局连接设置不变。报告 `/tmp/blockchainkit-night-validation/chain-inspector-final-build-acceptance.json`、`scroll-regression-final.json`、`transaction-abi-handoff-final.json`，原始红测保留。
+- 签名页同一最终产物的 72/72 布局/真实滚轮检查通过：1440/650 × 600、亮/暗主题、191 UTF-8/191 Hex/712、恢复/准备/签后、form/result。确认/取消按钮均可达，签后保留完整消息预览，无横向溢出，0 console/runtime errors；108 张最终截图及报告在 `/tmp/blockchainkit-signature-visual/`。此项使用合成 IPC；真实密码学由下一项验证。
+- 隔离 XDG 目录的实际 Linux/WebKit + Native IPC 验收通过：protocol 13 / 29 capabilities；随机生成临时身份，对 191 中文消息和 712 Mail 实际签名，检查未确认/错误 digest 拒绝、重复准备与执行幂等、65/64 字节恢复、预期地址不匹配、取消后不能签名以及记录无私钥/身份引用。桌面 UI 实际恢复和二次确认签名均通过，导入后私钥输入已清空。此前脚本仅匹配中文 label，在英文 Native 环境未找到字段；补齐双语选择器后复验通过，未改生产代码，首轮日志保留。
+- Native 报告为 `/tmp/blockchainkit-signature-validation/native-results.json`、`native-rpc-calls.json`、`native-run.log`。同时复验既有本地计算、Storage、合约批量读取、RPC 二次确认和 Solana 路径，共 13 个 loopback RPC、节点管理调用恰好一次，没有 send 方法或外部链广播；签名仅在本机进行。此范围不等于公共 RPC 或 Windows/macOS packaged 验证。
+- 人工复验：① 重启本轮构建的桌面程序，签名与验签 → 选 191 文本/Hex 或 712 完整 JSON，填签名恢复地址，可比对预期地址；② 切签名 → 导入会话身份 → 准备 → 核对完整消息/域/地址 → 确认，可到任务中心复看；③ 链数据的 7702/Code/Storage 在窄窗口实际滚到底；④ 链数据查询交易 → 选择 ABI 分析交易 → 单目录选择对应 ABI → 分析交易，核对 Input/Events/Error。恢复须提供对应原消息或完整 Typed Data，当前范围为 EOA，不包含合约 EIP-1271 验签。
+- 本轮专用 Native 进程和 9234 inspector 随验收退出，9237 Chromium / 9767 预览及其自身子进程已清理，未操作用户 9754 服务。于 2026-11-29 上午完成源代码、生产资源与本机桌面程序一致的验收版本；各实现子任务及本记录保存本地 Git，未推送。
