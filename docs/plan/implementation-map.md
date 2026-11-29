@@ -588,9 +588,36 @@ Status: `BLOCKED`
 
 ## 2026-11-29 调试能力整批接入
 
-状态：`IN_PROGRESS`。用户要求集中实现、接口冻结后统一验收；两个执行者按模块并行，统筹者负责接口、交叉审查及最终构建。保留单 ABI 目录与 Native Core 权威，不增加项目管理。
+状态：`COMPLETE`。本批实现、统一测试、最终生产资源与 Linux 桌面验收已完成（2026-11-29，Asia/Shanghai）。两个执行者按模块并行，统筹者完成接口、交叉审查与构建收口。保留单 ABI 目录与 Native Core 权威，不增加项目管理。
 
 - 执行者 A：交易/模拟 callTracer 调用树、ABI 目录候选与歧义展示、State Overrides、Foundry 部署候选。执行者 B：Storage 槽位计算器、Raw Signed Tx 离线解析、CREATE/CREATE2。统筹者：RPC 本地节点快捷操作/15 条会话历史/结果精确展示、全局快捷入口与非秘密地址标签、中央协议/版本接线。
 - 本地节点快捷操作将按钮点击本身作为对指定动作的一次授权，仅支持 Native 构造的有限动作并核验 loopback 与实际本地链身份。原始未知/远端节点管理方法继续审核，禁止增加独立 unsafe 开关；保留 durable claim、执行记录与不确定结果，不自动重发。
 - 实施期只做必要定向检查，不由各执行者分别跑全量测试、Clippy 或打包。中央接口接齐后集中 Rust 检查；源码冻结后执行一次全量 UI/Rust、lint/fmt/Clippy、最终前端/桌面构建与组合浏览器/隔离 Anvil 验收。发现问题只复跑受影响范围，避免因工具启动重复验证已通过范围。
 - ABI selector 候选可能冲突，保持明确歧义；State Override 依赖节点能力，不支持时不静默移除；Raw Tx 本地校验限于字节、签名和字段，不能证明链上实际执行。
+
+
+#### 本批实现收口（2026-11-29，已验收）
+
+- Native 协议升至 15，SQLite schema 升至 20；新增 call-debug 计划/结果和按链地址标签表，旧版本拒绝打开新记录。未增加生产依赖。
+- 调用树复用 finite read lifecycle，保存完整原始 trace，区分代码地址与执行上下文；显示 CALL/DELEGATECALL/STATICCALL、Gas、失败路径及显式 ABI 绑定的 input/output/revert。目录 selector 索引冻结进计划，未绑定调用保留最多 16 个来源候选与总数，选择后需显式重新查询；树投影最多 256 帧/32 层，超限保留原始证据。
+- eth_call / debug_traceCall 支持 balance、nonce、code、stateDiff 覆盖，最多 16 个地址/256 个槽位；覆盖不会进入真实写计划，不支持时保持节点错误。Foundry run-latest 部署候选在采用前重新核验链与文件摘要，仅填地址/ABI 草稿，不保存 Contract Target。
+- Storage 折叠计算器支持 1–2 层 address/uint256/bytes32 mapping、动态数组 packed 或显式多槽布局、ERC-7201，并可填入后显式查询。返回完整存储字与 byte/bit offset，不推测结构体布局或数组长度。
+- CodecTools 增加离线 Raw Signed Tx 与 CREATE/CREATE2。Raw Tx 接受 canonical Legacy/type1/2/3/4 交易本体，恢复外层 signer，并显示 7702 authorization signer；拒绝尾随字节、非规范编码、无效/高 s 外层签名以及 4844 sidecar 网络包装。不广播、不落盘 raw 草稿，解析后/隐藏时清空输入，大 calldata 延迟展开。签名恢复不证明余额、nonce、授权可执行性、KZG 或链上收录。
+- RPC 本地快捷条提供精确 ETH 余额、slot/value、快进、Mine、Snapshot/Revert。会话历史仅保存最多 15 个 durable Operation ID 引用；切节点可保留来源响应并固定对照。Native 精确格式化 JSON，hex tooltip 同时显示 JSON 路径与十进制。未知请求仍明确审核；快捷条仅对无凭据 loopback、实际链 31337/1337 直接按按钮授权。
+- RPC 丢 IPC 回复时按实际连接、规范方法/参数复用 request claim，通用/快捷入口一致，改其它草稿不丢未决 claim；未决上限 32。Snapshot 按节点/链隔离，成功 reset 或失效 revert 清除对应缓存。
+- Ctrl/Cmd+K 支持工具名、地址、交易 hash 与长 hex，目标面板仍使用 Native 校验；明确读入口可执行查询，签名/广播不随 handoff 授权。非秘密地址标签由 SQLite 保存，按链隔离、最多 256 条；地址输入支持下拉与唯一 @标签，trace/交易结果展示标签。
+- 源浏览器首轮已通过宽屏亮色 Storage/Raw/CREATE/CREATE2 的 8 项滚动及 8 项操作检查；RPC lazy import 遇开发服务器/FUSE I/O 停顿，未得到业务断言。已停止自有临时开发服务，保留现场；余下矩阵改用统一生产资源，用户 9754 服务未操作。完整测试、严格检查、最终桌面与真实 Native 验收结果继续回填本节。
+
+
+#### 本批最终验收与交付
+
+- 保存两片本地 Git：`5f99971`（Native call trace、State Overrides、Foundry、本地 EVM 计算与 RPC/标签接口）、`9838a59`（面板、导航、RPC 工作台和回归）；本验收记录另存文档提交。未推送，未改变单 ABI 目录或恢复项目管理。
+- Engine 全量初轮 371 passed / 1 failed / 8 ignored。唯一失败是旧 ABI 扫描断言不再允许出现 `balanceOf`；改为核对公开 selector 索引且仍禁止泄漏 ABI 正文、inputs、outputs 后，定向 lib / abi_directory / transaction_debug 共 73/73 通过，合并覆盖 372 项通过、8 项按原条件忽略。Engine/Tauri strict Clippy、fmt、全仓 ESLint及最后新增测试的窄 lint通过；提交白名单、秘密模式和 whitespace 检查通过。日志 `/tmp/blockchainkit-debug-final-engine.log`、`/tmp/blockchainkit-debug-native-fixed.log`、`/tmp/blockchainkit-debug-engine-clippy-fixed.log`、`/tmp/blockchainkit-debug-final-tauri-clippy.log`、`/tmp/blockchainkit-debug-final-lint.log`、`/tmp/blockchainkit-debug-lint-final-delta.log`。
+- 前端完整 84 文件 / 425 项通过（122.02s），包括重复同地址 handoff、隐藏迟到响应、16 个 Trace ABI 绑定容量和壳层懒导航。原仓库位于 NTFS/FUSE，首轮 fork worker 与单文件 thread 探针在文件读取时停滞，未执行部分断言；不把环境中止计为通过。复制同版本 Node、运行时依赖及项目文件到原生文件系统后，逐文件 SHA-256 校验，保留测试隔离与原断言，2 文件 33 项 pilot及全量通过。排除依赖文档时误跳过 History 运行时文件的副本问题已补齐校验；未改生产依赖/测试超时。236 个项目文件在测试后再次与源码/manifest三方一致，绑定 `9838a59`。证据 `/tmp/blockchainkit-ui-nativefs-full.log`、`/tmp/blockchainkit-frontend-validation-ddqc19fq-evidence/`、`/tmp/blockchainkit-debug-source-acceptance.json`。
+- 最终 Vite 生产构建在同一哈希一致副本完成，61 个产物文件回拷并校验；`dist/index.html` SHA-256 为 `8bad0e65a787aaf87e8ba62e769d9c54f24ccb6f0bf23b52df78379b797a56f2`。保留既有 Browserslist 数据/大 chunk 提示及部分 React act 测试提示，不将它们记为失败。Tauri custom-protocol 调试构建成功；构建父进程在 Cargo Finished 后收到 TERM、未保存完成 marker，因此以未改源的同一命令确认缓存构建退出 0（没有重新编译）。日志 `/tmp/blockchainkit-debug-vite-nativefs.log`、`/tmp/blockchainkit-debug-desktop-build.log`、`/tmp/blockchainkit-debug-desktop-completion.log`，产物清单 `/tmp/blockchainkit-debug-{dist,desktop}-manifest.json`。
+- 本机桌面产物 `src-tauri/target/debug/blockchainkit`，生成时间 **2026-11-29 13:35:33 Asia/Shanghai**，SHA-256 `90fc037e6e74d441062fefb69bc6ecfb5c6fbe0fd9f81bc90befc1d6776d2743`。以下两组真实桌面验收使用此产物；未将旧桌面程序作为本批证据。
+- 浏览器合计 64/64 滚轮到底/无横溢出检查、76/76 功能断言、console error 0，覆盖1440/650宽度与明暗主题。B为48项布局+40功能（保留早期源视图8项，最终生产资源补40项）；A为最终生产资源16项布局+36功能。覆盖Storage计算/填槽、Raw清空/延迟详情、CREATE/CREATE2、RPC历史/claim复用、状态覆盖精度、Foundry草稿、调用树失败路径及ABI候选绑定重查。证据 `/tmp/blockchainkit-local-evm-browser/{report.json,ACCEPTANCE.md}` 与 `/tmp/blockchainkit-call-trace-validation/{browser-report.json,acceptance-summary.md}`。浏览器Native IPC为合成fixture；实际RPC由下述桌面验收独立证明。
+- 真实 Linux/WebKit + Native IPC + 独立 Anvil：B **14/14组**通过，含本地mapping/ERC-7201/packed数组、CREATE/CREATE2向量、Raw签名恢复/拒绝尾随与sidecar、按链标签CRUD和实际UI别名、Ctrl+K只填草稿、精确余额/slot、Snapshot/Revert/时间/出块、同claim只执行一次、实际链核验、15条历史、精确JSON tooltip、实际31337快捷Mine与Raw输入清空；raw字节不进入Operation记录。证据 `/tmp/blockchainkit-local-evm-native/{native-results.json,native-cleanup.json}`。
+- 真实调用树/状态覆盖 **6/6组**通过：隔离节点部署 CALL→DELEGATECALL→STATICCALL，区分代理执行上下文与代码地址；失败交易保留原始树并按显式绑定解码 `Denied(uint256)`；eth_call/debug_traceCall覆盖返回42而链上原slot仍为0；拒绝重复覆盖地址；Foundry真实run-latest采用前核验，错链/文件变更拒绝；WebKit任务中心失败路径切换不会重新执行网络请求。证据 `/tmp/blockchainkit-call-trace-validation/{native-results.json,native-cleanup.json}`。测试部署和广播仅发生在隔离loopback Anvil，所有专用桌面、节点、Chrome及静态服务均已退出，用户9754服务未操作。
+- 本轮范围之外仍保留：卡单救援的 `eth_simulateV1`、type3/4/部署替换和整池导入；Raw解析不广播、不可证明业务执行或KZG；节点不支持trace/overrides时保留错误；Foundry列表仅填草稿，不生成目标库；RPC常用片段跨会话收藏未实现（本轮为15条会话历史）。未声称公共RPC、Windows/macOS或正式安装包已经实测。
+- 手工入口：① 合约交互选择ABI目录后看「调用树」和State Overrides；交易hash可从链数据或Ctrl+K送入目录ABI分析；② 链数据→Code/Storage展开槽位计算器；③ 编码与哈希→Raw Signed Tx或CREATE/CREATE2；④ 辅助工具→RPC控制台展开Anvil快捷条，使用15条历史、固定对照与hex提示；⑤ Ctrl/Cmd+K输入工具/地址/hash，搜索地址标签可维护按链别名。
