@@ -203,6 +203,80 @@ fn maximum_fee(plan: &TransactionPlan) -> Result<U256, StructuredError> {
 
 #[async_trait]
 impl TransactionPort for EvmTransactions {
+    async fn preview_message(
+        &self,
+        reference: &str,
+        intent: &crate::domain::signatures::MessageIntent,
+    ) -> Result<crate::domain::signatures::SignaturePreview, StructuredError> {
+        let preview = super::signatures::inspect(intent.clone())?;
+        let public = serde_json::to_string(&preview)
+            .map_err(|_| invalid("signature preview cannot be represented"))?;
+        let identities = self.identities.lock().await;
+        if !identities.contains_key(reference) {
+            return Err(invalid("session identity is unavailable"));
+        }
+        for identity in identities.values() {
+            use base64::{Engine as _, engine::general_purpose::STANDARD};
+            let secret = identity.secret.trim().trim_start_matches("0x");
+            let raw = hex::decode(secret).map_err(|_| invalid("session identity is invalid"))?;
+            if public
+                .to_ascii_lowercase()
+                .contains(&secret.to_ascii_lowercase())
+                || public.contains(&hex::encode(secret.as_bytes()))
+                || public.contains(&hex::encode(identity.secret.as_bytes()))
+                || public.contains(&STANDARD.encode(secret.as_bytes()))
+                || public.contains(&STANDARD.encode(identity.secret.as_bytes()))
+                || public.contains(&STANDARD.encode(raw))
+            {
+                return Err(invalid("message contains session secret material"));
+            }
+        }
+        Ok(preview)
+    }
+
+    async fn sign_message(
+        &self,
+        reference: &str,
+        preview: &crate::domain::signatures::SignaturePreview,
+    ) -> Result<crate::domain::signatures::RecoveredSignature, StructuredError> {
+        use alloy_signer::SignerSync;
+        if self.preview_message(reference, &preview.intent).await? != *preview {
+            return Err(invalid(
+                "message preview differs from its reviewed contents",
+            ));
+        }
+        // Hold the same identity lock as forget_identity until signing ends.
+        let identities = self.identities.lock().await;
+        let identity = identities
+            .get(reference)
+            .ok_or_else(|| invalid("session identity is unavailable"))?;
+        let signer: PrivateKeySigner = identity
+            .secret
+            .trim()
+            .trim_start_matches("0x")
+            .parse()
+            .map_err(|_| invalid("session identity is invalid"))?;
+        let digest = preview
+            .signing_digest
+            .parse()
+            .map_err(|_| invalid("signature digest is invalid"))?;
+        let signature = signer
+            .sign_hash_sync(&digest)
+            .map_err(|_| invalid("local message signing failed"))?;
+        let recovered =
+            super::signatures::recover(crate::domain::signatures::RecoverSignatureRequest {
+                intent: preview.intent.clone(),
+                signature: format!("0x{}", hex::encode(signature.as_bytes())),
+                expected_address: Some(identity.address.clone()),
+            })?;
+        if recovered.matches_expected != Some(true) {
+            return Err(invalid(
+                "signed message did not recover the reviewed identity",
+            ));
+        }
+        Ok(recovered)
+    }
+
     async fn validate_batch(
         &self,
         connection: &WriteConnection,

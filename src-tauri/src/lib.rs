@@ -9,6 +9,7 @@ mod chain_inspector;
 mod contract_workbench;
 mod rpc_console;
 mod scratchpad;
+mod signatures;
 mod solana_inspection;
 mod transaction_debug;
 
@@ -108,6 +109,10 @@ pub fn run() -> tauri::Result<()> {
             decode_base64,
             scratchpad::run_scratchpad,
             scratchpad::read_draft_text,
+            signatures::inspect_signature_message,
+            signatures::recover_message_signer,
+            signatures::prepare_message_signature,
+            signatures::execute_message_signature,
             chain_inspector::decode_receipt_log,
             chain_inspector::inspect_account_code,
             chain_inspector::normalize_account_query,

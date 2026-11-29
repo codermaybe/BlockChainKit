@@ -11,6 +11,7 @@ import {
   Radio,
   ScrollText,
   Send,
+  Signature,
   Settings2,
 } from "lucide-react";
 
@@ -51,6 +52,7 @@ export const shellGroups = [
     items: [
       { id: "batch-ops", labelKey: "nav.batch-ops", descKey: "page.batch-ops", icon: Boxes, toolKey: "batch-suite" },
       { id: "codecs", labelKey: "nav.codecs", descKey: "page.codecs", icon: Binary, toolKey: "codec-tools" },
+      { id: "signatures", labelKey: "nav.signatures", descKey: "page.signatures", icon: Signature, toolKey: "signature-tools" },
     ],
   },
   {

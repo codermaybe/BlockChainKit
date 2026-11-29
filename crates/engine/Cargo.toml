@@ -20,7 +20,7 @@ thiserror = "2"
 url = "2"
 rusqlite = { version = "0.37", features = ["bundled"] }
 alloy-primitives = { version = "1", default-features = false, features = ["std"] }
-alloy-dyn-abi = { version = "1" }
+alloy-dyn-abi = { version = "1", features = ["eip712"] }
 alloy-json-abi = { version = "1", features = ["serde_json"] }
 alloy-signer = { version = "1" }
 alloy-signer-local = { version = "1", default-features = false }

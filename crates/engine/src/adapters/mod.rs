@@ -19,6 +19,7 @@ pub mod explorer;
 mod http;
 pub(crate) mod local_base64;
 pub(crate) mod scratchpad;
+pub(crate) mod signatures;
 
 pub mod solana;
 mod solana_inspection;

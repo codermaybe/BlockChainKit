@@ -27,6 +27,7 @@ pub mod diagnostics;
 pub mod local_tools;
 pub mod rpc_console;
 pub mod scratchpad;
+pub mod signatures;
 
 pub mod pending;
 pub mod transaction_debug;

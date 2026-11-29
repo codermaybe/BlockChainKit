@@ -33,7 +33,7 @@ use crate::ports::records::{
 };
 
 /// Current schema version. Bump only with a migration step in [`migrate`].
-const SCHEMA_VERSION: i64 = 17;
+const SCHEMA_VERSION: i64 = 18;
 const MAX_MANAGED_ARTIFACT_BYTES: u64 = 16 * 1024 * 1024;
 
 const SCHEMA_V1: &str = "
@@ -241,6 +241,7 @@ fn migrate(conn: &mut Connection) -> Result<(), StorageError> {
         CREATE INDEX IF NOT EXISTS idx_contract_target_context ON contract_target(chain_id, endpoint_fingerprint);")
             .map_err(sqlite_err)?;
     }
+    // V18 adds local message-signature plans/results and sign/local labels; no DDL changes.
     // V17 adds advanced/replacement plans and atomic nonce-owner transfer; no DDL changes.
     // V16 adds Console plans and node_administration/unknown effect labels.
     // V15 adds frozen ABI transaction-debug plans/results; no DDL or row changes.
@@ -308,6 +309,7 @@ fn record_from_row(row: RecordRow) -> Result<OperationRecord, StorageError> {
         })?;
     let adapter_kind = match row.adapter_kind.as_str() {
         "fake" => AdapterKind::Fake,
+        "local" => AdapterKind::Local,
         "json_rpc" => AdapterKind::JsonRpc,
         "explorer" => AdapterKind::Explorer,
         "solana" => AdapterKind::Solana,
@@ -319,6 +321,7 @@ fn record_from_row(row: RecordRow) -> Result<OperationRecord, StorageError> {
     };
     let effect_class = match row.effect_class.as_str() {
         "read" => EffectClass::Read,
+        "sign" => EffectClass::Sign,
         "broadcast" => EffectClass::Broadcast,
         "node_administration" => EffectClass::NodeAdministration,
         "unknown" => EffectClass::Unknown,

@@ -14,6 +14,7 @@ mod pending;
 mod preparations;
 mod read_batches;
 mod rpc_console;
+mod signatures;
 mod solana_inspection;
 mod transaction_debug;
 mod transaction_trace;
@@ -124,6 +125,8 @@ pub struct ExternalServices {
 }
 
 struct Inner {
+    signature_runtime: Mutex<HashMap<OperationId, signatures::SignatureRuntime>>,
+    signature_gate: Mutex<()>,
     abi_files: Option<Arc<dyn crate::ports::abi_files::AbiFilesPort>>,
     abi_file_slots: Arc<Semaphore>,
     abi_directory: Mutex<abi_directory::DirectoryState>,
@@ -307,6 +310,8 @@ impl Engine {
         let (events, _) = broadcast::channel(config.event_capacity.max(4));
         Ok(Arc::new(Engine {
             inner: Arc::new(Inner {
+                signature_runtime: Mutex::new(HashMap::new()),
+                signature_gate: Mutex::new(()),
                 abi_files: services.abi_files,
                 abi_file_slots: Arc::new(Semaphore::new(2)),
                 abi_directory: Mutex::new(abi_directory::DirectoryState::default()),
@@ -649,6 +654,15 @@ impl Engine {
             .get_record(op)
             .await
             .map_err(storage_error)?;
+        if record.as_ref().is_some_and(|record| {
+            record
+                .plan_snapshot
+                .get("kind")
+                .and_then(serde_json::Value::as_str)
+                == Some("evm_message_signature")
+        }) {
+            return self.cancel_signature(op).await;
+        }
         if record
             .as_ref()
             .is_some_and(crate::domain::batch::is_write_batch)

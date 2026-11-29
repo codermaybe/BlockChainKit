@@ -15,6 +15,7 @@ const ContractEventListener = lazy(() => import("../components/features/evm/adva
 const WalletTransactionHistory = lazy(() => import("../components/features/evm/advanced/WalletTransactionHistory.jsx"));
 const CodecTools = lazy(() => import("../components/features/tools/CodecTools.jsx"));
 const RpcConsole = lazy(() => import("../components/features/evm/advanced/RpcConsole.jsx"));
+const SignatureTools = lazy(() => import("../components/features/tools/SignatureTools.jsx"));
 
 export const DEFAULT_ACTIVE_KEY = "eth-balance";
 export const DEFAULT_OPEN_KEYS = ["ethereum", "efficiency"];
@@ -59,6 +60,7 @@ const TOOL_SECTIONS = [
     tools: [
       { key: "batch-suite", label: "批量任务工作台", component: BatchToolTab },
       { key: "codec-tools", label: "编码与哈希工具", component: CodecTools },
+      { key: "signature-tools", label: "签名与验签", component: SignatureTools },
     ],
   },
 ];

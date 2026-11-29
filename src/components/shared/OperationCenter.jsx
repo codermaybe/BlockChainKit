@@ -16,6 +16,7 @@ import { SolanaInspectionResult } from "../features/solana/SolanaInspector.jsx";
 import { getEvmReadBatch, getEvmWriteBatch, getEvmObservation, getOperation, getPendingTransactions } from "../../native/client.js";
 import { DataList, Mono, StateTag, TechDetails } from "../kit/workspace.jsx";
 import ArtifactViewer from "./ArtifactViewer.jsx";
+import SignatureResult from "./SignatureResult.jsx";
 
 const PAGE_SIZE = 50;
 const CANCELLABLE = new Set(["prepared", "running", "cancel_requested"]);
@@ -23,6 +24,7 @@ const json = (value) => JSON.stringify(value, null, 2);
 
 function operationLabel(record) {
   const plan = record.plan_snapshot;
+  if (plan.kind === "evm_message_signature") return "EVM Message Signature";
   if (plan.kind === "rpc_console") return `RPC ${plan.request.method}`;
   if (plan.kind === "solana_inspection") return `Solana ${plan.query.kind}`;
   if (plan.kind === "solana_read_batch") return "Solana Read Batch";
@@ -186,9 +188,10 @@ function OperationDetail({ operation, onChange, onContinuation, active, zh }) {
     {notice && <Alert title={notice} type="info" showIcon />}
     {isPending ? (batch && <PendingTransactionsPanel key={operation.id} observation={batch} active={active} onChange={(next) => onChange(next.operation)} onContinuation={onContinuation} />) : isObservation ? (batch && <ObservationOperationPanel key={operation.id} observation={batch} active={active} onContinuation={onContinuation} />) : isBatch ? (batch && (isSolana ? <SolanaReadBatchPanel key={operation.id} batch={batch} active={active} /> : isReadBatch ? <ReadBatchOperationPanel key={operation.id} batch={batch} active={active} /> : <BatchOperationPanel key={operation.id} batch={batch} active={active} />)) : operation.effect_class === "broadcast" && operation.plan_snapshot.transaction
       ? <WriteOperationPanel operation={operation} onChange={onChange} active={active} />
+      : operation.plan_snapshot.kind === "evm_message_signature" ? <SignatureResult operation={operation} />
       : operation.plan_snapshot.kind === "solana_inspection" ? <SolanaInspectionResult operation={operation} />
       : operation.result?.transaction_debug ? <ContractDebugResult operation={operation} active={active} />
-      : operation.result?.transaction_inspection ? <TransactionInspectionPanel operation={operation} />
+      : operation.result?.transaction_inspection ? <TransactionInspectionPanel operation={operation} active={active} />
       : <>
         {operation.error && <Alert type="error" showIcon title={operation.error.message} description={json(operation.error)} />}
         {operation.result && <TechDetails summary={zh ? "原始结果" : "Raw result"}>{() => <pre className="m-0 max-h-72 overflow-auto whitespace-pre-wrap text-xs">{json(operation.result)}</pre>}</TechDetails>}

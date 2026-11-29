@@ -268,6 +268,15 @@ pub(crate) fn json_value(value: &DynSolValue) -> Value {
         DynSolValue::Array(values)
         | DynSolValue::FixedArray(values)
         | DynSolValue::Tuple(values) => Value::Array(values.iter().map(json_value).collect()),
+        DynSolValue::CustomStruct {
+            prop_names, tuple, ..
+        } => Value::Object(
+            prop_names
+                .iter()
+                .cloned()
+                .zip(tuple.iter().map(json_value))
+                .collect(),
+        ),
     }
 }
 

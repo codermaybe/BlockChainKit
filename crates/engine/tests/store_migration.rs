@@ -79,7 +79,7 @@ async fn newer_schema_is_refused_never_downgraded() {
     match refusal {
         Err(StorageError::SchemaTooNew { found, supported }) => {
             assert_eq!(found, 99);
-            assert_eq!(supported, 17);
+            assert_eq!(supported, 18);
         }
         other => panic!("expected SchemaTooNew, got {other:?}"),
     }
@@ -119,7 +119,7 @@ async fn version_two_records_survive_the_write_lifecycle_migration() {
             |row| row.get(0),
         )
         .unwrap();
-    assert_eq!(version, "17");
+    assert_eq!(version, "18");
 }
 
 #[tokio::test]
@@ -149,7 +149,7 @@ async fn version_three_migration_preserves_write_results_claims_and_nonce_owners
             |row| row.get::<_, String>(0)
         )
         .unwrap(),
-        "17"
+        "18"
     );
     assert_eq!(conn.query_row("SELECT operation_id FROM nonce_claim WHERE chain_id = '1' AND address = 'sender' AND nonce = '7'", [], |row| row.get::<_, i64>(0)).unwrap(), 7);
 }
@@ -328,7 +328,7 @@ async fn version_six_read_result_trace_and_request_claim_survive_observation_mig
             |r| r.get::<_, String>(0)
         )
         .unwrap(),
-        "17"
+        "18"
     );
 }
 
@@ -403,7 +403,7 @@ async fn version_seven_dormant_observation_and_checkpoint_survive_preparation_mi
             |r| r.get::<_, String>(0)
         )
         .unwrap(),
-        "17"
+        "18"
     );
 }
 
@@ -612,7 +612,7 @@ async fn version_ten_records_and_claims_survive_diagnostic_grammar_migration() {
             |row| row.get::<_, String>(0)
         )
         .unwrap(),
-        "17"
+        "18"
     );
 }
 
@@ -723,7 +723,7 @@ async fn assert_recent_schema_migration(version: u32) {
             |row| row.get::<_, String>(0)
         )
         .unwrap(),
-        "17"
+        "18"
     );
     assert_eq!(conn.query_row("SELECT operation_id FROM nonce_claim WHERE chain_id='1' AND address='sender' AND nonce='7'", [], |row| row.get::<_, i64>(0)).unwrap(), record.id.0);
     if version == 12 {
@@ -1037,4 +1037,66 @@ async fn version_fifteen_migration_preserves_records_and_accepts_console_effect_
 #[tokio::test]
 async fn version_sixteen_preserves_records_artifacts_claims_and_nonce_ownership() {
     assert_recent_schema_migration(16).await;
+}
+
+#[tokio::test]
+async fn version_seventeen_preserves_records_and_roundtrips_local_signature_results() {
+    use engine::domain::operation::{
+        AdapterKind, EffectClass, OperationState, ReadKind, ReadResult,
+    };
+    use engine::ports::records::{ClaimRequest, RecordPatchFields};
+    use serde_json::json;
+
+    assert_recent_schema_migration(17).await;
+    let dir = TempDir::new("store-signature-grammar");
+    let store = open_store(dir.path()).await;
+    let prepared = store
+        .claim_and_create(ClaimRequest {
+            now_ms: 1,
+            request_id: "local-signature".into(),
+            plan_digest: "frozen-message".into(),
+            plan_snapshot: json!({"kind":"evm_message_signature","message":"public message"}),
+            adapter_kind: AdapterKind::Local,
+            effect_class: EffectClass::Sign,
+            source_operation_id: None,
+            first_entries: vec![],
+        })
+        .await
+        .unwrap()
+        .record;
+    store
+        .commit_transition(
+            prepared.id,
+            OperationState::Prepared,
+            OperationState::Running,
+            RecordPatchFields::default(),
+            vec![],
+        )
+        .await
+        .unwrap();
+    let completed = store
+        .commit_transition(
+            prepared.id,
+            OperationState::Running,
+            OperationState::Succeeded,
+            RecordPatchFields {
+                result: Some(ReadResult {
+                    kind: ReadKind::Signature,
+                    value: "public signature evidence".into(),
+                    raw_size: 25,
+                    artifact: None,
+                }),
+                ..Default::default()
+            },
+            vec![],
+        )
+        .await
+        .unwrap()
+        .record;
+    drop(store);
+    let reopened = open_store(dir.path()).await;
+    assert_eq!(
+        reopened.get_record(completed.id).await.unwrap(),
+        Some(completed)
+    );
 }

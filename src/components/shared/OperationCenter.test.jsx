@@ -138,3 +138,26 @@ it("opens saved ABI debug evidence without a live directory or requesting anothe
   await screen.findByText("debug-abi: frozen-abi-version");
   expect(screen.queryByRole("button", { name: "trace" })).toBeNull();
 });
+
+it("restores signature evidence without offering to sign the saved plan again", async () => {
+  const signed = {
+    ...record, state: "succeeded", effect_class: "sign", adapter_kind: "local",
+    plan_snapshot: { kind: "evm_message_signature", preview: {
+      intent: { kind: "personal", encoding: "utf8", message: "reviewed message" },
+      signing_digest: "0xdigest", message_bytes: 16, warnings: [],
+    } },
+    result: { kind: "signature", value: JSON.stringify({
+      recovered_address: "0x1111111111111111111111111111111111111111",
+      matches_expected: true, canonical_signature: "0xcanonical", compact_signature: "0xcompact",
+    }) },
+  };
+  render(<OperationCenter active />);
+  act(() => snapshot([signed]));
+  fireEvent.click(screen.getByRole("button", { name: "查看 #7" }));
+  await screen.findByText("reviewed message");
+  expect(screen.getByText("与预期地址一致")).toBeInTheDocument();
+  expect(screen.getByText("0xcanonical")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "确认签名" })).toBeNull();
+  expect(screen.queryByLabelText("会话签名私钥")).toBeNull();
+  expect(cancelOperation).not.toHaveBeenCalled();
+});

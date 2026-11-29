@@ -25,6 +25,28 @@ pub struct SignedTransaction {
 /// All returned errors and emitted evidence are non-secret. Adapters scrub
 /// connection credentials before returning protocol failure details.
 pub trait TransactionPort: Send + Sync {
+    /// Computes a reviewable message preview without signing. Session secrets
+    /// must not be allowed into a durable message plan.
+    async fn preview_message(
+        &self,
+        _reference: &str,
+        _intent: &crate::domain::signatures::MessageIntent,
+    ) -> Result<crate::domain::signatures::SignaturePreview, StructuredError> {
+        Err(crate::domain::error::invalid_request(
+            "message signing is unavailable",
+        ))
+    }
+    /// Signs a complete, reviewed message. Raw prehash signing is deliberately
+    /// absent from this port; adapters recompute and compare every preview.
+    async fn sign_message(
+        &self,
+        _reference: &str,
+        _preview: &crate::domain::signatures::SignaturePreview,
+    ) -> Result<crate::domain::signatures::RecoveredSignature, StructuredError> {
+        Err(crate::domain::error::invalid_request(
+            "message signing is unavailable",
+        ))
+    }
     async fn import_identity(&self, secret: String) -> Result<SessionIdentity, StructuredError>;
     async fn revoke_identity(&self, reference: &str) -> Result<(), StructuredError>;
     async fn identity(&self, reference: &str) -> Result<SessionIdentity, StructuredError>;

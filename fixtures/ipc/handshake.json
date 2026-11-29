@@ -29,6 +29,7 @@
     "evm-contract-workbench",
     "evm-rpc-console",
     "local-abi-directory",
-    "evm-transaction-debug"
+    "evm-transaction-debug",
+    "evm-message-signatures"
   ]
 }

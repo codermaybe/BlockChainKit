@@ -10,6 +10,7 @@ mod artifacts;
 pub mod chain_inspector;
 pub mod contract_workbench;
 mod local_tools;
+pub mod signatures;
 pub use artifacts::{ArtifactEncodingDto, ArtifactPageDto, ArtifactPageRequest, artifact_page_dto};
 pub use local_tools::{
     Base64Content, Base64DecodeDto, Base64DecodeRequest, decode_base64, read_draft_text,
@@ -71,6 +72,7 @@ pub fn handshake() -> HandshakeDto {
             "evm-rpc-console".into(),
             "local-abi-directory".into(),
             "evm-transaction-debug".into(),
+            "evm-message-signatures".into(),
         ],
     }
 }
@@ -638,6 +640,7 @@ fn read_result_dto(result: &ReadResult) -> ReadResultDto {
             None
         },
         kind: match result.kind {
+            ReadKind::Signature => "signature",
             ReadKind::TransactionInspection => "transaction_inspection",
             ReadKind::TransactionDebug => "transaction_debug",
             ReadKind::PendingObservation => "pending_observation",

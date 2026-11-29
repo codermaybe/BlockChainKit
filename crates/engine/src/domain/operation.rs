@@ -78,6 +78,7 @@ impl OperationState {
 #[serde(rename_all = "snake_case")]
 pub enum EffectClass {
     Read,
+    Sign,
     Broadcast,
     NodeAdministration,
     Unknown,
@@ -87,6 +88,7 @@ impl EffectClass {
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::Read => "read",
+            Self::Sign => "sign",
             Self::Broadcast => "broadcast",
             Self::NodeAdministration => "node_administration",
             Self::Unknown => "unknown",
@@ -100,6 +102,7 @@ impl EffectClass {
 #[serde(rename_all = "snake_case")]
 pub enum AdapterKind {
     Fake,
+    Local,
     JsonRpc,
     Explorer,
     Solana,
@@ -109,6 +112,7 @@ impl AdapterKind {
     pub fn as_str(&self) -> &'static str {
         match self {
             AdapterKind::Fake => "fake",
+            AdapterKind::Local => "local",
             AdapterKind::JsonRpc => "json_rpc",
             AdapterKind::Explorer => "explorer",
             AdapterKind::Solana => "solana",
@@ -200,6 +204,7 @@ pub fn advance_write(
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ReadKind {
+    Signature,
     TransactionDebug,
     TransactionInspection,
     PendingObservation,
@@ -221,6 +226,7 @@ pub enum ReadKind {
 impl ReadKind {
     pub fn as_str(&self) -> &'static str {
         match self {
+            ReadKind::Signature => "signature",
             ReadKind::TransactionInspection => "transaction_inspection",
             ReadKind::TransactionDebug => "transaction_debug",
             ReadKind::PendingObservation => "pending_observation",
