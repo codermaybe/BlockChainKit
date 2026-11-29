@@ -521,3 +521,76 @@ Status: `BLOCKED`
 - Native 报告为 `/tmp/blockchainkit-signature-validation/native-results.json`、`native-rpc-calls.json`、`native-run.log`。同时复验既有本地计算、Storage、合约批量读取、RPC 二次确认和 Solana 路径，共 13 个 loopback RPC、节点管理调用恰好一次，没有 send 方法或外部链广播；签名仅在本机进行。此范围不等于公共 RPC 或 Windows/macOS packaged 验证。
 - 人工复验：① 重启本轮构建的桌面程序，签名与验签 → 选 191 文本/Hex 或 712 完整 JSON，填签名恢复地址，可比对预期地址；② 切签名 → 导入会话身份 → 准备 → 核对完整消息/域/地址 → 确认，可到任务中心复看；③ 链数据的 7702/Code/Storage 在窄窗口实际滚到底；④ 链数据查询交易 → 选择 ABI 分析交易 → 单目录选择对应 ABI → 分析交易，核对 Input/Events/Error。恢复须提供对应原消息或完整 Typed Data，当前范围为 EOA，不包含合约 EIP-1271 验签。
 - 本轮专用 Native 进程和 9234 inspector 随验收退出，9237 Chromium / 9767 预览及其自身子进程已清理，未操作用户 9754 服务。于 2026-11-29 上午完成源代码、生产资源与本机桌面程序一致的验收版本；各实现子任务及本记录保存本地 Git，未推送。
+
+## 2026-11-29 卡单处理需求对齐与 RPC 控制台调整
+
+状态：新卡单工作流已实现并完成以下本机验收，保存为 `b2c09df`；末尾的编译布局调整随下一批统一构建。用户期望从 pending 交易获取完整 input，重新指定费用并进行无钥模拟/估算，最后导入原发送身份签名替换；取消为同 Nonce、0 原生币、空 data 自转。
+
+### 本轮开始前的能力基线
+
+- `WriteOperationPanel` 在独立交易 `submitted` / `indeterminate` 时提供加速/取消，`TransactionReplacement` 只接受费率增加百分比（默认 20%）。Native 保留原 Nonce；加速保留 to/value/input；取消改为 from 自转、value=0、input=0x；重新估算 Gas 后冻结计划，再明确确认广播。普通转账已有 Nonce/Gas/1559 或 Legacy fee/Data 覆写。
+- 替换来源必须是本程序已有 Write Operation，且持有对应 nonce claim；外部钱包发出的哈希无法直接进入该路径。已有 pending 观察仅记录当前节点在观察期间提供的新哈希，不是账户 pending/queued 快照。
+- 当前替换准备先要求 Session Identity；没有独立的无钥模拟结果。`transaction_rpc` 只发送 from/to/value/data，估算未明确带候选费用、Nonce、accessList 或 blockTag，不能将其描述为完整候选交易模拟。
+
+### 本轮交互与后续增强边界
+
+- 在「转账」中增加「卡单处理」Tab，复用 ToolLayout 和现有账户/网络选择；任务中心、交易检查、pending 观察均可把原链/RPC/哈希带入。入口接收交易哈希，或发送地址查询该节点的 pending/queued 候选；查找、诊断和模拟均不要求私钥。
+- 列表显示哈希、Nonce、目标、金额、费用、pending/queued 来源、input selector；选择后展示完整 input，允许交接现有目录 ABI 参数分析。按 Nonce 明确显示前序缺口，不能把 queued 的后续交易误称为单纯低 Gas 卡单。
+- 「加速」保留 sender/Nonce/to/value/input 和完整交易语义；直接输入 Gas Limit、Max Fee/Priority Fee 或 Legacy Gas Price，以 Gwei 展示，并提供 +20% 等轻量预填。保留原值/新值对照与费用上限，Gas Limit 和费率分开标注。编辑后旧模拟与确认失效。
+- 「估算 / 模拟」为显式读取：展示估算 Gas、执行成功或 revert、返回 data，以及节点支持时的日志/调用证据。`eth_call` 与 `eth_estimateGas` 分别显示结果和失败原因；可选 `eth_simulateV1` 增强模拟，不能把不支持该方法误判为交易执行失败，也不能把估算 Gas 当成实际已花手续费。
+- 签名身份放在核对结果之后。准备时核对身份与原 sender 相符；最后一个「确认并替换」动作完成签名和广播，继续复用 Prepared Plan / WriteOperationPanel。不是重新发送原 raw transaction：新费用对应新签名与新哈希。出现不确定广播结果时只核对任务/回执，不自动再次派发。
+- 「取消」沿用同 Nonce + to=from + value=0 + data=0x，使用更高费用后走同一准备/确认流。若原发送账户有代码（包括 7702 委托），普通自转不能直接视为空执行，保留现有拒绝边界；原交易与取消交易的回执分别核对，不因取消广播成功就显示“已取消”。
+
+### Native 接入与能力边界
+
+- 外部交易先形成只读来源证据，封存 RPC/实测链、hash、sender、Nonce、完整交易 envelope、回执、读取区块/时间及 source digest。不得伪造成本工具已广播的 Write Operation。现有 TransactionFacts 缺 chainId/accessList/签名字段，旧记录必须重新读取完整来源，不能把缺字段当空字段。
+- 接受可完整验证并无损重建的交易类型；首批按 Legacy/type 1/type 2 的完整 envelope 设计，保留 accessList、chainId 与签名来源校验。当前 signer 不具备的类型或特殊字段必须明确拒绝，不可静默删除 blob/authorizationList 等字段、把合约部署改成普通转账，或将不明类型降成 Legacy。具体支持范围以完成各类型签名/回归为准。
+- 本地来源继续走已有 nonce owner 原子转移。外部来源的首次替换在写入 BroadcastIntent 时原子获取空闲 nonce claim；发现已有本地 owner 时拒绝或定位到对应任务，不能覆盖现有 owner。导入/模拟不占用 Nonce，准备失败不释放或转移任何已有 claim；后续替换继续沿本地新任务追踪。
+- 查询优先提供按 hash 的可用主路径；地址池查询以 `txpool_contentFrom` 为可选能力。返回 pending/queued 状态来自当前节点，保留同 Nonce 多候选。方法不支持时显示能力缺口并允许按哈希继续；不把空列表、节点未见、观察缺口或方法不可用解释为“全网无待处理交易”。完整 `txpool_content` 仅在明确选择且有响应大小/条数预算时读取。
+- 模拟默认固定一个已确认状态区块作为基准并记录其 hash/number；pending 状态作为显式选项，标明节点局部状态且可能已含原交易。queued 前序依赖不由单笔模拟推断。`eth_simulateV1` 要记录 parent block 与 validation 选项，不能静默切换模拟方法/状态。最终准备和广播前仍重验链、原回执、latest Nonce、身份、费用和余额。
+- Gwei/Wei、Nonce、Gas 和 JSON 数字保持精确字符串跨 IPC；来源、模拟与替换由 Native 深模块协调，React 仅编辑/展示草稿，不通过 RPC 控制台绕过 Transaction Lab。
+
+### RPC 控制台的调整方向
+
+- 保留单页双栏。请求区增加不执行网络请求的「检查 / 格式化」「复制 curl」，复用现有 Native describe；当前只有点击执行后才产生检查结果和 curl，使用不便。
+- 模板按账户/费用、交易排障、模拟、开发节点分组并可搜索，补 transaction/receipt、latest/pending Nonce、estimate、txpool 和 simulate 的对应模板。本轮随卡单能力将 `txpool_contentFrom` 明确归为 Read；`eth_simulateV1` 仍待独立实现、分类与验收，不能只改 UI 提示。
+- 编辑请求时保留上一条执行结果，清楚显示其方法/链/RPC/时间与“当前草稿已修改”；所有确认立即失效。从既有 Operation Record 载入近期请求为草稿，载入不执行，避免再建立 collection/项目管理或第二份历史持久化。
+- 从交易/input/模拟错误区送入控制台时，只预填方法、参数和连接，复用单次导航草稿。保持发送/签名方法由 Transaction Lab 负责，保留节点管理请求的明确确认；控制台作为高级排障补充，不承担卡单替换编排。
+
+### 交付顺序与验收
+
+1. 外部 hash 查询与完整来源校验、无钥费用草稿、call/estimate 结果，明确 unsupported/revert/not found/已入块。
+2. 外部来源替换与取消、精确费用、广播前重验及 nonce 原子竞争；本地原入口复用同一草稿界面。
+3. 地址 pending/queued 列表、交易/ABI/任务入口接力、可选 simulate 增强。
+4. RPC 控制台请求编辑体验与上下文模板；不阻塞专用卡单工作流。
+
+验收必须包含：外部钱包交易可处理、无钥查找/模拟、1559 双费率与 Legacy 保真、非空 accessList 保留、来源字段缺失或类型不支持拒绝、同 Nonce 多候选/前序缺口、节点不支持 txpool/simulate 的明确降级、候选交易完整参数进入模拟、原交易抢先入块、身份不匹配、Nonce claim 竞争、隐藏/改输入拒绝迟到响应、重复确认仅一次广播，以及取消只能由回执确定结果。每片独立本地 Git 提交并记录实测证据。
+
+协议调查使用 Geth 官方 `ns-txpool` 与 `ns-eth` 文档（2026-11-29 读取）：`https://geth.ethereum.org/docs/interacting-with-geth/rpc/ns-txpool`、`https://geth.ethereum.org/docs/interacting-with-geth/rpc/ns-eth`。txpool 是节点扩展能力；simulate 可模拟调用/区块但不证明节点接受替换或最终入块，validation 开启也不含签名校验。
+
+
+### 已实现与验收进度
+
+- 新「转账 → 卡单处理」按 hash 导入外部交易，或按地址查询节点的 `txpool_contentFrom` pending/queued。来源作为独立只读 Operation，展示完整 input/selector、金额、Nonce、费用、区块和 Access List，可接 ABI 解码或既有目录 ABI 交易分析。交易检查、pending 观察和任务中心支持携带原连接导航；打开工具会关闭任务抽屉。
+- 无钥预览接受精确 Gwei 费率、Gas Limit 和 latest/pending 状态选择。显式 Gas 同时进入 `eth_estimateGas` 与 `eth_call`；留空按估算增加 20%。两个结果分别持久化与展示，失败不进入准备。latest 固定区块号并复核 hash；pending 显示节点临时状态。建议费率为原费率增加 20%，仍可直接编辑，节点是否接受替换由实际响应决定。
+- 最后导入原 sender 的 Session Identity，经既有 Write Preparation/Prepared Plan 明确确认后签名与广播。加速保留 type 0/1/2、chainId、sender、Nonce、to/value/input 和有序 Access List；取消保持类型与 Nonce、改为零金额空数据自转并清空 Access List。取消拒绝有代码的发送账户。来源须重建交易 hash 并恢复 sender；不支持 type 3/4、部署或缺失签名/envelope 字段的来源，拒绝隐式降型。
+- source/preview 不占 Nonce。外部首次替换在 BroadcastIntent 同一事务中认领空闲 Nonce；已有本地任务只在来源 hash/完整交易/状态一致时转移 owner。准备和广播前复核回执、latest Nonce、身份、余额、费用及完整模拟候选。重复确认不会重广播，indeterminate 只核对；替换任务可单独查看原交易回执。
+- Native 沿现有 Engine、RPC/签名 owner、记录和 Tauri 边界扩展；没有新增 provider、签名 SDK 或持久化身份库。protocol 14 / schema 19，新增 capability `evm-transaction-rescue`。新增 envelope/外部来源字段仅在存在时序列化，旧计划的 JSON 与 digest 保持不变。
+- UI 的参数、网络与身份变更使旧确认失效；切页或卸载拒绝迟到的准备/身份响应，已提交 Operation 保留。未知 IPC 结果复用当前准备 claim，防止另建重复请求。原始 RPC 控制台顺带修复编辑草稿后隐藏/卸载仍可能派发的生命周期问题，已单独保存 `43c9b5d`；本节的控制台改版仅为下一轮方案。
+- 冻结生产前端浏览器验收完成：96/96 滚轮/溢出、16/16 准备确认入口可达、console error 0；覆盖 1440/650×600、亮暗、type 1/type 2 加速、取消及真实 Native HTTP 测试 DTO，source/preview/prepared 两栏。160 张截图和报告位于 `/tmp/blockchainkit-rescue-visual/`。此项使用合成 IPC，不代替真实签名/广播验收。最终入口 SHA-256：`9e3abf03e8382cb6d9c2596ab76d99d1352b79fee0273888fcd044e8433a874a`。
+- 本轮有意保留的后续范围：`eth_simulateV1` 多调用/日志增强、整池 `txpool_content`、Nonce 前序缺口的专用诊断、池列表的更完整摘要与原/新费用对照。本轮已有 pending/queued、latest/pending Nonce 与完整单交易证据，不推断 queued 的前序依赖；不把不支持池查询解释为无卡单。RPC 控制台分组模板、离线检查/复制、历史草稿与保留上次响应尚未实施。
+
+- 真实 Linux/WebKit + Native IPC + 独立 Anvil 验收通过：随机临时身份、type 2 非空 Access List 外部来源、精确 8/4 Gwei 与 70000 Gas 预览、身份不匹配/未确认/错误 digest 拒绝、加速广播、重复执行幂等、本地 owner 转移到取消交易、矿后回执确认及 nonce 消耗后拒绝旧预览。实际 UI 从任务记录带入原连接，完成无钥预览、身份导入和准备确认，私钥输入清空。Anvil 的账户池方法返回 -32601，结果明确为 Unsupported，未阻塞已知 hash 流程；成功池响应由 HTTP fixture 覆盖。
+- 真实节点验收报告 `/tmp/blockchainkit-rescue-validation/native-results.json`，隔离数据目录 `/tmp/blockchainkit-rescue-validation/native-20261129-115636/`，清理报告 `native-cleanup.json`。仅独立 loopback Anvil 接受随机临时身份的测试广播，没有外部链调用；专用 Anvil、桌面和 inspector 均已退出，用户 9754 服务未操作。此结果不代表公共 RPC、Windows/macOS 或正式安装包验收。
+- 前端全量实际覆盖 78 文件 / 392 项通过：首轮 76 文件 / 386 项通过，但 TextFileImport 与 Base64Decoder 两个 worker 启动超时；随后单 worker 复跑这两个文件 6/6 通过，无产品代码变更。日志 `/tmp/blockchainkit-rescue-full-ui.log`、`rescue-ui-worker-rerun.log`。全仓 ESLint、最终 Vite 和 Tauri custom-protocol 调试构建通过，保留既有 Browserslist 数据与大 chunk 警告；本机程序于 2026-11-29 11:56（Asia/Shanghai）生成。
+
+- Engine 全量轮次 345 passed / 1 failed / 8 ignored，唯一失败为新增迁移 fixture 的 request UUID / digest 不符合现有校验；修正 fixture 后迁移 22/22，通过覆盖合计 346 项。Engine strict Clippy 通过；随后 Source/Preview payload 装箱不改变 JSON，再验 fixtures/migrations/rescue 56/56。日志 `/tmp/blockchainkit-rescue-{engine-final,migration-tests,engine-clippy,final-focused-tests}.log`。按用户减少反复编译的要求，装箱后的 Tauri Clippy 与桌面重建并入下一批最终验收，不把已有桌面二进制说成与该内存布局修改完全一致。
+
+## 2026-11-29 调试能力整批接入
+
+状态：`IN_PROGRESS`。用户要求集中实现、接口冻结后统一验收；两个执行者按模块并行，统筹者负责接口、交叉审查及最终构建。保留单 ABI 目录与 Native Core 权威，不增加项目管理。
+
+- 执行者 A：交易/模拟 callTracer 调用树、ABI 目录候选与歧义展示、State Overrides、Foundry 部署候选。执行者 B：Storage 槽位计算器、Raw Signed Tx 离线解析、CREATE/CREATE2。统筹者：RPC 本地节点快捷操作/15 条会话历史/结果精确展示、全局快捷入口与非秘密地址标签、中央协议/版本接线。
+- 本地节点快捷操作将按钮点击本身作为对指定动作的一次授权，仅支持 Native 构造的有限动作并核验 loopback 与实际本地链身份。原始未知/远端节点管理方法继续审核，禁止增加独立 unsafe 开关；保留 durable claim、执行记录与不确定结果，不自动重发。
+- 实施期只做必要定向检查，不由各执行者分别跑全量测试、Clippy 或打包。中央接口接齐后集中 Rust 检查；源码冻结后执行一次全量 UI/Rust、lint/fmt/Clippy、最终前端/桌面构建与组合浏览器/隔离 Anvil 验收。发现问题只复跑受影响范围，避免因工具启动重复验证已通过范围。
+- ABI selector 候选可能冲突，保持明确歧义；State Override 依赖节点能力，不支持时不静默移除；Raw Tx 本地校验限于字节、签名和字段，不能证明链上实际执行。
