@@ -185,49 +185,43 @@ npm run tauri:build
 
 GitHub Actions workflows / GitHub Actions 工作流：
 
-- `.github/workflows/ci.yml`: lint, tests, and Vite build for pull requests and `main`/`master` pushes
-- `.github/workflows/tauri-nightly.yml`: nightly desktop artifacts from `main`
-- `.github/workflows/tauri-release.yml`: official Tauri release from `v*` tags
+- `.github/workflows/ci.yml`: PR and `main`/`master` push checks (versions, lint, frontend tests/build, Rust engine tests). / PR 及 `main`/`master` push 的检查（版本、lint、前端测试/构建、Rust 引擎测试）。
+- `.github/workflows/tauri-nightly.yml`: manually requested development installers; no release or duplicate automatic desktop build on every push. / 按需手动构建开发安装包，不创建 Release，不在每次 push 重复构建桌面包。
+- `.github/workflows/tauri-release.yml`: Release Please maintains the release PR; merging it creates the version tag and a **draft** release, then runs CI gates and desktop builds through same-workflow `needs`/reusable workflow calls—not a bot-created tag push. Manual Actions recovery takes the existing release tag as input. / Release Please 维护发版 PR；合并后创建版本 tag 和 **draft** release，再通过同工作流的 `needs`/可复用工作流调用执行 CI 门禁与桌面构建，不依赖机器人 tag push 触发。手动恢复 Actions 时输入已有发版 tag。
 
-- `.github/workflows/ci.yml`：PR 与 `main`/`master` push 的 lint、test、Vite build
-- `.github/workflows/tauri-nightly.yml`：`main` 分支夜间桌面产物
-- `.github/workflows/tauri-release.yml`：`v*` tag 触发正式 Tauri Release
+Release builds run a parallel matrix: Windows x64 NSIS, Linux x64 deb + AppImage, macOS Intel dmg, and macOS ARM64 dmg. Only after all checks and all four builds succeed is `SHA256SUMS` generated for the release assets. Dependency caches and a single frontend build reused across platforms (bound to the release commit) avoid repeated work; Cargo keeps its default parallelism without a hard-coded core count. These are build design choices, not measured speedup claims. / 发版矩阵并行构建 Windows x64 NSIS、Linux x64 deb + AppImage、macOS Intel dmg 和 macOS ARM64 dmg。所有检查和四个构建全部通过后，才为发布附件生成 `SHA256SUMS`。CI 缓存依赖，前端只构建一次并绑定发版 commit 跨平台复用；Cargo 使用默认并行策略，不硬设核数。这些是构建设计，并非实测提速结论。
 
-The project uses Husky for a `pre-push` hook. After `npm install`, `git push` runs `npm run verify:ci` first.
+Optionally configure GitHub App secrets `RELEASE_APP_ID` and `RELEASE_APP_PRIVATE_KEY` to let release PR events start CI automatically. Without them, the default `GITHUB_TOKEN` path requires a maintainer to manually approve/run the PR workflows; do not merge before required checks pass. Signing credentials must also be configured in the repository before signed distribution. / 可选配置 GitHub App secrets `RELEASE_APP_ID` 和 `RELEASE_APP_PRIVATE_KEY`，让发版 PR 自动运行 CI；未配置时默认使用 `GITHUB_TOKEN`，需维护者人工 Approve/运行 PR workflows，必需检查通过前不可合并。签名分发所需凭据也须在仓库中配置。
 
-项目使用 Husky 配置 `pre-push` hook。执行过 `npm install` 后，`git push` 会先运行 `npm run verify:ci`。
+The GitHub App needs repository Contents, Pull requests and Issues read/write permissions. Enable Actions PR creation and require CI before merging. macOS uses the optional `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_PASSWORD`, `APPLE_TEAM_ID` secrets for Developer ID signing/notarization; absent credentials, builds use ad-hoc signing only. Windows currently builds unsigned installers. / GitHub App 需本仓库 Contents、Pull requests、Issues 读写权限；开启 Actions 创建 PR 并要求 CI 通过后才能合并。macOS 可配置上述 Apple secrets 完成 Developer ID 签名和公证；缺少凭据时仅做 ad-hoc 签名。Windows 当前生成未签名安装包。
+
+Local Cargo already compiles independent crates in parallel; this repository does not force a larger `jobs` value or change release optimization/codegen flags. On memory-constrained machines, try `CARGO_BUILD_JOBS=4 npm run tauri:build -- --no-bundle` to limit concurrent compiler memory use. A lower job count can avoid swapping but is not guaranteed faster; preserve the existing linker and never run two builds against the same target directory to accelerate one build. / 本机 Cargo 已默认并行编译独立 crate；仓库不硬设更大的 `jobs`，不改 release 优化/codegen 参数。内存紧张时可用上述命令限制并发，减少换页风险，但不保证更快；保留现有链接器，不要同时启动两个共用 target 的构建来加速一次编译。
+
+The project uses Husky for a `pre-push` hook: after `npm install`, `git push` runs `npm run verify:ci` first. / 项目使用 Husky 的 `pre-push` hook：执行过 `npm install` 后，`git push` 会先运行 `npm run verify:ci`。
 
 ## Versioning and Releases / 版本与发版
 
-The canonical version is `package.json`. Running `npm version` triggers `scripts/sync-version.js`, which synchronizes:
+`package.json` is the canonical application version; Tauri reads it via `"version": "../package.json"` in `src-tauri/tauri.conf.json`. Release Please uses the Node strategy to update root `package.json` and `package-lock.json`, and synchronizes `src-tauri/Cargo.toml` (`package.version`) plus the corresponding Cargo lockfile in the release PR. `crates/engine` retains its independent internal version. / 应用版本唯一来源是 `package.json`；Tauri 通过 `src-tauri/tauri.conf.json` 中的 `"version": "../package.json"` 引用它。Release Please 使用 Node 策略，在发版 PR 内更新根目录 `package.json`、`package-lock.json`，并同步 `src-tauri/Cargo.toml` 的 `package.version` 及对应 Cargo 锁文件。`crates/engine` 保留独立内部版本。
 
-- `src-tauri/tauri.conf.json`
-- `src-tauri/Cargo.toml`
-- `src-tauri/Cargo.lock`
-- `src-tauri/src/main.rs`
+Release procedure / 发版步骤：
 
-版本号以 `package.json` 为准。执行 `npm version` 会触发 `scripts/sync-version.js`，同步以下文件：
+1. Review the Release Please PR, including version, changelog, and lockfile changes; merge only after required checks pass. / 审阅 Release Please PR 的版本、变更日志与锁文件；必需检查通过后再合并。
+2. Merging creates the tag and draft release, then CI gates and the four-platform build matrix run as described above. Wait for every job and `SHA256SUMS`; a draft is not a published release. / 合并后创建 tag 与 draft release，再执行上述 CI 门禁和四平台矩阵；等待全部任务与 `SHA256SUMS` 完成，draft 不等于已发布。
+3. Download the intended installers and checksums, verify hashes, and perform local installation/launch smoke tests on the supported platforms. / 下载对应安装包与校验文件，校验哈希，并在受支持平台本地完成安装、启动冒烟测试。
+4. Only then manually **Publish** the draft in GitHub Releases. / 完成后才在 GitHub Releases 手动 **Publish** 草稿。
 
-- `src-tauri/tauri.conf.json`
-- `src-tauri/Cargo.toml`
-- `src-tauri/Cargo.lock`
-- `src-tauri/src/main.rs`
-
-Patch release / 发补丁版本：
+Read-only version checks / 只读版本检查：
 
 ```bash
-npm version patch
+npm run release:check
+npm run release:check -- --tag vX.Y.Z
 ```
 
-Minor release / 发次版本：
+The default check does not modify files; `--tag` additionally checks the supplied release tag against the application version. `node scripts/release-version.mjs --prepare-lock` is reserved for the release PR bot to prepare lockfile changes, not a local release command. / 默认检查不修改文件；`--tag` 额外核对指定发版 tag 与应用版本。`node scripts/release-version.mjs --prepare-lock` 仅供发版 PR 机器人准备锁文件变更，不是本地发版命令。
 
-```bash
-npm version minor
-```
+Do not use `npm version` to publish, change versions during builds, hand-create release tags, or automatically push all tags. Version and lockfile changes belong in the reviewed release PR. / 不再使用 `npm version` 发版，禁止构建时改版本、手打发版 tag 或自动推送所有 tag；版本与锁文件变更必须进入经审阅的发版 PR。
 
-`npm version` updates `package.json` and `package-lock.json`, synchronizes Tauri/Rust metadata, creates the version commit and `v*` tag, then `postversion` pushes commits and tags. Pushing the tag triggers the BlockchainKit Release workflow.
-
-`npm version` 会更新 `package.json` 与 `package-lock.json`，同步 Tauri/Rust 元数据，创建版本 commit 和 `v*` tag，然后由 `postversion` 推送 commit 与 tag。推送 tag 后会触发 BlockchainKit Release workflow。
+Unsigned downloads may be blocked or warned about by Windows SmartScreen and macOS Gatekeeper; checksums establish file integrity, not publisher identity or notarization. Do not present unsigned artifacts as signed/notarized releases or ask users to disable OS security globally. The updater is outside this release work's scope. / 未签名下载可能被 Windows SmartScreen、macOS Gatekeeper 警告或拦截；校验和只能验证文件完整性，不能替代发布者签名或公证。不得将未签名产物宣传为已签名/已公证，也不要要求用户全局关闭系统安全保护。本轮不包含 updater。
 
 ## Security Rules / 安全约束
 

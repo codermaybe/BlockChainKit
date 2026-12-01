@@ -2,77 +2,178 @@ name: BlockchainKit Release
 
 on:
   push:
-    tags:
-      - 'v*'
+    branches: [main]
   workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing stable tag to rebuild into its draft release
+        required: true
+        type: string
+
+concurrency:
+  group: stable-release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
 
 jobs:
-  build:
-    name: Release (${{ matrix.platform }})
-    runs-on: ${{ matrix.platform }}
-    strategy:
-      fail-fast: false
-      matrix:
-        platform: [macos-latest, ubuntu-22.04, windows-latest]
-
+  prepare:
+    runs-on: ubuntu-22.04
     permissions:
       contents: write
-
+      pull-requests: write
+      issues: write
+    outputs:
+      tag: ${{ steps.select.outputs.tag }}
+    env:
+      RELEASE_APP_ID: ${{ secrets.RELEASE_APP_ID }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Setup Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: 20.19.0
-          cache: 'npm'
-
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache Rust
-        uses: Swatinem/rust-cache@v2
-
-      - name: Install Linux dependencies
-        if: matrix.platform == 'ubuntu-22.04'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            libgtk-3-dev \
-            libwebkit2gtk-4.1-dev \
-            libayatana-appindicator3-dev \
-            librsvg2-dev \
-            patchelf
-
-      - name: Install frontend dependencies
-        run: npm ci
-
-      - name: Sync versions (package.json -> Tauri files)
-        run: node scripts/sync-version.js
-
-      - name: Build and publish release
-        uses: tauri-apps/tauri-action@v0
+      - name: Require main workflow
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # Optional: Tauri updater signing
-          TAURI_PRIVATE_KEY: ${{ secrets.TAURI_PRIVATE_KEY }}
-          TAURI_KEY_PASSWORD: ${{ secrets.TAURI_KEY_PASSWORD }}
-          # Optional: macOS code signing + notarization
-          # APPLE_SIGN: ${{ secrets.APPLE_SIGN }}
-          # APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          # APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          # APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          # APPLE_ID: ${{ secrets.APPLE_ID }}
-          # APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
-          # Optional: Windows code signing
-          # WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
-          # WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+          SOURCE_REF: ${{ github.ref }}
+        run: test "$SOURCE_REF" = refs/heads/main
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          tagName: v__VERSION__
-          releaseName: BlockchainKit v__VERSION__
-          releaseBody: 'Automated BlockchainKit release for version __VERSION__.'
-          releaseDraft: false
-          prerelease: false
+          persist-credentials: false
+      - uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
+        if: github.event_name == 'push' && env.RELEASE_APP_ID != ''
+        id: app
+        with:
+          app-id: ${{ secrets.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+      - uses: googleapis/release-please-action@5c625bfb5d1ff62eadeeb3772007f7f66fdcf071 # v4
+        if: github.event_name == 'push'
+        id: release
+        with:
+          token: ${{ steps.app.outputs.token || github.token }}
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+      - name: Find release PR for lockfile completion
+        if: steps.release.outputs.pr != ''
+        id: pr
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
+        env:
+          RELEASE_PR: ${{ steps.release.outputs.pr }}
+        with:
+          github-token: ${{ steps.app.outputs.token || github.token }}
+          script: |
+            const {number} = JSON.parse(process.env.RELEASE_PR);
+            const {data: pr} = await github.rest.pulls.get({...context.repo, pull_number: number});
+            if (pr.state !== 'open' || pr.base.ref !== 'main' || pr.head.repo.full_name !== `${context.repo.owner}/${context.repo.repo}` || !pr.head.ref.startsWith('release-please--')) {
+              throw new Error('Unexpected release PR source');
+            }
+            core.setOutput('branch', pr.head.ref);
+            core.setOutput('sha', pr.head.sha);
+            core.setOutput('number', number);
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        if: steps.pr.outputs.branch != ''
+        with:
+          ref: ${{ steps.pr.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: steps.pr.outputs.branch != ''
+        with:
+          node-version: '24.15.0'
+      - name: Complete only the local application lock entry
+        if: steps.pr.outputs.branch != ''
+        run: node scripts/release-version.mjs --prepare-lock
+      - name: Commit lockfile to release PR before CI and merge
+        if: steps.pr.outputs.branch != ''
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
+        env:
+          PR_NUMBER: ${{ steps.pr.outputs.number }}
+          PR_SHA: ${{ steps.pr.outputs.sha }}
+          PR_BRANCH: ${{ steps.pr.outputs.branch }}
+        with:
+          github-token: ${{ steps.app.outputs.token || github.token }}
+          script: |
+            const fs = require('node:fs');
+            const path = 'src-tauri/Cargo.lock';
+            const {data: pr} = await github.rest.pulls.get({...context.repo, pull_number: Number(process.env.PR_NUMBER)});
+            if (pr.head.sha !== process.env.PR_SHA || pr.head.ref !== process.env.PR_BRANCH || pr.state !== 'open') throw new Error('Release PR changed during preparation');
+            const {data: file} = await github.rest.repos.getContent({...context.repo, path, ref: process.env.PR_SHA});
+            const content = fs.readFileSync(path);
+            if (!content.equals(Buffer.from(file.content, 'base64'))) {
+              await github.rest.repos.createOrUpdateFileContents({...context.repo, path, branch: process.env.PR_BRANCH, sha: file.sha, message: 'chore: synchronize application release lockfile', content: content.toString('base64')});
+            }
+      - id: select
+        name: Select created release or explicit recovery tag
+        env:
+          CREATED_TAG: ${{ steps.release.outputs.tag_name }}
+          RECOVERY_TAG: ${{ inputs.tag }}
+        run: |
+          tag="${RECOVERY_TAG:-$CREATED_TAG}"
+          if [ -n "$tag" ]; then
+            [[ "$tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || exit 1
+            echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          fi
+
+  verify:
+    needs: prepare
+    if: needs.prepare.outputs.tag != ''
+    uses: ./.github/workflows/verify.yml
+    with:
+      ref: ${{ needs.prepare.outputs.tag }}
+      tag: ${{ needs.prepare.outputs.tag }}
+
+  build:
+    needs: [prepare, verify]
+    uses: ./.github/workflows/desktop-build.yml
+    with:
+      sha: ${{ needs.verify.outputs.sha }}
+      frontend-artifact: ${{ needs.verify.outputs.frontend-artifact }}
+      tag: ${{ needs.prepare.outputs.tag }}
+    secrets: inherit
+
+  stage:
+    name: Stage complete installers for manual smoke testing
+    needs: [prepare, verify, build]
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ needs.prepare.outputs.tag }}
+          persist-credentials: false
+      - name: Reject moved tags
+        env:
+          SOURCE_SHA: ${{ needs.verify.outputs.sha }}
+        run: test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: installers-${{ needs.verify.outputs.sha }}-*
+          path: installers
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24.15.0'
+      - name: Assemble all platform installers and checksums
+        env:
+          SOURCE_SHA: ${{ needs.verify.outputs.sha }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+        run: node scripts/release-assets.mjs installers release-assets
+      - name: Upload only to an unpublished stable draft
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
+        env:
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+          SOURCE_SHA: ${{ needs.verify.outputs.sha }}
+        with:
+          script: |
+            const fs = require('node:fs');
+            const tag = process.env.RELEASE_TAG;
+            const releases = await github.paginate(github.rest.repos.listReleases, {...context.repo, per_page: 100});
+            const release = releases.find(item => item.tag_name === tag);
+            if (!release || !release.draft || release.prerelease) throw new Error('An unpublished stable draft is required; published versions are immutable');
+            const existing = await github.paginate(github.rest.repos.listReleaseAssets, {...context.repo, release_id: release.id, per_page: 100});
+            for (const name of fs.readdirSync('release-assets').sort()) {
+              const {data: fresh} = await github.rest.repos.getRelease({...context.repo, release_id: release.id});
+              if (!fresh.draft) throw new Error('Release was published during upload');
+              const old = existing.find(asset => asset.name === name);
+              if (old) await github.rest.repos.deleteReleaseAsset({...context.repo, asset_id: old.id});
+              const data = fs.readFileSync(`release-assets/${name}`);
+              await github.rest.repos.uploadReleaseAsset({...context.repo, release_id: release.id, name, data, headers: {'content-type': 'application/octet-stream', 'content-length': data.length}});
+            }
+            await core.summary.addHeading(`Installers ready: ${tag}`)
+              .addRaw(`Source: ${process.env.SOURCE_SHA}\n\nAll build gates passed. Download the draft installers, verify SHA256SUMS, smoke-test installation and launch, review signing status, then manually publish the draft.\n`)
+              .addLink('Open draft release', release.html_url).write();
