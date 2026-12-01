@@ -8,6 +8,7 @@ import { useSensitiveInput } from "../../../../hooks/useSensitiveInput.js";
 import { useSessionIdentity } from "../../../../hooks/useSessionIdentity.js";
 import { useI18n } from "../../../../lib/i18n.jsx";
 import ChainRpcSelector from "../../../shared/ChainRpcSelector.jsx";
+import AddressInput from "../../../shared/AddressInput.jsx";
 import SessionIdentityControl from "../../../shared/SessionIdentityControl.jsx";
 import WriteOperationPanel from "../../../shared/WriteOperationPanel.jsx";
 import ToolTabs from "../../../shared/ToolTabs.jsx";
@@ -111,7 +112,7 @@ export function TransferForm({ active: requestedActive = true }) {
       </FormSection>
       <FormSection title={zh ? "转账" : "Transfer"}>
         <Field label={zh ? "目标地址" : "Recipient"}>
-          <Input aria-label={zh ? "目标地址" : "Recipient"} placeholder="0x..." value={target} onChange={(event) => { invalidateDraft(); setTarget(event.target.value); }} disabled={busy} className="font-mono" />
+          <AddressInput chainId={chain.chainId} aria-label={zh ? "目标地址" : "Recipient"} placeholder="0x..." value={target} onChange={(event) => { invalidateDraft(); setTarget(event.target.value); }} disabled={busy} className="font-mono" />
         </Field>
         <Field label={zh ? "数量" : "Amount"}>
           <Input aria-label={zh ? "数量" : "Amount"} placeholder="0.0" suffix={chain.symbol} value={amount} onChange={(event) => { invalidateDraft(); setAmount(event.target.value); }} disabled={busy} inputMode="decimal" onPressEnter={(event) => { if (!event.nativeEvent?.isComposing) void prepare(); }} />

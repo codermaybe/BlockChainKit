@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import StuckTransactionPanel from "./StuckTransactionPanel.jsx";
+import { ToolNavigationContext } from "../../../../state/ToolNavigationContext.jsx";
 import { prepareTransactionRescue, previewTransactionRescue, startTransactionRescue } from "../../../../native/transactionRescue.js";
 import { cancelOperation, getOperation, importSessionIdentity, waitForOperation } from "../../../../native/client.js";
 
@@ -8,6 +9,7 @@ vi.mock("../../../../native/transactionRescue.js", () => ({ startTransactionResc
 vi.mock("../../../../native/client.js", async importOriginal => ({ ...(await importOriginal()), cancelOperation: vi.fn(), importSessionIdentity: vi.fn(), revokeSessionIdentity: vi.fn(), getOperation: vi.fn(), waitForOperation: vi.fn() }));
 vi.mock("../../../../hooks/useChainRpc.js", () => ({ useChainRpc: () => ({ chainKey: "eth-mainnet", rpc: "http://localhost:8545", chainId: "1", symbol: "ETH" }) }));
 vi.mock("../../../../lib/i18n.jsx", () => ({ useI18n: () => ({ locale: "zh", t: value => value }) }));
+vi.mock("../../../shared/AddressInput.jsx", () => ({ default: ({ chainId, ...props }) => <input {...props} data-chain-id={chainId} /> }));
 vi.mock("../../../shared/ChainRpcSelector.jsx", () => ({ default: () => <div>Network</div> }));
 vi.mock("../../../shared/ConnectionCredentialControl.jsx", () => ({ default: () => null }));
 vi.mock("../../../shared/WriteOperationPanel.jsx", () => ({ default: ({ operation, onChange }) => <div>Write plan #{operation.id}<span>{operation.state}</span><button onClick={() => onChange({ ...operation, state: "submitted" })}>Report submitted operation</button></div> }));
@@ -36,14 +38,40 @@ const loadSource = async () => {
   await screen.findByRole("button", { name: "无钥预览 eth_call / estimateGas" });
 };
 
-it("imports complete source data and suggested exact fees before exposing a signing identity", async () => {
+it.each([
+  ["contract_creation", "2", "合约部署交易暂不支持加速或取消"],
+  ["blob", "3", "Blob 交易（Type 3）暂不支持加速或取消"],
+  ["authorization", "4", "7702 授权交易（Type 4）暂不支持加速或取消"],
+  ["unknown_envelope", "127", "该交易类型暂不支持加速或取消"],
+])("explains unsupported %s and opens the original transaction without authorizing a write", async (reason, type, title) => {
+  const failed = { id: 59, state: "failed", observed_chain_id: "9007199254740993", plan_snapshot: {
+    endpoint: "https://original.example/__bk_session_credential__", expected_network: "1", method: { transaction_rescue: { query: { kind: "source", hash } } },
+  }, error: { code: "unsupported", message: "raw native unsupported message", detail: { kind: "unsupported_rescue_transaction", reason, transaction_type: type } } };
+  waitForOperation.mockRejectedValueOnce(Object.assign(new Error("raw native unsupported message (Operation #59)"), { operation: failed }));
+  const navigate = vi.fn();
+  render(<ToolNavigationContext.Provider value={{ navigate }}><StuckTransactionPanel /></ToolNavigationContext.Provider>);
+  fireEvent.change(screen.getByLabelText("交易哈希"), { target: { value: hash } });
+  fireEvent.click(screen.getByRole("button", { name: "查询原交易" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(title);
+  expect(screen.getAllByRole("alert")).toHaveLength(1);
+  expect(screen.getByText(`Type ${type}`)).toBeInTheDocument();
+  expect(screen.queryByText(/raw native unsupported message/)).toBeNull();
+  expect(screen.queryByRole("button", { name: "准备替换交易计划" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "查看原交易" }));
+  expect(navigate).toHaveBeenCalledExactlyOnceWith("chain-data", { kind: "transaction-inspection", hash, endpoint: "https://original.example/{credential}", expectedNetwork: "9007199254740993" });
+  expect(previewTransactionRescue).not.toHaveBeenCalled();
+  expect(importSessionIdentity).not.toHaveBeenCalled();
+  expect(prepareTransactionRescue).not.toHaveBeenCalled();
+});
+
+it("imports complete source data and exposes preparation with exact suggested fees", async () => {
   render(<StuckTransactionPanel />);
   await loadSource();
   expect(screen.getByText(tx.input)).toBeInTheDocument();
   expect(screen.getByText("0xa9059cbb")).toBeInTheDocument();
   expect(screen.getByLabelText("Max fee (Gwei)")).toHaveValue("36");
   expect(screen.getByLabelText("Priority fee (Gwei)")).toHaveValue("1.200000002");
-  expect(screen.queryByLabelText("会话签名私钥")).toBeNull();
+  expect(screen.getByLabelText("会话签名私钥")).toHaveValue("");
   expect(importSessionIdentity).not.toHaveBeenCalled();
   expect(prepareTransactionRescue).not.toHaveBeenCalled();
   expect(startTransactionRescue).toHaveBeenCalledWith(expect.objectContaining({ query: { kind: "source", hash } }), expect.objectContaining({ signal: expect.any(AbortSignal) }));
@@ -54,7 +82,7 @@ it("previews exact fees and gas without a key, then prepares only the frozen pre
   fireEvent.change(screen.getByLabelText("Max fee (Gwei)"), { target: { value: "9007199.254740993" } });
   fireEvent.change(screen.getByLabelText("Gas limit"), { target: { value: "9007199254740993" } });
   fireEvent.click(screen.getByRole("button", { name: "无钥预览 eth_call / estimateGas" }));
-  await screen.findByLabelText("会话签名私钥");
+  await screen.findByText("预览通过，可准备签名计划");
   expect(previewTransactionRescue).toHaveBeenCalledWith(expect.objectContaining({ sourceOperation: source, action: "speed_up", feesGwei: { max_fee_per_gas: "9007199.254740993", max_priority_fee_per_gas: "1.200000002" }, gasLimit: "9007199254740993", block: "latest" }), expect.anything());
   expect(importSessionIdentity).not.toHaveBeenCalled();
   fireEvent.change(screen.getByLabelText("会话签名私钥"), { target: { value: "synthetic-key" } });
@@ -64,11 +92,11 @@ it("previews exact fees and gas without a key, then prepares only the frozen pre
   expect(screen.queryByDisplayValue("synthetic-key")).toBeNull();
   fireEvent.change(screen.getByLabelText("Priority fee (Gwei)"), { target: { value: "2" } });
   expect(screen.queryByText("Write plan #23")).toBeNull();
-  expect(screen.queryByRole("button", { name: "准备替换交易计划" })).toBeNull();
+  expect(screen.getByRole("button", { name: "准备替换交易计划" })).toBeEnabled();
   expect(cancelOperation).not.toHaveBeenCalled();
 });
 
-it("shows call and estimate errors separately and does not offer identity preparation", async () => {
+it("shows call and estimate errors separately without preparing a failed preview", async () => {
   previewTransactionRescue.mockResolvedValue({ ...preview, result: { transaction_rescue: { kind: "preview", preview: { ...preview.result.transaction_rescue.preview, ready: false,
     call: { success: false, error: { message: "execution reverted", detail: { data: "0x08c379a0" } } },
     estimate: { success: false, error: { message: "gas limit too low" } }, validation_error: { message: "fee below current base fee" } } } } });
@@ -77,7 +105,7 @@ it("shows call and estimate errors separately and does not offer identity prepar
   await screen.findByText("execution reverted");
   expect(screen.getByText("gas limit too low")).toBeInTheDocument();
   expect(screen.getByText("fee below current base fee")).toBeInTheDocument();
-  expect(screen.queryByLabelText("会话签名私钥")).toBeNull();
+  expect(screen.getByLabelText("会话签名私钥")).toHaveValue("");
   expect(prepareTransactionRescue).not.toHaveBeenCalled();
 });
 
@@ -96,26 +124,26 @@ it.each(["hide", "unmount"])("discards a delayed preview after %s", async leave 
   expect(cancelOperation).not.toHaveBeenCalled();
   if (leave === "hide") {
     view.rerender(<StuckTransactionPanel />);
-    expect(screen.queryByLabelText("会话签名私钥")).toBeNull();
+    expect(screen.getByLabelText("会话签名私钥")).toHaveValue("");
   }
 });
 
-it("clears a hidden secret and requires a fresh preview after returning", async () => {
+it("clears a hidden secret and keeps preparation available after returning", async () => {
   const view = render(<StuckTransactionPanel />); await loadSource();
   fireEvent.click(screen.getByRole("button", { name: "无钥预览 eth_call / estimateGas" }));
-  await screen.findByLabelText("会话签名私钥");
+  await screen.findByText("预览通过，可准备签名计划");
   fireEvent.change(screen.getByLabelText("会话签名私钥"), { target: { value: "hidden-secret" } });
   view.rerender(<StuckTransactionPanel active={false} />);
   view.rerender(<StuckTransactionPanel />);
   await waitFor(() => expect(getOperation).toHaveBeenCalledWith(22));
-  expect(screen.queryByLabelText("会话签名私钥")).toBeNull();
+  expect(screen.getByLabelText("会话签名私钥")).toHaveValue("");
   expect(screen.queryByDisplayValue("hidden-secret")).toBeNull();
-  expect(screen.getByText("预览不可用于当前确认；请重新执行无钥预览。")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "准备替换交易计划" })).toBeEnabled();
   expect(previewTransactionRescue).toHaveBeenCalledTimes(1);
   expect(prepareTransactionRescue).not.toHaveBeenCalled();
 });
 
-it("loads a pool candidate into a hash draft without automatically importing it", async () => {
+it("selects a pool candidate and immediately inspects its source transaction", async () => {
   startTransactionRescue.mockResolvedValueOnce({ ...source, result: { transaction_rescue: { kind: "pool", address: account, latest_nonce: "4", pending_nonce: "5", truncated: false, observed_at_ms: 1, transactions: [{ hash, nonce: "4", queue: "queued", fees: tx.fees }] } } });
   render(<StuckTransactionPanel />);
   fireEvent.click(screen.getByRole("button", { name: "账户交易池" }));
@@ -124,8 +152,9 @@ it("loads a pool candidate into a hash draft without automatically importing it"
   await screen.findByRole("button", { name: "选择哈希" });
   fireEvent.click(screen.getByRole("button", { name: "选择哈希" }));
   expect(screen.getByLabelText("交易哈希")).toHaveValue(hash);
-  expect(startTransactionRescue).toHaveBeenCalledTimes(1);
-  expect(screen.queryByRole("button", { name: "无钥预览 eth_call / estimateGas" })).toBeNull();
+  await screen.findByRole("button", { name: "准备替换交易计划" });
+  expect(startTransactionRescue).toHaveBeenCalledTimes(2);
+  expect(startTransactionRescue).toHaveBeenLastCalledWith(expect.objectContaining({ query: { kind: "source", hash } }), expect.anything());
 });
 
 it("requires explicit adoption of a handoff connection and never executes the handoff", async () => {
@@ -164,7 +193,7 @@ it("links a failed preparation separately from read evidence and permits explici
   prepareTransactionRescue.mockRejectedValueOnce(Object.assign(new Error("source nonce already mined"), { operation: failed }));
   render(<StuckTransactionPanel />); await loadSource();
   fireEvent.click(screen.getByRole("button", { name: "无钥预览 eth_call / estimateGas" }));
-  await screen.findByLabelText("会话签名私钥");
+  await screen.findByText("预览通过，可准备签名计划");
   fireEvent.change(screen.getByLabelText("会话签名私钥"), { target: { value: "synthetic-key" } });
   fireEvent.click(screen.getByRole("button", { name: "准备替换交易计划" }));
   await screen.findByText("source nonce already mined");
@@ -182,7 +211,7 @@ it.each(["hide", "unmount"])("does not prepare after an identity import resolves
   importSessionIdentity.mockReturnValue(new Promise(resolve => { resolveIdentity = resolve; }));
   const view = render(<StuckTransactionPanel />); await loadSource();
   fireEvent.click(screen.getByRole("button", { name: "无钥预览 eth_call / estimateGas" }));
-  await screen.findByLabelText("会话签名私钥");
+  await screen.findByText("预览通过，可准备签名计划");
   fireEvent.change(screen.getByLabelText("会话签名私钥"), { target: { value: "synthetic-key" } });
   fireEvent.click(screen.getByRole("button", { name: "准备替换交易计划" }));
   expect(importSessionIdentity).toHaveBeenCalledTimes(1);
@@ -193,14 +222,14 @@ it.each(["hide", "unmount"])("does not prepare after an identity import resolves
   if (leave === "hide") {
     view.rerender(<StuckTransactionPanel />);
     expect(screen.queryByDisplayValue("synthetic-key")).toBeNull();
-    expect(screen.queryByRole("button", { name: "准备替换交易计划" })).toBeNull();
+    expect(screen.getByRole("button", { name: "准备替换交易计划" })).toBeEnabled();
   }
 });
 
 it("retains an already submitted operation while a new draft is edited", async () => {
   render(<StuckTransactionPanel />); await loadSource();
   fireEvent.click(screen.getByRole("button", { name: "无钥预览 eth_call / estimateGas" }));
-  await screen.findByLabelText("会话签名私钥");
+  await screen.findByText("预览通过，可准备签名计划");
   fireEvent.change(screen.getByLabelText("会话签名私钥"), { target: { value: "synthetic-key" } });
   fireEvent.click(screen.getByRole("button", { name: "准备替换交易计划" }));
   await screen.findByText("Write plan #23");
@@ -208,7 +237,7 @@ it("retains an already submitted operation while a new draft is edited", async (
   fireEvent.change(screen.getByLabelText("Priority fee (Gwei)"), { target: { value: "3" } });
   expect(screen.getByText("Write plan #23")).toBeInTheDocument();
   expect(screen.getByText("submitted")).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "准备替换交易计划" })).toBeNull();
+  expect(screen.getByRole("button", { name: "准备替换交易计划" })).toBeEnabled();
   expect(cancelOperation).not.toHaveBeenCalled();
 });
 
@@ -216,7 +245,7 @@ it("reuses the frozen preparation claim after an unknown IPC reply", async () =>
   prepareTransactionRescue.mockRejectedValueOnce(new Error("preparation IPC reply lost"));
   render(<StuckTransactionPanel />); await loadSource();
   fireEvent.click(screen.getByRole("button", { name: "无钥预览 eth_call / estimateGas" }));
-  await screen.findByLabelText("会话签名私钥");
+  await screen.findByText("预览通过，可准备签名计划");
   fireEvent.change(screen.getByLabelText("会话签名私钥"), { target: { value: "synthetic-key" } });
   fireEvent.click(screen.getByRole("button", { name: "准备替换交易计划" }));
   await screen.findByText("preparation IPC reply lost");
@@ -225,4 +254,61 @@ it("reuses the frozen preparation claim after an unknown IPC reply", async () =>
   await screen.findByText("Write plan #23");
   expect(prepareTransactionRescue.mock.calls[1][0].requestId).toBe(lost);
   expect(importSessionIdentity).toHaveBeenCalledTimes(1);
+});
+
+it("prepares directly and refreshes checks after editing fees without an explicit preview click", async () => {
+  render(<StuckTransactionPanel />); await loadSource();
+  fireEvent.change(screen.getByLabelText("会话签名私钥"), { target: { value: "synthetic-key" } });
+  fireEvent.click(screen.getByRole("button", { name: "准备替换交易计划" }));
+  await screen.findByText("Write plan #23");
+  expect(previewTransactionRescue).toHaveBeenCalledTimes(1);
+  expect(prepareTransactionRescue).toHaveBeenCalledTimes(1);
+  fireEvent.change(screen.getByLabelText("Priority fee (Gwei)"), { target: { value: "2" } });
+  expect(screen.queryByText("Write plan #23")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "准备替换交易计划" }));
+  await screen.findByText("Write plan #23");
+  expect(previewTransactionRescue).toHaveBeenCalledTimes(2);
+  expect(previewTransactionRescue).toHaveBeenLastCalledWith(expect.objectContaining({ feesGwei: { max_fee_per_gas: "36", max_priority_fee_per_gas: "2" } }), expect.anything());
+  expect(prepareTransactionRescue).toHaveBeenCalledTimes(2);
+  expect(importSessionIdentity).toHaveBeenCalledTimes(1);
+});
+
+it("stops direct preparation when automatic checks fail and retains the key draft", async () => {
+  previewTransactionRescue.mockResolvedValue({ ...preview, result: { transaction_rescue: { kind: "preview", preview: { ...preview.result.transaction_rescue.preview, ready: false, validation_error: { message: "fee below current base fee" } } } } });
+  render(<StuckTransactionPanel />); await loadSource();
+  fireEvent.change(screen.getByLabelText("会话签名私钥"), { target: { value: "synthetic-key" } });
+  fireEvent.click(screen.getByRole("button", { name: "准备替换交易计划" }));
+  await waitFor(() => expect(screen.getAllByText("fee below current base fee").length).toBeGreaterThan(0));
+  expect(importSessionIdentity).not.toHaveBeenCalled();
+  expect(prepareTransactionRescue).not.toHaveBeenCalled();
+  expect(screen.getByLabelText("会话签名私钥")).toHaveValue("synthetic-key");
+});
+
+it("does not import an identity or prepare when automatic preview resolves after hiding", async () => {
+  let finish;
+  previewTransactionRescue.mockReturnValue(new Promise(resolve => { finish = resolve; }));
+  const view = render(<StuckTransactionPanel />); await loadSource();
+  fireEvent.change(screen.getByLabelText("会话签名私钥"), { target: { value: "synthetic-key" } });
+  fireEvent.click(screen.getByRole("button", { name: "准备替换交易计划" }));
+  expect(previewTransactionRescue).toHaveBeenCalledTimes(1);
+  view.rerender(<StuckTransactionPanel active={false} />);
+  await act(async () => finish(preview));
+  view.rerender(<StuckTransactionPanel />);
+  expect(importSessionIdentity).not.toHaveBeenCalled();
+  expect(prepareTransactionRescue).not.toHaveBeenCalled();
+  expect(screen.queryByDisplayValue("synthetic-key")).toBeNull();
+});
+
+it("keeps a failed automatic preview in read evidence instead of a signing preparation record", async () => {
+  const failed = { id: 25, state: "failed", plan_snapshot: { kind: "rpc_read" }, error: { message: "preview RPC unavailable" } };
+  waitForOperation.mockImplementation(async operation => {
+    if (operation.id === preview.id) throw Object.assign(new Error("preview RPC unavailable"), { operation: failed });
+    return operation;
+  });
+  render(<StuckTransactionPanel />); await loadSource();
+  fireEvent.click(screen.getByRole("button", { name: "准备替换交易计划" }));
+  await screen.findByRole("button", { name: "查看任务 #25" });
+  expect(screen.queryByText("准备任务")).toBeNull();
+  expect(importSessionIdentity).not.toHaveBeenCalled();
+  expect(prepareTransactionRescue).not.toHaveBeenCalled();
 });

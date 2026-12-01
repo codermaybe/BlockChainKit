@@ -12,6 +12,10 @@ pub mod contract_workbench;
 mod local_tools;
 pub mod rpc_console;
 pub mod signatures;
+pub mod debug_simulation;
+pub mod storage_layout;
+pub mod contract_resolver;
+pub mod power_tools;
 pub use artifacts::{ArtifactEncodingDto, ArtifactPageDto, ArtifactPageRequest, artifact_page_dto};
 pub use local_tools::{
     Base64Content, Base64DecodeDto, Base64DecodeRequest, calculate_storage_slot, decode_base64,
@@ -29,7 +33,7 @@ use crate::engine::{CancelOutcome, EngineEvent, StartRequest};
 /// Exact protocol handshake between bundled Interaction Layer and Native
 /// Core (architecture-plan B14): versions must match exactly; there is no
 /// compatibility matrix.
-pub const PROTOCOL_VERSION: u32 = 15;
+pub const PROTOCOL_VERSION: u32 = 16;
 pub const CORE_IDENTITY: &str = "blockchainkit-native-core";
 pub const CAPABILITY_ACCOUNT_INSPECTION: &str = "account-inspection";
 
@@ -81,6 +85,14 @@ pub fn handshake() -> HandshakeDto {
             "local-deployment-discovery".into(),
             "rpc-console-workbench".into(),
             "local-address-labels".into(),
+            "saved-contract-targets".into(),
+            "inline-debug-abi".into(),
+            "evm-debug-simulation".into(),
+            "local-abi-watch".into(),
+            "local-storage-layout".into(),
+            "local-contract-resolution".into(),
+            "local-power-tools".into(),
+            "native-debug-clipboard".into(),
         ],
     }
 }

@@ -143,7 +143,6 @@ it("executes a typed local action directly and reuses the claim on lost IPC repl
   describeDevNodeAction.mockResolvedValue({ ...description, method: "evm_mine", effect_class: "node_administration", requires_confirmation: true });
   startDevNodeAction.mockRejectedValueOnce(new Error("IPC reply lost")).mockResolvedValue(operation);
   render(<RpcConsole />);
-  fireEvent.click(screen.getByText("Anvil / 本地节点快捷操作"));
   fireEvent.click(screen.getByRole("button", { name: "出 1 个区块" }));
   await screen.findByText("IPC reply lost");
   fireEvent.click(screen.getByRole("button", { name: "出 1 个区块" }));
@@ -167,7 +166,6 @@ it("keeps the same claim when a lost shortcut reply is recovered through the gen
   describeDevNodeAction.mockResolvedValue({ ...description, method: "evm_mine", effect_class: "node_administration", requires_confirmation: true });
   startDevNodeAction.mockRejectedValueOnce(new Error("IPC reply lost"));
   render(<RpcConsole />);
-  fireEvent.click(screen.getByText("Anvil / 本地节点快捷操作"));
   fireEvent.click(screen.getByRole("button", { name: "出 1 个区块" }));
   await screen.findByText("IPC reply lost");
   fireEvent.click(screen.getByRole("checkbox"));
@@ -180,7 +178,6 @@ it("retains unresolved shortcut claims across unrelated draft edits", async () =
   describeDevNodeAction.mockResolvedValue({ ...description, method: "evm_mine", effect_class: "node_administration", requires_confirmation: true });
   startDevNodeAction.mockRejectedValueOnce(new Error("IPC reply lost")).mockResolvedValue(operation);
   render(<RpcConsole />);
-  fireEvent.click(screen.getByText("Anvil / 本地节点快捷操作"));
   fireEvent.click(screen.getByRole("button", { name: "出 1 个区块" }));
   await screen.findByText("IPC reply lost");
   fireEvent.change(screen.getByLabelText("方法名"), { target: { value: "eth_getCode" } });
@@ -194,7 +191,6 @@ it.each(["anvil_reset", "hardhat_reset", "evm_revert"])("invalidates cached snap
   describeDevNodeAction.mockResolvedValue({ ...description, method: "evm_snapshot", requires_confirmation: true });
   startDevNodeAction.mockResolvedValue(makeOperation(20, "evm_snapshot", "[]", "0x7"));
   render(<RpcConsole />);
-  fireEvent.click(screen.getByText("Anvil / 本地节点快捷操作"));
   fireEvent.click(screen.getByRole("button", { name: "Snapshot" }));
   expect(await screen.findByRole("button", { name: "Revert 0x7" })).toBeEnabled();
   describeRpcConsole.mockResolvedValue({ ...description, method });
@@ -207,7 +203,6 @@ it("scopes snapshot IDs by the actual endpoint and chain", async () => {
   describeDevNodeAction.mockResolvedValue({ ...description, method: "evm_snapshot", requires_confirmation: true });
   startDevNodeAction.mockResolvedValue({ ...operation, id: 20, plan_snapshot: { ...operation.plan_snapshot, expected_network: "0x7a69", request: { ...description, method: "evm_snapshot" } }, result: { value: JSON.stringify({ response_json: '{"result":"0x7"}' }) } });
   render(<RpcConsole />);
-  fireEvent.click(screen.getByText("Anvil / 本地节点快捷操作"));
   fireEvent.click(screen.getByRole("button", { name: "Snapshot" }));
   expect(await screen.findByRole("button", { name: "Revert 0x7" })).toBeEnabled();
   fireEvent.click(screen.getByText("本地或自定义网络"));

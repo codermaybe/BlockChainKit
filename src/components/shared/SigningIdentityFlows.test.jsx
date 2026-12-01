@@ -2,6 +2,7 @@ import React from "react";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import BatchTokenSender from "../features/batch/BatchTokenSender.jsx";
+import { listContractTargets } from "../../native/contractTargets.js";
 import ContractInteractPanel from "./ContractInteractPanel.jsx";
 import { getOperation, startAccountInspection, waitForOperation, importSessionIdentity, prepareEvmWrite, prepareEvmWriteBatch, revokeSessionIdentity } from "../../native/client.js";
 
@@ -15,7 +16,8 @@ vi.mock("../../native/client.js", () => ({
   importSessionIdentity: vi.fn(), prepareEvmWrite: vi.fn(), prepareEvmWriteBatch: vi.fn(),
   getOperation: vi.fn(), revokeSessionIdentity: vi.fn(), startAccountInspection: vi.fn(), waitForOperation: vi.fn(),
 }));
-vi.mock("../../native/abiDirectory.js", () => ({ readAbiFile: vi.fn(), readDirectoryAbi: vi.fn(), scanAbiDirectory: vi.fn() }));
+vi.mock("../../native/contractTargets.js", () => ({ listContractTargets: vi.fn(), saveContractTarget: vi.fn(), deleteContractTarget: vi.fn() }));
+vi.mock("../../native/abiDirectory.js", () => ({ readAbiFile: vi.fn(), readDirectoryAbi: vi.fn(), scanAbiDirectory: vi.fn(), readDirectoryDeployment: vi.fn(), startAbiWatch: vi.fn(async () => ({ watch_id: "test-watch" })), stopAbiWatch: vi.fn(async () => {}), listenAbiDirectoryChanges: async () => () => {} }));
 vi.mock("../../native/transactionDebug.js", () => ({ startTransactionDebug: vi.fn() }));
 vi.mock("./ChainRpcSelector.jsx", () => ({ default: () => null }));
 vi.mock("./SensitiveField.jsx", () => ({ default: ({ value, setValue, disabled }) => <input aria-label="Signing draft" value={value} disabled={disabled} onChange={event => setValue(event.target.value)} /> }));
@@ -38,6 +40,7 @@ vi.mock("antd", () => {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  listContractTargets.mockResolvedValue([]);
   importSessionIdentity.mockResolvedValue({ reference: "shared-native-ref", address: "public-address" });
   revokeSessionIdentity.mockResolvedValue();
 });

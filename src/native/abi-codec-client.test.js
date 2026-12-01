@@ -6,7 +6,7 @@ import { decodeEvmAbi, describeEvmCodecSignature, encodeEvmAbi } from "./client.
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
-beforeEach(() => { vi.resetModules(); invoke.mockImplementation(async (command) => command === "handshake" ? { protocol: 15, core: "blockchainkit-native-core", capabilities: ["evm-abi-codec"] } : fixture.schema); });
+beforeEach(() => { vi.resetModules(); invoke.mockImplementation(async (command) => command === "handshake" ? { protocol: 16, core: "blockchainkit-native-core", capabilities: ["evm-abi-codec"] } : fixture.schema); });
 
 it("passes explicit codec layouts and exact draft strings through the Native boundary", async () => {
   expect(await describeEvmCodecSignature(fixture.signature, fixture.mode)).toEqual(fixture.schema);
@@ -19,7 +19,7 @@ it("passes explicit codec layouts and exact draft strings through the Native bou
 
 it("preserves structured Native parameter errors", async () => {
   invoke.mockImplementation(async (command) => {
-    if (command === "handshake") return { protocol: 15, core: "blockchainkit-native-core", capabilities: ["evm-abi-codec"] };
+    if (command === "handshake") return { protocol: 16, core: "blockchainkit-native-core", capabilities: ["evm-abi-codec"] };
     throw { code: "invalid_request", message: "Parameter 2 is invalid for uint8", detail: { field: "args", parameter_index: 1 } };
   });
   await expect(encodeEvmAbi("f(uint256,uint8)", "parameters", ["9007199254740993", "256"]))
@@ -28,7 +28,7 @@ it("preserves structured Native parameter errors", async () => {
 
 it("rejects an older Native Core before sending unsupported codec commands", async () => {
   const client = await import("./client.js");
-  invoke.mockImplementation(async () => ({ protocol: 15, core: "blockchainkit-native-core", capabilities: [] }));
+  invoke.mockImplementation(async () => ({ protocol: 16, core: "blockchainkit-native-core", capabilities: [] }));
   await expect(client.describeEvmCodecSignature("f(uint256)", "parameters")).rejects.toMatchObject({ code: "unsupported" });
   expect(invoke).toHaveBeenLastCalledWith("handshake");
 });

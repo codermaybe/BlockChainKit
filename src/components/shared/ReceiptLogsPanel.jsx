@@ -67,7 +67,6 @@ export default function ReceiptLogsPanel({ receipt }) {
   return <div className="flex flex-col gap-3">
     <div className="flex items-center justify-between gap-2"><h4 className="m-0 text-xs font-semibold">Receipt Logs</h4><StateTag>{logs.length}</StateTag></div>
     {!logs.length && <p className="m-0 text-xs text-muted-foreground">{zh ? "回执没有日志" : "The receipt contains no logs"}</p>}
-    {!!logs.length && <Hint>{zh ? "事件定义必须包含 indexed 布局。indexed 字符串、数组等只返回哈希，无法还原原文。" : "Include the indexed layout. Indexed strings and arrays expose only their hash, not their original contents."}</Hint>}
     {logs.slice(first, first + PAGE_SIZE).map((log, index) => <ReceiptLog key={`${first + index}`} index={first + index} log={log} />)}
     {logs.length > PAGE_SIZE && <Pagination size="small" current={page} pageSize={PAGE_SIZE} total={logs.length} showSizeChanger={false} onChange={setPage} />}
     {!!receipt.logs_omitted && <Hint>{zh ? `另有 ${receipt.logs_omitted} 条日志超过展示预算，完整证据可在任务记录的 Artifact 查看。` : `${receipt.logs_omitted} logs exceed the display budget. Inspect the Operation artifact for full evidence.`}</Hint>}

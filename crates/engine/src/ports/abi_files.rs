@@ -17,6 +17,14 @@ pub trait AbiFilesPort: Send + Sync {
         entry: &AbiEntry,
         deadline: Instant,
     ) -> Result<AbiDocument, StructuredError>;
+    fn read_artifact(
+        &self,
+        _root: &str,
+        _entry: &AbiEntry,
+        _deadline: Instant,
+    ) -> Result<DirectoryArtifact, StructuredError> {
+        Err(crate::domain::error::invalid_request("Compiler metadata is unavailable"))
+    }
     fn verify_deployment(
         &self,
         _root: &str,

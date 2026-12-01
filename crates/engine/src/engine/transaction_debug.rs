@@ -8,7 +8,7 @@ use crate::{
             Address, InspectionMethod, PreparedPlan, RawAdapterSpec, RawMethod, normalize_network,
         },
         transaction_debug::{
-            ContractCallDraft, FrozenTraceAbiBinding, StartCallDebugRequest,
+            ContractCallDraft, DebugAbiInput, FrozenTraceAbiBinding, StartCallDebugRequest,
             StartTransactionDebugRequest, TraceAbiBindingRequest,
         },
         transaction_inspection::transaction_hash,
@@ -16,6 +16,38 @@ use crate::{
 };
 
 impl Engine {
+    async fn read_debug_abi(
+        &self,
+        input: &DebugAbiInput,
+    ) -> Result<crate::domain::abi_directory::AbiDocument, StructuredError> {
+        match input {
+            DebugAbiInput::Directory(selection) => self.read_directory_abi(selection.clone()).await,
+            DebugAbiInput::Inline(document) => {
+                if document.abi.len() > crate::domain::abi_directory::MAX_ABI_BYTES {
+                    return Err(invalid_request("ABI exceeds 256 KiB"));
+                }
+                Self::guard_abi_value(&document.abi, &self.abi_redactions().await?)?;
+                DebugAbi::new(&document.abi)?;
+                Ok(crate::domain::abi_directory::AbiDocument {
+                    abi: document.abi.clone(),
+                    abi_digest: crate::domain::plan::digest_hex(&document.abi),
+                    source: None,
+                })
+            }
+        }
+    }
+
+    async fn debug_candidates(
+        &self,
+        input: &DebugAbiInput,
+    ) -> Result<Vec<crate::domain::transaction_debug::FrozenTraceCandidateAbi>, StructuredError>
+    {
+        match input {
+            DebugAbiInput::Directory(selection) => self.freeze_trace_candidates(selection).await,
+            DebugAbiInput::Inline(_) => Ok(vec![]),
+        }
+    }
+
     pub async fn start_transaction_debug(
         &self,
         request: StartTransactionDebugRequest,
@@ -52,13 +84,13 @@ impl Engine {
                 ))
             };
         }
-        let abi = self.read_directory_abi(request.abi.clone()).await?;
+        let abi = self.read_debug_abi(&request.abi).await?;
         DebugAbi::new(&abi.abi)?;
         let bindings = self
             .freeze_trace_bindings(&request.bindings, &focus_address)
             .await?;
         let candidates = if request.trace {
-            self.freeze_trace_candidates(&request.abi).await?
+            self.debug_candidates(&request.abi).await?
         } else {
             vec![]
         };
@@ -203,12 +235,12 @@ impl Engine {
                 ))
             };
         }
-        let abi = self.read_directory_abi(request.abi.clone()).await?;
+        let abi = self.read_debug_abi(&request.abi).await?;
         let params = call_params(&abi.abi, &request.call)?;
         let bindings = self
             .freeze_trace_bindings(&request.bindings, &focus_address)
             .await?;
-        let candidates = self.freeze_trace_candidates(&request.abi).await?;
+        let candidates = self.debug_candidates(&request.abi).await?;
         let method = InspectionMethod::CallDebug {
             focus_address,
             abi,

@@ -27,3 +27,16 @@ it("discards an old response after editing or hiding the tool", async () => {
   await act(async () => resolve({ fields: [{ name: "selector", value: "hidden" }] }));
   expect(screen.queryByDisplayValue("hidden")).toBeNull();
 });
+
+it("calculates on Enter while preserving multiline and input-method Enter", async () => {
+  runScratchpad.mockResolvedValue({ fields: [{ name: "selector", value: "0xa9059cbb" }] });
+  render(<LocalScratchpad />);
+  const input = screen.getByLabelText("输入");
+  fireEvent.change(input, { target: { value: "transfer(address,uint256)" } });
+  fireEvent.keyDown(input, { key: "Enter", shiftKey: true });
+  fireEvent.keyDown(input, { key: "Enter", isComposing: true });
+  expect(runScratchpad).not.toHaveBeenCalled();
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(await screen.findByDisplayValue("0xa9059cbb")).toBeVisible();
+  expect(runScratchpad).toHaveBeenCalledTimes(1);
+});

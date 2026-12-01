@@ -6,6 +6,7 @@ import {
   startPendingTransactions, startTransactionInspection, waitForOperation, watchPendingTransactions,
 } from "../../../../native/client.js";
 import EthereumBasicData from "./EthereumBasicData.jsx";
+import { ToolNavigationContext } from "../../../../state/ToolNavigationContext.jsx";
 
 let chain;
 vi.mock("../../../../hooks/useChainRpc.js", () => ({ useChainRpc: () => chain }));
@@ -14,7 +15,7 @@ vi.mock("../../../../native/client.js", () => ({
   waitForOperation: vi.fn(), watchPendingTransactions: vi.fn(), cancelOperation: vi.fn(),
   getOperation: vi.fn(), getPendingTransactions: vi.fn(), resumePendingTransactions: vi.fn(),
 }));
-vi.mock("../../../shared/ChainRpcSelector.jsx", () => ({ default: () => null }));
+vi.mock("../../../shared/ChainRpcSelector.jsx", () => ({ default: ({ chainId, rpc }) => <div data-testid="connection">{chainId} · {rpc}</div> }));
 vi.mock("../../../shared/ReadBatchOperationPanel.jsx", () => ({ default: ({ batch }) => <span>网络任务 #{batch.operation.id}</span> }));
 vi.mock("antd", () => ({
   Alert: ({ title }) => <div role="alert">{title}</div>,
@@ -22,6 +23,7 @@ vi.mock("antd", () => ({
   Input: ({ onPressEnter, ...props }) => <input {...props} onKeyDown={(event) => { if (event.key === "Enter") onPressEnter?.(event); }} />,
   InputNumber: ({ onChange, ...props }) => { const attributes = { ...props }; delete attributes.precision; return <input {...attributes} type="number" onChange={(event) => onChange(Number(event.target.value))} />; },
   Segmented: ({ options, value, onChange, disabled }) => <div role="group" aria-label="查询类型">{options.map((option) => <button key={option.value} disabled={disabled} aria-pressed={value === option.value} onClick={() => onChange(option.value)}>{option.label}</button>)}</div>,
+  Tabs: ({ items, activeKey, onChange }) => <><div role="tablist">{items.map(item => <button key={item.key} role="tab" aria-selected={activeKey === item.key} onClick={() => onChange(item.key)}>{item.label}</button>)}</div>{items.find(item => item.key === activeKey)?.children}</>,
   Select: ({ options, value, onChange, ...props }) => <select {...props} value={value} onChange={(event) => onChange(Number(event.target.value))}>{options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select>,
   Table: ({ dataSource, columns, locale }) => <table><tbody>{dataSource.length ? dataSource.map((row) => <tr key={row.hash}>{columns.map((column, index) => <td key={column.key || column.dataIndex || index}>{column.render ? column.render(row[column.dataIndex], row) : row[column.dataIndex]}</td>)}</tr>) : <tr><td>{locale.emptyText}</td></tr>}</tbody></table>,
 }));
@@ -39,7 +41,7 @@ function pending(overrides = {}) {
 const watchers = [];
 function deferred() { let resolve; const promise = new Promise((done) => { resolve = done; }); return { promise, resolve }; }
 function mount() { return render(<I18nProvider><EthereumBasicData /></I18nProvider>); }
-function mode(label) { fireEvent.click(screen.getByRole("button", { name: label, exact: true })); }
+function mode(label) { fireEvent.click(screen.queryByRole("tab", { name: label, exact: true }) || screen.getByRole("button", { name: label, exact: true })); }
 function editHash(hash) { fireEvent.change(screen.getByLabelText("交易哈希"), { target: { value: hash } }); }
 beforeEach(() => {
   vi.resetAllMocks(); watchers.length = 0; localStorage.setItem("chainkit-locale", "zh");
@@ -154,4 +156,65 @@ it("restores an in-flight transaction after hiding without starting a second que
   expect(getOperation).toHaveBeenCalledExactlyOnceWith(31);
   expect(startTransactionInspection).toHaveBeenCalledTimes(1);
   expect(screen.getByLabelText("交易哈希")).toHaveValue(HASH);
+});
+
+function handoffView(payload, { active = true, token = 1 } = {}) {
+  return <I18nProvider><ToolNavigationContext.Provider value={{ request: { token, payload } }}><EthereumBasicData active={active} /></ToolNavigationContext.Provider></I18nProvider>;
+}
+
+it("keeps the original network and RPC in a local inspection draft until explicitly queried", async () => {
+  const payload = { kind: "transaction-inspection", hash: HASH, endpoint: "https://original.example/__bk_session_credential__", expectedNetwork: "9007199254740993", run: true };
+  render(handoffView(payload));
+  expect(screen.getByLabelText("交易哈希")).toHaveValue(HASH);
+  expect(screen.getByTestId("connection")).toHaveTextContent("9007199254740993 · https://original.example/{credential}");
+  expect(startTransactionInspection).not.toHaveBeenCalled();
+  mode("查询交易"); await screen.findByText("查看任务 #31");
+  expect(startTransactionInspection).toHaveBeenCalledExactlyOnceWith({ hash: HASH, endpoint: "https://original.example/{credential}", expectedNetwork: "9007199254740993" });
+  mode("使用当前默认网络");
+  expect(screen.getByTestId("connection")).toHaveTextContent("1 · https://rpc.example");
+  expect(screen.queryByText("查看任务 #31")).toBeNull();
+  mode("查询交易"); await screen.findByText("查看任务 #31");
+  expect(startTransactionInspection).toHaveBeenLastCalledWith({ hash: HASH, endpoint: chain.rpc, expectedNetwork: 1 });
+});
+
+it("keeps hash-only command search on the current connection and runs only once", async () => {
+  const payload = { kind: "transaction-inspection", hash: HASH, run: true };
+  const view = render(handoffView(payload));
+  await screen.findByText("查看任务 #31");
+  view.rerender(handoffView({ ...payload }));
+  expect(startTransactionInspection).toHaveBeenCalledExactlyOnceWith({ hash: HASH, endpoint: chain.rpc, expectedNetwork: 1 });
+});
+
+it.each([
+  { endpoint: "file:///tmp/rpc", expectedNetwork: "1" },
+  { endpoint: "https://original.example" },
+  { endpoint: "https://original.example", expectedNetwork: 9007199254740992 },
+  { endpoint: "https://original.example", expectedNetwork: "1", hash: "invalid" },
+])("never substitutes the current network for an invalid saved connection or hash: %j", async connection => {
+  render(handoffView({ kind: "transaction-inspection", hash: HASH, run: true, ...connection }));
+  expect(screen.getByRole("alert")).toHaveTextContent("原交易的网络、RPC 或哈希无效");
+  expect(screen.getByRole("button", { name: "查询交易" })).toBeDisabled();
+  fireEvent.keyDown(screen.getByLabelText("交易哈希"), { key: "Enter" });
+  expect(startTransactionInspection).not.toHaveBeenCalled();
+  mode("使用当前默认网络");
+  editHash(HASH); mode("查询交易"); await screen.findByText("查看任务 #31");
+  expect(startTransactionInspection).toHaveBeenCalledWith({ hash: HASH, endpoint: chain.rpc, expectedNetwork: 1 });
+});
+
+it("defers hidden handoffs and aborts an earlier inspection when a new original connection arrives", async () => {
+  const payload = { kind: "transaction-inspection", hash: HASH, endpoint: "https://original.example", expectedNetwork: "1" };
+  const view = render(handoffView(payload, { active: false }));
+  expect(screen.queryByLabelText("交易哈希")).toBeNull();
+  expect(startTransactionInspection).not.toHaveBeenCalled();
+  view.rerender(handoffView(payload));
+  const completion = deferred(); waitForOperation.mockReturnValueOnce(completion.promise);
+  mode("查询交易"); await waitFor(() => expect(waitForOperation).toHaveBeenCalledTimes(1));
+  const signal = waitForOperation.mock.calls[0][1].signal;
+  view.rerender(handoffView({ ...payload, hash: OTHER_HASH, expectedNetwork: "9007199254740993" }, { token: 2 }));
+  expect(signal.aborted).toBe(true);
+  await act(async () => completion.resolve(transaction));
+  expect(screen.queryByText("查看任务 #31")).toBeNull();
+  expect(screen.getByLabelText("交易哈希")).toHaveValue(OTHER_HASH);
+  mode("查询交易"); await screen.findByText("查看任务 #31");
+  expect(startTransactionInspection).toHaveBeenLastCalledWith({ hash: OTHER_HASH, endpoint: payload.endpoint, expectedNetwork: "9007199254740993" });
 });

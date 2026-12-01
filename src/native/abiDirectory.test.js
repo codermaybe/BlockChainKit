@@ -3,7 +3,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { assertNativeProtocol } from "./client.js";
 import fixture from "../../fixtures/ipc/abi-directory.json";
-import { readAbiFile, readDirectoryAbi, scanAbiDirectory } from "./abiDirectory.js";
+import { readAbiFile, readDirectoryAbi, scanAbiDirectory, startAbiWatch, stopAbiWatch, planStorageLayout, resolveContract, matchRuntimeBytecode, decodeStorageLayoutWord } from "./abiDirectory.js";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("./client.js", () => ({ assertNativeProtocol: vi.fn() }));
@@ -39,4 +39,14 @@ it("preserves stale-file diagnostics without retrying or selecting a different f
   invoke.mockRejectedValue({ code: "invalid_request", message: "The file changed; scan the directory again", detail: { kind: "stale" }, sources: [] });
   await expect(readDirectoryAbi({ scanId: fixture.scan_response.scan_id, relativePath: fixture.read_request.relative_path, expectedFileDigest: fixture.read_request.expected_file_digest })).rejects.toMatchObject({ code: "invalid_request", detail: { kind: "stale" } });
   expect(invoke).toHaveBeenCalledTimes(1);
+});
+
+it("uses explicit watch ids and passes bounded evidence unchanged", async () => {
+  await startAbiWatch("scan"); expect(invoke).toHaveBeenLastCalledWith("start_abi_watch", { request: { scan_id: "scan" } });
+  await stopAbiWatch("watch"); expect(invoke).toHaveBeenLastCalledWith("stop_abi_watch", { request: { watch_id: "watch" } });
+  const request = { selection: { scan_id: "scan", relative_path: "Token.json", expected_file_digest: "digest" }, path: [{ kind: "field", value: "balances" }, { kind: "key", value: "9007199254740993" }], words: [] };
+  await planStorageLayout(request); expect(invoke).toHaveBeenLastCalledWith("plan_storage_layout", { request });
+  await resolveContract({ target_address: "address", observations: [], block: "0x1" }); expect(invoke).toHaveBeenLastCalledWith("resolve_contract", { request: { target_address: "address", observations: [], block: "0x1" } });
+  await matchRuntimeBytecode({ code: "0x", candidates: [] }); expect(invoke).toHaveBeenLastCalledWith("match_runtime_bytecode", { request: { code: "0x", candidates: [] } });
+  await decodeStorageLayoutWord({ label: "uint128", encoding: "inplace", number_of_bytes: "16", offset: 16, word: "word" }); expect(invoke).toHaveBeenLastCalledWith("decode_storage_layout_word", { request: { label: "uint128", encoding: "inplace", number_of_bytes: "16", offset: 16, word: "word" } });
 });

@@ -1,5 +1,5 @@
 {
-  "protocol": 15,
+  "protocol": 16,
   "core": "blockchainkit-native-core",
   "capabilities": [
     "account-inspection",
@@ -37,6 +37,14 @@
     "evm-state-overrides",
     "local-deployment-discovery",
     "rpc-console-workbench",
-    "local-address-labels"
+    "local-address-labels",
+    "saved-contract-targets",
+    "inline-debug-abi",
+    "evm-debug-simulation",
+    "local-abi-watch",
+    "local-storage-layout",
+    "local-contract-resolution",
+    "local-power-tools",
+    "native-debug-clipboard"
   ]
 }

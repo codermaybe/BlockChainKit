@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { assertNativeProtocol } from "./client.js";
 
 // Native owns the bounded scan snapshot, file access and ABI validation.
@@ -42,3 +43,11 @@ export function readDirectoryDeployment({ scanId, relativePath, expectedFileDige
     address, expected_network: `0x${BigInt(expectedNetwork).toString(16)}`,
   });
 }
+
+export const startAbiWatch = scanId => directoryInvoke("start_abi_watch", { scan_id: scanId });
+export const stopAbiWatch = watchId => directoryInvoke("stop_abi_watch", { watch_id: watchId });
+export const planStorageLayout = request => directoryInvoke("plan_storage_layout", request);
+export const resolveContract = request => directoryInvoke("resolve_contract", request);
+export const matchRuntimeBytecode = request => directoryInvoke("match_runtime_bytecode", request);
+export const decodeStorageLayoutWord = request => directoryInvoke("decode_storage_layout_word", request);
+export const listenAbiDirectoryChanges = callback => listen("abi-directory-changed", callback);

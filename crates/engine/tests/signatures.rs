@@ -506,3 +506,50 @@ fn v_one_and_twenty_eight_match_the_second_official_compact_vector() {
         }
     }
 }
+
+fn authorization(chain_id: &str, nonce: &str) -> MessageIntent {
+    MessageIntent::Authorization { chain_id: chain_id.into(), address: "0x0000000000000000000000000000000000000000".into(), nonce: nonce.into() }
+}
+
+#[test]
+fn authorization_digest_uses_eip7702_magic_and_canonical_rlp() {
+    let preview = inspect(authorization("0", "0")).unwrap();
+    // 0x05 || rlp([0, zero-address, 0]); integer zero encodes as empty bytes.
+    let mut preimage = vec![0x05, 0xd7, 0x80, 0x94];
+    preimage.extend([0u8; 20]);
+    preimage.push(0x80);
+    assert_eq!(preview.signing_digest, format!("{:#x}", keccak256(preimage)));
+    assert!(preview.warnings.iter().any(|warning| warning.contains("ANY chain")));
+    assert!(preview.warnings.iter().any(|warning| warning.contains("revokes")));
+    assert_ne!(inspect(authorization("1", "0")).unwrap().signing_digest, preview.signing_digest);
+    assert_ne!(inspect(authorization("0", "1")).unwrap().signing_digest, preview.signing_digest);
+    assert!(inspect(authorization("0", "18446744073709551615")).is_err());
+    assert!(inspect(authorization("-1", "0")).is_err());
+    assert!(inspect(authorization("1e3", "0")).is_err());
+    assert!(inspect(authorization(&format!("{}0", U256::MAX), "0")).is_err());
+}
+
+#[tokio::test]
+async fn offline_authorization_requires_review_and_exact_confirmed_digest() {
+    let root = TempDir::new("authorization-signature-durable");
+    let (engine, identity, secret) = open(root.path()).await;
+    let prepared = prepare(&engine, &identity, authorization("0", "9007199254740993")).await;
+    assert!(prepared.result.is_none());
+    let mut unconfirmed = confirm(&prepared);
+    unconfirmed.confirmed = false;
+    assert!(engine.execute_message_signature(unconfirmed).await.is_err());
+    let mut changed = confirm(&prepared);
+    changed.plan_digest = "changed".into();
+    assert!(engine.execute_message_signature(changed).await.is_err());
+    let signed = engine.execute_message_signature(confirm(&prepared)).await.unwrap();
+    assert_eq!(signed.state, OperationState::Succeeded);
+    let output: SignatureOutput = serde_json::from_str(&signed.result.as_ref().unwrap().value).unwrap();
+    let recovered = recover(RecoverSignatureRequest {
+        intent: authorization("0", "9007199254740993"), signature: output.canonical_signature.clone(), expected_address: Some(output.recovered_address.clone()),
+    }).unwrap();
+    assert_eq!(recovered.matches_expected, Some(true));
+    let components = engine::interface::power_tools::signature_components(engine::domain::power_tools::SignatureComponentsRequest { signature: output.canonical_signature, digest: Some(recovered.preview.signing_digest) }).unwrap();
+    assert_eq!(components.recovered_address, Some(output.recovered_address));
+    assert!(!serde_json::to_string(&signed).unwrap().contains(&secret));
+    assert_eq!(engine.execute_message_signature(confirm(&prepared)).await.unwrap(), signed);
+}

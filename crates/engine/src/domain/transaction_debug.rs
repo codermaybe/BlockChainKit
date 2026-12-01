@@ -16,10 +16,31 @@ pub struct StartTransactionDebugRequest {
     pub expected_network: String,
     pub hash: String,
     pub focus_address: String,
-    pub abi: ReadDirectoryAbiRequest,
+    pub abi: DebugAbiInput,
     pub trace: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bindings: Vec<TraceAbiBindingRequest>,
+}
+
+/// Directory selections retain file provenance; inline documents are validated
+/// and frozen by Native without claiming a filesystem origin.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum DebugAbiInput {
+    Directory(ReadDirectoryAbiRequest),
+    Inline(InlineDebugAbi),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InlineDebugAbi {
+    pub abi: String,
+}
+
+impl From<ReadDirectoryAbiRequest> for DebugAbiInput {
+    fn from(value: ReadDirectoryAbiRequest) -> Self {
+        Self::Directory(value)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -191,7 +212,7 @@ pub struct StartCallDebugRequest {
     pub endpoint: String,
     pub credential_ref: Option<String>,
     pub expected_network: String,
-    pub abi: ReadDirectoryAbiRequest,
+    pub abi: DebugAbiInput,
     pub call: ContractCallDraft,
     #[serde(default)]
     pub bindings: Vec<TraceAbiBindingRequest>,

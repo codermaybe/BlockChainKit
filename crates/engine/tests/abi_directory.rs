@@ -759,3 +759,38 @@ async fn timeout_retains_worker_slots_and_late_work_cannot_publish_a_snapshot() 
         "stale"
     );
 }
+
+#[tokio::test]
+async fn runtime_candidates_keep_ambiguous_provenance_and_stale_artifacts_fail() {
+    let data = TempDir::new("runtime-match-data");
+    let files = TempDir::new("runtime-match-files");
+    let compiled = json!({"abi":[],"deployedBytecode":{"object":"60000060","immutableReferences":{"0":[{"start":1,"length":2}]}},"storageLayout":{"storage":[],"types":{}}}).to_string();
+    write(files.path(), "A.json", &compiled);
+    write(files.path(), "B.json", &compiled);
+    let engine = local(data.path()).await;
+    let scanned = engine.scan_abi_directory(scan(files.path())).await.unwrap();
+    let result = engine.match_runtime_bytecode(MatchRuntimeRequest {
+        code:"0x60aabb60".into(), candidates:vec![selection(&scanned,0),selection(&scanned,1)],
+    }).await.unwrap();
+    assert!(result.ambiguous);
+    assert_eq!(result.matches.len(),2);
+    assert!(result.matches.iter().all(|item| item.confidence == "masked" && item.masked_bytes == 2));
+    assert_ne!(result.matches[0].source.relative_path,result.matches[1].source.relative_path);
+    let metadata = engine.read_directory_artifact(selection(&scanned,0)).await.unwrap();
+    assert!(metadata.storage_layout.is_some());
+    write(files.path(), "A.json", &format!("{compiled}\n"));
+    assert_eq!(kind(&engine.read_directory_artifact(selection(&scanned,0)).await.unwrap_err()),"stale");
+}
+
+#[tokio::test]
+async fn watched_root_invalidation_prevents_reusing_unchanged_file_selection() {
+    let data=TempDir::new("watch-invalidation-data");
+    let files=TempDir::new("watch-invalidation-files");
+    write(files.path(),"A.json",ABI);
+    let engine=local(data.path()).await;
+    let scanned=engine.scan_abi_directory(scan(files.path())).await.unwrap();
+    let root=engine.abi_watch_root(&scanned.scan_id).await.unwrap();
+    engine.invalidate_abi_watch(&root).await;
+    assert_eq!(kind(&engine.read_directory_abi(selection(&scanned,0)).await.unwrap_err()),"stale");
+    assert!(engine.abi_watch_root(&scanned.scan_id).await.is_err());
+}

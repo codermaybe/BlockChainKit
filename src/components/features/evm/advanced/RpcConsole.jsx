@@ -169,16 +169,18 @@ export default function RpcConsole({ active: requestedActive = true }) {
       <FormSection title={zh ? "网络" : "Network"}><ChainRpcSelector {...chain} rpc={endpoint} disabled={busy} onChangeChain={value => { invalidate(); setConnection(null); setNetwork(""); chain.onChangeChain(value); }} onChangeRpc={rpcUrl => { invalidate(); setConnection({ rpcUrl, chainId: expectedNetwork }); }} />
         {connection && <div className="text-xs break-all"><p>{zh ? "本次请求连接" : "Request connection"}: {connection.rpcUrl} · {connection.chainId}</p><Button size="small" disabled={busy} onClick={() => { invalidate(); setConnection(null); setNetwork(""); }}>{zh ? "使用当前所选网络" : "Use selected network"}</Button></div>}
         <AdvancedOptions title={zh ? "本地或自定义网络" : "Local or custom network"} summary={`Chain ID: ${expectedNetwork}`}>
-          <Field label={zh ? "预期 Chain ID" : "Expected Chain ID"} htmlFor="console-network" hint={zh ? "Anvil / Hardhat 通常为 31337。执行前核验节点身份。" : "Anvil / Hardhat commonly uses 31337. The node identity is checked before execution."}>
+          <Field label={zh ? "预期 Chain ID" : "Expected Chain ID"} htmlFor="console-network" hint="Anvil / Hardhat: 31337">
             <Input id="console-network" value={network} placeholder={String(connection?.chainId || chain.chainId)} maxLength={78} disabled={busy} onChange={e => { invalidate(); setNetwork(e.target.value); }} />
           </Field>
         </AdvancedOptions>
+      </FormSection>
+      <FormSection title={zh ? "本地节点操作" : "Local node actions"}>
         <DevNodeToolbar zh={zh} disabled={busy || !active} snapshot={snapshots[snapshotKey]} onAction={action => { void execute({ action }); }} />
       </FormSection>
       <FormSection title={zh ? "请求" : "Request"}>
         <Field label={zh ? "常用模板" : "Template"}><Select showSearch optionFilterProp="label" aria-label={zh ? "常用模板" : "Template"} className="w-full" placeholder={zh ? "选择模板" : "Choose template"} value={undefined} disabled={busy} options={RPC_TEMPLATES.map(item => ({ value: item.method, label: item.method }))} onChange={value => { const item = RPC_TEMPLATES.find(entry => entry.method === value); invalidate(); setMethod(item.method); setParams(item.params); }} /></Field>
         <Field label={zh ? "方法名" : "Method"} htmlFor="console-method"><Input id="console-method" className="font-mono" value={method} maxLength={128} disabled={busy} onChange={e => { invalidate(); setMethod(e.target.value); }} /></Field>
-        <Field label={zh ? "参数（JSON 数组）" : "Parameters (JSON array)"} htmlFor="console-params"><Input.TextArea id="console-params" className="font-mono" value={params} rows={8} maxLength={65536} disabled={busy} onChange={e => { invalidate(); setParams(e.target.value); }} /></Field>
+        <Field label={zh ? "参数（JSON 数组）" : "Parameters (JSON array)"} htmlFor="console-params"><Input.TextArea id="console-params" className="font-mono" value={params} autoSize={{ minRows: 3, maxRows: 10 }} maxLength={65536} disabled={busy} onChange={e => { invalidate(); setParams(e.target.value); }} /></Field>
         <div className="flex flex-wrap items-center gap-2"><Button size="small" disabled={busy || !active} onClick={() => execute({ formatOnly: true })}>{zh ? "检查 / 格式化" : "Check / format"}</Button>{review && <CopyButton label={zh ? "复制 curl" : "Copy curl"} value={curl} />}</div>
         {review && <>
           <StateTag tone={review.requires_confirmation ? "warning" : "info"}>{review.effect_class}</StateTag>
@@ -189,14 +191,14 @@ export default function RpcConsole({ active: requestedActive = true }) {
           </div>}</TechDetails>
         </>}
       </FormSection>
-      <FormSection title={zh ? "最近请求 · 会话内 15 条" : "Recent requests · last 15 this session"}>
+      <FormSection><AdvancedOptions title={zh ? "最近请求" : "Recent requests"} summary={`${history.length} / 15`}>
         {!history.length && <p className="m-0 text-xs text-muted-foreground">{zh ? "执行后可在此载入或换节点重跑。" : "Load an executed request here or rerun it on another node."}</p>}
         {history.map(record => <div key={record.id} className="flex flex-col gap-1 border-b border-border pb-2 text-xs">
           <span className="break-all">#{record.id} · {record.plan_snapshot?.request?.method} · {operationStateLabel(record.state, locale)}</span>
           <span className="break-all text-muted-foreground">{record.plan_snapshot?.endpoint} · {record.plan_snapshot?.expected_network}</span>
           <div className="flex flex-wrap gap-2"><Button size="small" disabled={busy} onClick={() => loadHistory(record, true)}>{zh ? "载入原请求" : "Load original"}</Button><Button size="small" disabled={busy} onClick={() => loadHistory(record, false, record.effect_class === "read")}>{record.effect_class === "read" ? (zh ? "当前节点重跑" : "Rerun on current node") : (zh ? "载入当前节点" : "Load on current node")}</Button></div>
         </div>)}
-      </FormSection>
+      </AdvancedOptions></FormSection>
     </FormPanel>}
     result={<div className="flex flex-col gap-3"><ResultPanel title={zh ? "RPC 响应" : "RPC response"} empty={!operation} emptyText={zh ? "执行请求后显示响应、耗时与来源" : "Execute a request to inspect its response, timing and source"} extra={operation && <Button size="small" onClick={() => setComparison(operation)}>{zh ? "保留作对照" : "Keep for comparison"}</Button>}>
       {operation && <>{dirty && <p className="text-xs text-muted-foreground">{zh ? "当前草稿已修改；以下为上次执行结果。" : "Draft changed; the previous execution is shown below."}</p>}<ConsoleResult operation={operation} active={active} zh={zh} locale={locale} openTask={openTask} /></>}

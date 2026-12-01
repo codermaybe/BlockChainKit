@@ -43,6 +43,10 @@ function ToolProbe({ id }) {
   const secret = useSensitiveInput();
   const [draft, setDraft] = useState("");
   const openTask = useContext(TaskCenterContext);
+  const { navigate: openTool, request } = useToolNavigation();
+  useEffect(() => {
+    if (request?.payload?.draft) setDraft(request.payload.draft);
+  }, [request]);
   useEffect(() => { mounted(id); }, [id]);
   useEffect(() => {
     if (!active) return;
@@ -53,6 +57,7 @@ function ToolProbe({ id }) {
     <label>{id} draft<input value={draft} onChange={event => setDraft(event.target.value)} /></label>
     <label>{id} secret<input value={secret.value} onChange={event => secret.setValue(event.target.value)} /></label>
     <button onClick={() => openTask(42)}>Inspect task from {id}</button>
+    <button onClick={() => openTool(id, { draft: `${id} handoff` })}>Load {id} draft</button>
   </section>;
 }
 
@@ -121,6 +126,21 @@ it("keeps the committed page active until a lazy tool is ready, then pauses it a
   expect(screen.getByLabelText("units secret")).toHaveValue("");
   expect(mounted.mock.calls.filter(([id]) => id === "units")).toHaveLength(1);
   expect(localStorage.getItem("chainkit-active-tool")).toBe("units");
+});
+
+it("delivers handoffs only to their target without overwriting another retained draft", async () => {
+  tools["pending-a"] = () => <ToolProbe id="pending-a" />;
+  render(<AppShell />);
+  navigate("units");
+  fireEvent.change(screen.getByLabelText("units draft"), { target: { value: "retained units draft" } });
+  navigate("pending-a");
+  fireEvent.click(screen.getByRole("button", { name: "Load pending-a draft", exact: true }));
+  await waitFor(() => expect(screen.getByLabelText("pending-a draft")).toHaveValue("pending-a handoff"));
+  navigate("units");
+  expect(screen.getByLabelText("units draft")).toHaveValue("retained units draft");
+  fireEvent.click(screen.getByRole("button", { name: "Load units draft", exact: true }));
+  await waitFor(() => expect(screen.getByLabelText("units draft")).toHaveValue("units handoff"));
+  expect(screen.getByLabelText("pending-a draft")).toHaveValue("pending-a handoff");
 });
 
 it("allows a later tool to commit while an abandoned lazy import is still pending", async () => {

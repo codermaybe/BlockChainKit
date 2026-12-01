@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
-import BatchContractReader from "./BatchContractReader.jsx";
+import BatchContractReader, { argumentRows } from "./BatchContractReader.jsx";
 import { startEvmReadBatch } from "../../../native/client.js";
 
 vi.mock("../../../native/client.js", () => ({ startEvmReadBatch: vi.fn() }));
@@ -44,7 +44,7 @@ it("rejects numeric JSON rows before they can silently lose precision", async ()
   render(<BatchContractReader />); await fill();
   fireEvent.change(screen.getByLabelText("Argument rows"), { target: { value: "[9007199254740993]" } });
   fireEvent.click(screen.getByRole("button", { name: "Start contract reads" }));
-  await screen.findByText(/quote numbers too/);
+  await screen.findByText(/JSON array of strings/);
   expect(startEvmReadBatch).not.toHaveBeenCalled();
 });
 it("rejects stale start replies after hiding the retained tab", async () => {
@@ -57,4 +57,22 @@ it("rejects stale start replies after hiding the retained tab", async () => {
   await act(async () => resolve({ operation: { id: 10 } }));
   view.rerender(<BatchContractReader />);
   expect(screen.queryByText("Batch #10")).not.toBeInTheDocument();
+});
+
+
+it("accepts plain values and CSV without rounding large integers", () => {
+  expect(argumentRows("9007199254740993\n2", false, 1)).toEqual([["9007199254740993"], ["2"]]);
+  expect(argumentRows('0xabc,9007199254740993\n"hello,world",2', false, 2)).toEqual([["0xabc", "9007199254740993"], ["hello,world", "2"]]);
+  expect(argumentRows('" hello ", 2', false, 2)).toEqual([[" hello ", "2"]]);
+  expect(argumentRows('["[1,2]", "(3,true)"]', false, 2)).toEqual([["[1,2]", "(3,true)"]]);
+  expect(() => argumentRows("1,2\n3", false, 2)).toThrow("Row 2");
+  expect(() => argumentRows('"unterminated,2', false, 2)).toThrow("unclosed CSV quote");
+});
+
+it("submits plain single-argument rows from the visible draft", async () => {
+  render(<BatchContractReader />); await fill();
+  fireEvent.change(screen.getByLabelText("Argument rows"), { target: { value: "9007199254740993\n2" } });
+  fireEvent.click(screen.getByRole("button", { name: "Start contract reads" }));
+  await screen.findByText("Batch #9");
+  expect(startEvmReadBatch).toHaveBeenCalledWith(expect.objectContaining({ asset: expect.objectContaining({ rows: [["9007199254740993"], ["2"]] }) }));
 });

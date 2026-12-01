@@ -400,6 +400,28 @@ fn typed_preview(raw: &str) -> Result<SignaturePreview, StructuredError> {
 
 pub fn inspect(intent: MessageIntent) -> Result<SignaturePreview, StructuredError> {
     match intent {
+        MessageIntent::Authorization { chain_id, address, nonce } => {
+            if chain_id.is_empty() || chain_id.len() > 78 || !chain_id.bytes().all(|byte| byte.is_ascii_digit())
+                || nonce.is_empty() || nonce.len() > 20 || !nonce.bytes().all(|byte| byte.is_ascii_digit()) || address.len() != 42
+            {
+                return Err(invalid_request("authorization needs a decimal uint256 chain_id, address and decimal uint64 nonce"));
+            }
+            let chain = alloy_primitives::U256::from_str_radix(&chain_id, 10).map_err(|_| invalid_request("authorization chain_id exceeds uint256"))?;
+            let nonce_value: u64 = nonce.parse().map_err(|_| invalid_request("authorization nonce exceeds uint64"))?;
+            if nonce_value == u64::MAX { return Err(invalid_request("EIP-7702 authorization nonce must be below 2^64 - 1")); }
+            let delegate: alloy_primitives::Address = address.parse().map_err(|_| invalid_request("invalid authorization delegate address"))?;
+            let authorization = alloy_rpc_types_eth::Authorization { chain_id: chain, address: delegate, nonce: nonce_value };
+            let normalized = MessageIntent::Authorization { chain_id: chain.to_string(), address: format!("{delegate:#x}"), nonce: nonce_value.to_string() };
+            let mut warnings = vec!["This executable authorization permits changing the signer's code delegation. Signing is offline; nothing is broadcast.".into()];
+            if chain == alloy_primitives::U256::ZERO { warnings.push("chain_id=0 is valid on ANY chain and permits cross-chain replay. Only sign if this is intentional.".into()); }
+            if delegate == alloy_primitives::Address::ZERO { warnings.push("The zero delegate address revokes code delegation when this tuple is applied.".into()); }
+            Ok(SignaturePreview {
+                signing_digest: format!("{:#x}", authorization.signature_hash()),
+                message_json: Some(serde_json::json!({"chain_id":chain.to_string(),"address":format!("{delegate:#x}"),"nonce":nonce_value.to_string()}).to_string()),
+                intent: normalized, message_hash: None, message_bytes: None, message_hex: None,
+                domain_separator: None, struct_hash: None, primary_type: Some("EIP-7702 Authorization".into()), domain_json: None, warnings,
+            })
+        }
         MessageIntent::TypedData { json } => typed_preview(&json),
         MessageIntent::Personal { encoding, message } => {
             if message.len() > MAX_INPUT * 2 + 2 {

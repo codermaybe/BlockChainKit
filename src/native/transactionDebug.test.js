@@ -54,3 +54,8 @@ it("uses the shared Rust request and typed result contract without interpreting 
   })).toEqual(operation);
   expect(invoke).toHaveBeenCalledExactlyOnceWith("start_transaction_debug", { request });
 });
+
+it("passes inline ABI for preset, pasted, single-file and saved contract drafts", async () => {
+  await startTransactionDebug({ ...draft, abiSelection: undefined, abi: '["function foo()"]' });
+  expect(invoke.mock.calls[0][1].request.abi).toEqual({ abi: '["function foo()"]' });
+});

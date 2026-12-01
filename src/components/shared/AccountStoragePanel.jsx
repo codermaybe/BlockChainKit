@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Alert, Button, Input, Segmented } from "antd";
 import { startRpcInspection, waitForOperation } from "../../native/client.js";
 import { inspectAccountCode, normalizeAccountQuery } from "../../native/chainInspector.js";
@@ -10,7 +10,7 @@ import { OperationLink } from "../../state/TaskCenterContext.jsx";
 import ChainRpcSelector from "./ChainRpcSelector.jsx";
 import StorageSlotCalculator from "./StorageSlotCalculator.jsx";
 import AddressInput from "./AddressInput.jsx";
-import { DataList, Field, FormPanel, FormSection, Hint, Mono, ResultPanel, StateTag, StatusBanner, TechDetails, ToolLayout } from "../kit/workspace.jsx";
+import { DataList, Field, FormPanel, FormSection, Mono, ResultPanel, StateTag, StatusBanner, TechDetails, ToolLayout } from "../kit/workspace.jsx";
 
 // EIP-1967 slots: keccak256("eip1967.proxy.<name>") - 1.
 export const PROXY_SLOTS = [
@@ -18,6 +18,7 @@ export const PROXY_SLOTS = [
   { name: "Admin", slot: "0xb53127684a568b3173ae13b9f8a6016e243e63b6e8ee1178d6a717850b5d6103" },
   { name: "Beacon", slot: "0xa3f0ad74e5423aebfd80d3ef4346578335a9a72aeaee59ff6cb3582b35133d50" },
 ];
+const StorageLayoutPanel = lazy(() => import("./StorageLayoutPanel.jsx"));
 
 export default function AccountStoragePanel({ chain, active: requestedActive = true }) {
   const active = useToolActive(requestedActive);
@@ -97,9 +98,10 @@ export default function AccountStoragePanel({ chain, active: requestedActive = t
       {mode === "storage" && <>
         <Field label="Storage Slot" htmlFor="storage-slot" hint={zh ? "十进制或 0x 十六进制；支持完整 uint256。" : "Decimal or 0x hexadecimal; full uint256 supported."}><Input id="storage-slot" className="font-mono" value={slot} onChange={event => { invalidate(); setSlot(event.target.value); }} /></Field>
         <div className="flex flex-wrap gap-2">{PROXY_SLOTS.map(preset => <Button key={preset.name} size="small" disabled={busy || !address.trim()} onClick={() => { invalidate(); setSlot(preset.slot); void query(preset.slot); }}>{preset.name}</Button>)}</div>
-        <Hint>{zh ? "EIP-1967 快捷槽位点击即读取。槽位值本身不证明目标遵循该代理标准；Beacon 实现地址仍需调用 beacon.implementation() 查询。" : "EIP-1967 shortcuts read immediately. A slot value alone does not prove proxy compliance; a beacon's implementation requires calling beacon.implementation()."}</Hint>
+        <TechDetails summary={zh ? "槽位解释" : "Slot interpretation"}>{() => <p className="m-0 text-xs text-muted-foreground">{zh ? "EIP-1967 快捷槽位点击即读取。槽位值本身不证明目标遵循该代理标准；Beacon 实现地址仍需调用 beacon.implementation() 查询。" : "EIP-1967 shortcuts read immediately. A slot value alone does not prove proxy compliance; a beacon's implementation requires calling beacon.implementation()."}</p>}</TechDetails>
         <StorageSlotCalculator active={active} disabled={busy} canQuery={!!address.trim()} contextKey={JSON.stringify([chain.rpc, chain.chainId, address, block])}
           onApply={(next, read) => { invalidate(); setSlot(next); if (read) void query(next); }} />
+        <TechDetails summary="Compiler storageLayout / typed variables">{() => <Suspense fallback={<span role="status">…</span>}><StorageLayoutPanel active={active} chain={chain} address={address} block={block} onApply={(next, read) => { invalidate(); setSlot(next); if (read) void query(next); }} /></Suspense>}</TechDetails>
       </>}
     </FormSection>
   </FormPanel>} result={<ResultPanel title={zh ? "账户代码与存储" : "Account code and storage"} empty={!operation} emptyText={zh ? "查询后在此查看字节码或槽位原值" : "Read account bytecode or the raw storage word"}>

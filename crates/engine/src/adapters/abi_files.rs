@@ -443,6 +443,43 @@ impl AbiFilesPort for LocalAbiFiles {
         Ok(document)
     }
 
+    fn read_artifact(
+        &self,
+        directory_root: &str,
+        entry: &AbiEntry,
+        deadline: Instant,
+    ) -> Result<DirectoryArtifact, StructuredError> {
+        let root = root_path(directory_root)?;
+        if root != Path::new(directory_root) {
+            return Err(fail("stale", "Artifact directory changed; scan again"));
+        }
+        let bytes = read_bytes(&root, &relative(&entry.relative_path)?, deadline)?;
+        if hex::encode(Sha256::digest(&bytes)) != entry.file_digest {
+            return Err(fail("stale", "Artifact changed; scan and select again"));
+        }
+        let (document, current) = parse_file(&root, &entry.relative_path, &bytes)?;
+        if current != *entry {
+            return Err(fail("stale", "Artifact metadata changed; scan again"));
+        }
+        let value: Value = serde_json::from_slice(&bytes)
+            .map_err(|_| fail("invalid_json", "Invalid compiler artifact JSON"))?;
+        let runtime = value.get("deployedBytecode")
+            .or_else(|| value.pointer("/evm/deployedBytecode"));
+        let result = DirectoryArtifact {
+            source: document.source.ok_or_else(|| fail("metadata", "Missing artifact provenance"))?,
+            storage_layout: value.get("storageLayout").cloned(),
+            deployed_bytecode: runtime.cloned(),
+            immutable_references: runtime.and_then(|v| v.get("immutableReferences"))
+                .or_else(|| value.get("immutableReferences")).cloned(),
+            link_references: runtime.and_then(|v| v.get("linkReferences"))
+                .or_else(|| value.get("deployedLinkReferences")).cloned(),
+        };
+        if serde_json::to_vec(&result).map_or(usize::MAX, |v| v.len()) > 2 * 1024 * 1024 {
+            return Err(fail("oversized", "Selected compiler metadata exceeds 2 MiB"));
+        }
+        Ok(result)
+    }
+
     fn verify_deployment(
         &self,
         directory_root: &str,

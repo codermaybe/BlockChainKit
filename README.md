@@ -32,13 +32,30 @@ Build contracts with your usual Foundry or Hardhat workflow, then enter the abso
 
 Functions show their read/write status, canonical signature and 4-byte selector. Search by name, signature or selector and copy the selector to compare it with a block explorer. Editing or refreshing the directory, or selecting another file, invalidates the previous call draft and unexecuted confirmation. Stale or unreadable files report errors. Presets, pasted ABI arrays and single-file imports remain in the secondary source controls. Directory scans are temporary; no project registry or saved targets are required.
 
+Enable **Watch** to refresh the ABI directory after compiler output changes. Watch mode follows the active workbench; refreshed artifacts invalidate unexecuted call and signing drafts. **Resolve implementation** reads the selected RPC at one pinned block, identifies supported proxy/delegation targets, and compares their deployed runtime with explicitly selected local artifacts. Exact or compiler-reference-masked matches are candidates, not ABI ownership proofs; applying an ABI never changes the original call destination.
+
 In **Transaction debug**, provide the network, focused contract address, an explicitly selected directory ABI and a transaction hash. Input and receipt logs are decoded against that ABI; other emitters and ambiguous or incompatible layouts remain explicit errors with raw evidence. A failed receipt alone does not reveal the revert reason. **Get revert data** explicitly requests a bounded `debug_traceTransaction` with `callTracer`; unsupported nodes leave the existing input and event evidence available. This is original transaction tracing, not an `eth_call` replay. Decoding does not prove that a local artifact matches the deployed bytecode or identify a Solidity source line. Each analysis freezes its ABI and evidence in an Operation record; changing the draft labels the prior result as historical, and records remain available after restart.
 
 先用日常 Foundry 或 Hardhat 工作流编译合约，再在 **合约交互 → ABI 目录** 填入产物绝对目录并扫描。工作台递归读取该目录内已有的 JSON 产物，不执行配置或构建脚本。按合约名、来源或产物路径搜索后，显式选择要使用的文件；部署地址独立填写。
 
 函数同时展示读写状态、完整规范签名与 4-byte selector，支持按名称、签名或 selector 搜索和复制，方便与区块浏览器比对。编辑或刷新目录、改选文件都会使旧调用草稿及未执行确认失效；文件过期或不可读时明确报错。预设、粘贴 ABI 数组及单文件导入保留在次要入口。扫描仅保留当前会话快照，无需管理项目或保存常用目标。
 
+启用 **监听** 后，编译产物变化会刷新 ABI 目录；监听随工作台活动状态释放，产物刷新会使尚未执行的调用与签名草稿失效。**解析实现** 在所选 RPC 的固定区块读取受支持的代理或委托目标，并与所选本地产物的 deployed runtime 比较。精确匹配或按编译器引用范围屏蔽后的匹配都只是候选，不是 ABI 归属证明；采用实现 ABI 不会改变原始调用地址。
+
 切换到 **交易调试**，填入网络、关注合约地址、目录中明确选定的 ABI 和交易哈希，即可查看 Input 与回执事件解码。其他合约发出的日志、歧义签名及不匹配的数据布局会明确报错并保留原始证据。失败回执本身不包含回滚原因；点击 **获取回滚数据** 才会有界请求 `debug_traceTransaction` 的 `callTracer`，节点不支持时仍保留已有 Input 和 Events。此处取证来自原交易追踪，不使用 `eth_call` 重放代替。解码不能证明本地产物与部署字节码一致，也不提供 Solidity 源码行定位。每次分析将 ABI 与证据固定进 Operation 记录；输入变化后旧结果标为历史分析，重启后仍可从任务记录查看。
+
+## Advanced debugging / 进阶调试
+
+- **Storage layout** uses compiler `storageLayout` to resolve variable paths, mapping keys, array indices and packed scalar values. Enable that compiler output before rebuilding; ABI alone does not describe private storage. Raw layout input is available when the selected artifact does not contain it. All reads use the selected RPC; no configuration or build script is executed.
+- **Simulate V1** uses the node's `eth_simulateV1`; **State diff** uses `debug_traceCall` with `prestateTracer`. These are remote, read-only simulations, not an embedded local EVM. Unsupported methods remain visible errors and never trigger endpoint probing or fallback execution. State diff shows account and storage changes; a Transfer event is evidence of an emitted event, not proof of a token balance change. Large responses stay in managed artifacts and changes are paged into the view.
+- **Local tools** include custom-decimal conversion, checked uint256 arithmetic, signed integer conversion, general RLP encoding/decoding, signature components, and ephemeral HD address derivation. EIP-7702 authorization signing uses the reviewed signing workflow, never broadcasts, and warns about chain ID zero. Vanity searches are bounded and cancellable; generated private keys stay in the process session and must not be used for valuable assets without an independently trusted generation process.
+- **Ctrl/Cmd+K** reads clipboard text only when explicitly invoked and suggests destinations. It does not monitor the clipboard, select an ABI without review, or authorize transactions.
+
+- **存储布局** 使用编译器的 `storageLayout` 解析变量路径、Mapping Key、数组下标及紧凑存储的标量值。须先开启编译输出并重新编译；仅有 ABI 无法描述私有存储。产物不含布局时可输入原始布局。读取仅使用所选 RPC，不执行项目配置或构建脚本。
+- **Simulate V1** 调用节点的 `eth_simulateV1`；**状态差异** 使用 `debug_traceCall` 的 `prestateTracer`。两者均为远端只读模拟，不是内置本地 EVM。节点不支持时保留错误，不自动探测节点或降级重跑。Diff 展示账户及槽位变化；Transfer 日志不等于代币余额变化证明。大响应留在受管理工件中，变化列表分页展示。
+- **本地工具** 增加自定义精度换算、溢出检查的 uint256 运算、有符号整数转换、通用 RLP、签名分解及临时 HD 地址派生。7702 授权沿用审核后的签名流程，不广播，并提示零 Chain ID 风险。靓号搜索有上限、可取消，生成私钥仅留会话；未经独立可信的生成流程核验，不应用于高价值资产。
+- **Ctrl/Cmd+K** 仅在显式调用时读取剪贴板并推荐去向，不持续监听剪贴板、不未经审核选择 ABI，也不授权交易。
+
 
 ## Tech Stack / 技术栈
 

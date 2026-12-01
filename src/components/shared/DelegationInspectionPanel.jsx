@@ -12,7 +12,7 @@ import { OperationLink } from "../../state/TaskCenterContext.jsx";
 import ChainRpcSelector from "./ChainRpcSelector.jsx";
 import SessionIdentityControl from "./SessionIdentityControl.jsx";
 import WriteOperationPanel from "./WriteOperationPanel.jsx";
-import { DataList, Field, FormPanel, FormSection, Hint, Mono, ResultPanel, StateTag, StatusBanner, ToolLayout } from "../kit/workspace.jsx";
+import { DataList, Field, FormPanel, FormSection, Mono, ResultPanel, StateTag, StatusBanner, ToolLayout } from "../kit/workspace.jsx";
 
 export default function DelegationInspectionPanel({ chain, active: requestedActive = true }) {
   const active = useToolActive(requestedActive);
@@ -88,12 +88,10 @@ export default function DelegationInspectionPanel({ chain, active: requestedActi
     <FormSection title={zh ? "网络" : "Network"}><ChainRpcSelector {...chain} disabled={!!busy || session.forgetting} /></FormSection>
     <FormSection title={zh ? "账户委托 / EIP-7702" : "Account delegation / EIP-7702"}>
       <Field label={zh ? "账户地址" : "Account address"} htmlFor="delegation-account"><AddressInput chainId={chain.chainId} id="delegation-account" className="font-mono" value={address} placeholder="0x…" maxLength={80} onChange={event => { invalidate(); setAddress(event.target.value); }} onPressEnter={event => { if (!event.nativeEvent?.isComposing) void inspect(); }} /></Field>
-      <Hint>{zh ? "读取固定区块的账户代码，区分空代码、7702 委托与其他合约代码。" : "Reads account code at a fixed block and distinguishes empty code, 7702 delegation, and other contract code."}</Hint>
     </FormSection>
     {delegated && <FormSection title={zh ? "撤销委托" : "Revoke delegation"}>
       <SessionIdentityControl active={active} session={session} secret={secret} disabled={!!busy}
         onChangeIdentity={() => setRevocation(null)} onForget={() => run("forget", async () => { clearSecret(); setRevocation(null); await session.forgetIdentity(); })} />
-      <Hint>{zh ? "由该账户自付 Gas。准备计划后还需核对并确认广播；最终状态以回执区块核验为准。" : "The account pays its own gas. Review the prepared plan before broadcasting; the receipt block determines the final delegation state."}</Hint>
       <Button loading={busy === "prepare"} disabled={!!busy || session.forgetting} onClick={prepare}>{zh ? "准备撤销计划" : "Prepare revocation"}</Button>
     </FormSection>}
   </FormPanel>} result={<div className="flex flex-col gap-4">

@@ -7,6 +7,7 @@
 mod abi_directory;
 mod address_book;
 mod chain_inspector;
+mod contract_target;
 mod contract_workbench;
 mod rpc_console;
 mod scratchpad;
@@ -14,6 +15,9 @@ mod signatures;
 mod solana_inspection;
 mod transaction_debug;
 mod transaction_rescue;
+mod debug_simulation;
+mod power_tools;
+mod debug_clipboard;
 
 use std::sync::Arc;
 
@@ -55,6 +59,8 @@ struct AppState {
 
 pub fn run() -> tauri::Result<()> {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
         .setup(|app| {
             let data_dir = app.path().app_local_data_dir()?.join("records");
             let engine = tauri::async_runtime::block_on(async move {
@@ -80,6 +86,7 @@ pub fn run() -> tauri::Result<()> {
             app.manage(AppState {
                 engine: engine.clone(),
             });
+            app.manage(abi_directory::AbiWatchState::default());
 
             // Forward bounded engine notifications; the durable journal stays
             // authoritative and the client rebuilds on any loss.
@@ -108,6 +115,25 @@ pub fn run() -> tauri::Result<()> {
         })
         .invoke_handler(tauri::generate_handler![
             handshake,
+            debug_simulation::prepare_debug_simulation,
+            debug_simulation::read_debug_simulation,
+            debug_clipboard::read_debug_clipboard,
+            power_tools::power_tool,
+            power_tools::signature_components,
+            power_tools::derive_ephemeral_accounts,
+            power_tools::vanity_start,
+            power_tools::vanity_poll,
+            power_tools::vanity_cancel,
+            abi_directory::start_abi_watch,
+            abi_directory::stop_abi_watch,
+            abi_directory::read_directory_artifact,
+            abi_directory::plan_storage_layout,
+            abi_directory::decode_storage_layout_word,
+            abi_directory::resolve_contract,
+            abi_directory::match_runtime_bytecode,
+            contract_target::contract_targets,
+            contract_target::save_contract_target,
+            contract_target::delete_contract_target,
             address_book::address_labels,
             address_book::save_address_label,
             address_book::delete_address_label,

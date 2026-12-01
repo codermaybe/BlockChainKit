@@ -202,7 +202,7 @@ function OperationDetail({ operation, onChange, onContinuation, active, zh }) {
       : operation.plan_snapshot.kind === "solana_inspection" ? <SolanaInspectionResult operation={operation} />
       : operation.result?.call_debug ? <CallTraceView diagnostic={operation.result.call_debug.call_trace} params={operation.result.call_debug.params} operation={operation} />
       : operation.result?.transaction_debug ? <ContractDebugResult operation={operation} active={active} />
-      : operation.result?.transaction_rescue ? <TransactionRescueResult operation={operation} active={active} />
+      : operation.result?.transaction_rescue || operation.plan_snapshot.method?.transaction_rescue ? <TransactionRescueResult operation={operation} active={active} />
       : operation.result?.transaction_inspection ? <TransactionInspectionPanel operation={operation} active={active} />
       : <>
         {operation.error && <Alert type="error" showIcon title={operation.error.message} description={json(operation.error)} />}

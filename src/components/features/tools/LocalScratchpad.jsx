@@ -3,7 +3,7 @@ import { Alert, Button, Input, Select } from "antd";
 import { useI18n } from "../../../lib/i18n.jsx";
 import { useToolActive } from "../../../state/ToolLifecycleContext.jsx";
 import { runScratchpad } from "../../../native/scratchpad.js";
-import { CopyButton, Field, FormPanel, FormSection, Hint, ResultPanel, StateTag, ToolLayout } from "../../kit/workspace.jsx";
+import { CopyButton, Field, FormPanel, FormSection, ResultPanel, TechDetails, StateTag, ToolLayout } from "../../kit/workspace.jsx";
 
 const MODES = {
   hash: [["function", "函数签名", "Function signature"], ["event", "事件签名 / Topic0", "Event signature / Topic0"], ["utf8", "UTF-8 文本", "UTF-8 text"], ["hex", "0x Hex 字节", "0x Hex bytes"]],
@@ -32,16 +32,20 @@ export default function LocalScratchpad({ kind = "hash", active: requestedActive
     catch (cause) { if (ticket === generation.current.value) setError(cause.message); }
     finally { if (ticket === generation.current.value) { pending.current = false; setBusy(false); } }
   }
+  const onEnter = event => {
+    if (event.key !== "Enter" || event.shiftKey || event.nativeEvent?.isComposing || event.keyCode === 229) return;
+    event.preventDefault(); void run();
+  };
   const placeholder = kind === "hash" ? (encoding === "event" ? "Transfer(address indexed from,address indexed to,uint256 value)" : encoding === "function" ? "transfer(address,uint256)" : "0x1234") : kind === "timestamp" ? (encoding === "utc" ? "2026-11-29T00:00:00Z" : "0") : kind === "checksum" ? "0x…" : "0x48656c6c6f";
   return <ToolLayout form={<FormPanel footer={<>
     {error && <Alert type="error" showIcon title={error} />}
-    <Button type="primary" block loading={busy} onClick={run}>{zh ? "计算" : "Calculate"}</Button>
+    <Button type="primary" block disabled={!active} loading={busy} onClick={run}>{zh ? "计算" : "Calculate"}</Button>
   </>}><FormSection>
     {MODES[kind] && <Field label={zh ? "输入格式" : "Input format"}><Select aria-label={zh ? "输入格式" : "Input format"} value={encoding} options={MODES[kind].map(([value, cn, en]) => ({ value, label: zh ? cn : en }))} onChange={next => { invalidate(); setEncoding(next); }} /></Field>}
-    <Field label={zh ? "输入" : "Input"} htmlFor={`scratch-${kind}`}><Input.TextArea id={`scratch-${kind}`} value={input} onChange={event => { invalidate(); setInput(event.target.value); }} rows={7} maxLength={128 * 1024 + 2} spellCheck={false} className="!font-mono !text-xs" placeholder={placeholder} /></Field>
-    <Hint>{kind === "timestamp" ? (zh ? "显式区分秒、毫秒与 UTC；不推测时区。UTC 输入格式为 YYYY-MM-DDTHH:mm:ssZ。" : "Seconds, milliseconds and UTC are explicit. UTC input: YYYY-MM-DDTHH:mm:ssZ.") : kind === "convert" ? (zh ? "UTF-8 与 Base64 可互转。Bytes32 左补零用于整数，右补零用于文本；超过 32 字节不生成 Bytes32。" : "Convert UTF-8 and Base64 in either direction. Bytes32 integers are left padded; text is right padded. Inputs over 32 bytes have no Bytes32 output.") : (zh ? "仅在本地计算，不联网、不记录输入。" : "Computed locally without network access or input history.")}</Hint>
+    <Field label={zh ? "输入" : "Input"} htmlFor={`scratch-${kind}`}><Input.TextArea id={`scratch-${kind}`} value={input} onChange={event => { invalidate(); setInput(event.target.value); }} onKeyDown={onEnter} rows={5} maxLength={128 * 1024 + 2} spellCheck={false} className="!font-mono !text-xs" placeholder={placeholder} /></Field>
+    {(kind === "timestamp" || kind === "convert") && <TechDetails summary={zh ? "输入格式说明" : "Input format details"}>{() => <p className="m-0 text-xs text-muted-foreground">{kind === "timestamp" ? (zh ? "UTC 输入：YYYY-MM-DDTHH:mm:ssZ。" : "UTC input: YYYY-MM-DDTHH:mm:ssZ.") : (zh ? "Bytes32 左补零用于整数，右补零用于文本；输入最多 32 字节。" : "Bytes32 integers are left padded; text is right padded. Maximum input: 32 bytes.")}</p>}</TechDetails>}
   </FormSection></FormPanel>}
-    result={<ResultPanel title={zh ? "计算结果" : "Result"} empty={!result} emptyText={zh ? "输入后点击计算。" : "Enter a value and calculate."}>
+    result={<ResultPanel title={zh ? "计算结果" : "Result"} empty={!result} emptyText={zh ? "Enter 计算，Shift+Enter 换行。" : "Enter to calculate; Shift+Enter for a new line."}>
       {result && <div className="flex flex-col gap-4">{result.fields.map(({ name, value }) => <Field key={name} label={LABELS[name]?.[zh ? 0 : 1] || name} extra={<CopyButton value={value} />}>
         {name === "checksum_status" ? <StateTag tone={value === "invalid" ? "danger" : value === "valid" ? "success" : "warning"}>{({ valid: zh ? "有效" : "Valid", invalid: zh ? "混合大小写校验失败" : "Invalid mixed-case checksum", not_checksummed: zh ? "未带校验和" : "Not checksummed" })[value]}</StateTag>
           : <Input.TextArea readOnly value={value} autoSize={{ minRows: 1, maxRows: 8 }} className="!font-mono !text-xs" aria-label={LABELS[name]?.[zh ? 0 : 1] || name} />}

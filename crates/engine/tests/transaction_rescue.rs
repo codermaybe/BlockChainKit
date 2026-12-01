@@ -511,6 +511,25 @@ async fn source_rejects_tampering_and_missing_signing_fields_and_accepts_y_parit
             OperationState::Failed,
             "accepted corrupt {field}"
         );
+        if field == "type" || field == "to" {
+            let error = result.error.as_ref().unwrap();
+            let observed = node.tx.lock().unwrap();
+            let (reason, transaction_type) = if field == "to" {
+                ("contract_creation", "2")
+            } else {
+                match observed["type"].as_str().unwrap() {
+                    "0x3" => ("blob", "3"),
+                    "0x4" => ("authorization", "4"),
+                    _ => ("unknown_envelope", "127"),
+                }
+            };
+            assert_eq!(error.code, ErrorCode::Unsupported);
+            assert_eq!(error.detail["kind"], "unsupported_rescue_transaction");
+            assert_eq!(error.detail["reason"], reason);
+            assert_eq!(error.detail["transaction_type"], transaction_type);
+            assert_eq!(error.detail["hash"], tx["hash"]);
+            assert_eq!(error.detail["to"], observed["to"]);
+        }
     }
     let mut parity = tx.clone();
     parity["yParity"] = parity["v"].clone();

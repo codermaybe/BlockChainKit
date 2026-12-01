@@ -13,6 +13,7 @@ import {
   Send,
   Signature,
   Settings2,
+  Terminal,
 } from "lucide-react";
 
 import { getToolComponent } from "./toolNavigation.jsx";
@@ -51,7 +52,7 @@ export const shellGroups = [
     items: [
       { id: "batch-ops", labelKey: "nav.batch-ops", descKey: "page.batch-ops", icon: Boxes, toolKey: "batch-suite" },
       { id: "codecs", labelKey: "nav.codecs", descKey: "page.codecs", icon: Binary, toolKey: "codec-tools" },
-      { id: "rpc-console", labelKey: "nav.rpc-console", descKey: "page.rpc-console", icon: Binary, toolKey: "rpc-console" },
+      { id: "rpc-console", labelKey: "nav.rpc-console", descKey: "page.rpc-console", icon: Terminal, toolKey: "rpc-console" },
       { id: "signatures", labelKey: "nav.signatures", descKey: "page.signatures", icon: Signature, toolKey: "signature-tools" },
     ],
   },

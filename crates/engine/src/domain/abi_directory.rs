@@ -118,3 +118,34 @@ pub struct AbiSelector {
     pub selector: String,
     pub signature: String,
 }
+
+/// Compiler metadata is read only after the same snapshot/digest checks as ABI selection.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DirectoryArtifact {
+    pub source: AbiSource,
+    pub storage_layout: Option<serde_json::Value>,
+    pub deployed_bytecode: Option<serde_json::Value>,
+    pub immutable_references: Option<serde_json::Value>,
+    pub link_references: Option<serde_json::Value>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MatchRuntimeRequest {
+    pub code: String,
+    pub candidates: Vec<ReadDirectoryAbiRequest>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct RuntimeMatch {
+    pub source: AbiSource,
+    pub confidence: String,
+    pub masked_bytes: usize,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct RuntimeMatches {
+    pub matches: Vec<RuntimeMatch>,
+    pub ambiguous: bool,
+    pub warnings: Vec<String>,
+}

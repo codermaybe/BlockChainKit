@@ -13,7 +13,7 @@ export function useContractDebug({ active, chain, address, document, bindings = 
   const [revision, setRevision] = useState(0);
   const current = useRef(null);
   const selection = document.directorySelection;
-  const context = JSON.stringify([chain.rpc, String(chain.chainId), address, hash, selection, document.abi_digest, bindings]);
+  const context = JSON.stringify([chain.rpc, String(chain.chainId), address, hash, selection, document.abi_digest, document.abi, bindings]);
   const matches = snapshot?.context === context;
 
   useEffect(() => {
@@ -39,13 +39,13 @@ export function useContractDebug({ active, chain, address, document, bindings = 
   function importHash(value) { invalidate(); setSnapshot(null); setHash(value); }
   async function run(trace = false) {
     const view = current.current;
-    if (!active || !view || view.controller.signal.aborted || view.pending || !selection || !address.trim() || !hash.trim()) return;
+    if (!active || !view || view.controller.signal.aborted || view.pending || !document.abi || !address.trim() || !hash.trim()) return;
     if (bindings.some(binding => !binding.abiSelection || !binding.address.trim())) { setError("Complete or remove each trace ABI binding."); return; }
     if (trace && (!matches || !snapshot.operation.result?.transaction_debug?.inspection.receipt)) return;
     view.pending = true; setBusy(true); setError("");
     const { signal } = view.controller;
     try {
-      const operation = await startTransactionDebug({ endpoint: chain.rpc, expectedNetwork: String(chain.chainId), hash: hash.trim(), focusAddress: address.trim(), abiSelection: selection, trace, bindings });
+      const operation = await startTransactionDebug({ endpoint: chain.rpc, expectedNetwork: String(chain.chainId), hash: hash.trim(), focusAddress: address.trim(), abiSelection: selection, abi: document.abi, trace, bindings });
       if (signal.aborted) return;
       setSnapshot({ operation, context });
       const completed = await waitForOperation(operation, { signal });

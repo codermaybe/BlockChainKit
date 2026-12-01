@@ -1,5 +1,5 @@
 import { AddressBookProvider } from "../../state/AddressBookContext.jsx";
-import React, { lazy, memo, Suspense, useCallback, useEffect, useState, useTransition } from "react";
+import React, { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import DashboardPanel from "./DashboardPanel.jsx";
 import Sidebar from "./Sidebar.jsx";
 import Topbar from "./Topbar.jsx";
@@ -10,6 +10,7 @@ import { TaskCenterContext } from "../../state/TaskCenterContext.jsx";
 import { ToolActivityProvider } from "../../state/ToolLifecycleContext.jsx";
 import { ToolNavigationContext } from "../../state/ToolNavigationContext.jsx";
 import { useI18n } from "../../lib/i18n.jsx";
+import { readDebugClipboard } from "../../native/debugClipboard.js";
 
 const AddressBookDrawer = lazy(() => import("../shared/AddressBookDrawer.jsx"));
 const CommandPalette = lazy(() => import("./CommandPalette.jsx"));
@@ -27,11 +28,13 @@ function initialTool() {
 
 // Retain only committed pages, so an abandoned lazy import cannot block a
 // later navigation as an unfinished hidden page.
-const ToolPage = memo(function ToolPage({ id, active, onSelect, onVisit }) {
+const ToolPage = memo(function ToolPage({ id, active, onSelect, onVisit, navigation }) {
   useEffect(() => onVisit(id), [id, onVisit]);
-  return <div className="tool-page" hidden={!active} data-tool-page={id} tabIndex={0}>
+  return <div className="tool-page" hidden={!active} data-tool-page={id}>
     <ToolActivityProvider active={active}>
-      {id === "dashboard" ? <DashboardPanel onSelect={onSelect} /> : getShellContent(id, { active })}
+      <ToolNavigationContext.Provider value={navigation}>
+        {id === "dashboard" ? <DashboardPanel onSelect={onSelect} /> : getShellContent(id, { active })}
+      </ToolNavigationContext.Provider>
     </ToolActivityProvider>
   </div>;
 });
@@ -55,9 +58,21 @@ export default function AppShell() {
   const [addressBookOpen, setAddressBookOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteVisited, setPaletteVisited] = useState(false);
+  const [clipboardRequest, setClipboardRequest] = useState(null);
+  const clipboardSequence = useRef(0);
   const openPalette = useCallback(() => { setPaletteVisited(true); setPaletteOpen(true); }, []);
   useEffect(() => {
-    const key = event => { if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k" && !event.isComposing) { event.preventDefault(); openPalette(); } };
+    const key = event => {
+      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "k" || event.isComposing || event.repeat) return;
+      event.preventDefault(); openPalette();
+      const sequence = ++clipboardSequence.current;
+      setClipboardRequest(null);
+      readDebugClipboard().then(value => {
+        if (sequence === clipboardSequence.current) setClipboardRequest({ sequence, value });
+      }, () => {
+        if (sequence === clipboardSequence.current) setClipboardRequest({ sequence, unavailable: true });
+      });
+    };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   }, [openPalette]);
@@ -109,10 +124,15 @@ export default function AppShell() {
       setActive(item?.id || id); setReady(true);
     });
   }, [openSettings, openTask, startTransition]);
+  const consumeNavigation = useCallback(token => setNavigationRequest(current => current?.token === token ? null : current), []);
+  // Drawers and unrelated retained pages need stable actions, not every handoff.
+  const navigationActions = useMemo(() => ({ navigate: selectPanel, request: null, consume: consumeNavigation }), [selectPanel, consumeNavigation]);
+  const pageNavigation = useMemo(() => ({ ...navigationActions, request: navigationRequest }), [navigationActions, navigationRequest]);
+  const requestPage = navigationRequest && getShellItem(navigationRequest.id)?.id;
   const pages = visited.includes(active) ? visited : [...visited, active];
 
   return (
-    <AddressBookProvider><ToolNavigationContext.Provider value={{ navigate: selectPanel, request: navigationRequest, consume: token => setNavigationRequest(current => current?.token === token ? null : current) }}><TaskCenterContext.Provider value={openTask}><div className="flex h-screen overflow-hidden bg-background text-foreground">
+    <AddressBookProvider><ToolNavigationContext.Provider value={navigationActions}><TaskCenterContext.Provider value={openTask}><div className="flex h-screen overflow-hidden bg-background text-foreground">
       <Sidebar active={active} onSelect={selectPanel} open={menuOpen} onClose={() => setMenuOpen(false)} />
       <div className="flex min-w-0 flex-1 flex-col">
         <Topbar
@@ -120,18 +140,19 @@ export default function AppShell() {
           title={current?.labelKey ? t(current.labelKey) : t("nav.dashboard")}
           networkName={networkName}
           onSearch={openPalette}
+          onAddressBook={() => setAddressBookOpen(true)}
           onMenu={() => setMenuOpen(true)}
           onLogs={() => openTask()}
           onSettings={openSettings}
         />
         <main className="workbench-main min-h-0 flex-1 overflow-hidden" aria-busy={pending || !ready}>
           <Suspense fallback={<ToolLoading />}>
-            {ready ? pages.map(id => <ToolPage key={id} id={id} active={active === id} onSelect={selectPanel} onVisit={visitTool} />) : <ToolLoading />}
+            {ready ? pages.map(id => <ToolPage key={id} id={id} active={active === id} onSelect={selectPanel} onVisit={visitTool} navigation={id === requestPage ? pageNavigation : navigationActions} />) : <ToolLoading />}
           </Suspense>
         </main>
       </div>
       <Suspense fallback={null}>{addressBookOpen && <AddressBookDrawer open onClose={() => setAddressBookOpen(false)} />}</Suspense>
-      <Suspense fallback={null}>{paletteVisited && <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} onSelect={selectPanel} />}</Suspense>
+      <Suspense fallback={null}>{paletteVisited && <CommandPalette open={paletteOpen} clipboardRequest={clipboardRequest} onClose={() => { clipboardSequence.current++; setClipboardRequest(null); setPaletteOpen(false); }} onSelect={selectPanel} />}</Suspense>
       <Suspense fallback={null}>
         {(settingsOpen || settingsVisited) && <RetainedDrawer open={settingsOpen} onVisit={visitSettings}><GlobalSettingsDrawer open={settingsOpen} onClose={() => setSettingsOpen(false)} /></RetainedDrawer>}
       </Suspense>

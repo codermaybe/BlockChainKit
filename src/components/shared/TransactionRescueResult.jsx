@@ -4,8 +4,27 @@ import { useI18n } from "../../lib/i18n.jsx";
 import { useToolActive } from "../../state/ToolLifecycleContext.jsx";
 import { useToolNavigation } from "../../state/ToolNavigationContext.jsx";
 import { OperationLink } from "../../state/TaskCenterContext.jsx";
-import { DataList, Hint, Mono, StateTag, TechDetails } from "../kit/workspace.jsx";
-import { transactionDebugHandoff } from "./transactionDebugHandoff.js";
+import { DataList, Mono, StateTag, StatusBanner, TechDetails } from "../kit/workspace.jsx";
+import { transactionConnection, transactionDebugHandoff } from "./transactionDebugHandoff.js";
+
+const TEXT = {
+  zh: {
+    contract_creation: "合约部署交易暂不支持加速或取消",
+    blob: "Blob 交易（Type 3）暂不支持加速或取消",
+    authorization: "7702 授权交易（Type 4）暂不支持加速或取消",
+    unknown_envelope: "该交易类型暂不支持加速或取消",
+    unsupported: "原交易暂不支持替换，请查看交易类型与接收地址",
+    inspect: "查看原交易", errorDetails: "错误详情", transactionType: "交易类型",
+  },
+  en: {
+    contract_creation: "Contract creation is not yet supported for speed-up or cancellation",
+    blob: "Blob transactions (type 3) are not yet supported for speed-up or cancellation",
+    authorization: "7702 authorization transactions (type 4) are not yet supported for speed-up or cancellation",
+    unknown_envelope: "This transaction type is not yet supported for speed-up or cancellation",
+    unsupported: "Replacement is not supported. Inspect the transaction type and recipient.",
+    inspect: "Inspect original transaction", errorDetails: "Error details", transactionType: "Transaction type",
+  },
+};
 
 function TransactionFacts({ transaction, zh }) {
   const tx = transaction;
@@ -45,6 +64,7 @@ function CallEvidence({ title, evidence, zh }) {
 export default function TransactionRescueResult({ operation, active: requestedActive = true, onSelectHash }) {
   const active = useToolActive(requestedActive);
   const { locale } = useI18n(); const zh = locale === "zh";
+  const text = TEXT[locale] || TEXT.en;
   const { navigate } = useToolNavigation();
   const value = operation?.result?.transaction_rescue;
   if (!operation) return null;
@@ -53,15 +73,25 @@ export default function TransactionRescueResult({ operation, active: requestedAc
   const pool = value?.kind === "pool" ? value : null;
   const endpoint = operation.plan_snapshot?.endpoint?.replaceAll("__bk_session_credential__", "{credential}");
   const expectedNetwork = operation.observed_chain_id || operation.plan_snapshot?.expected_network;
+  const query = operation.plan_snapshot?.method?.transaction_rescue?.query;
+  const originalHash = source?.hash || preview?.source_hash || (query?.kind === "source" ? query.hash : null);
+  const inspectionDraft = { kind: "transaction-inspection", hash: originalHash, endpoint, expectedNetwork };
+  const canInspect = active && navigate && /^0x[\da-f]{64}$/i.test(originalHash || "") && transactionConnection(inspectionDraft);
+  const unsupported = operation.error?.code === "unsupported" && query?.kind === "source";
+  const failureDetail = operation.error?.detail?.kind === "unsupported_rescue_transaction" ? operation.error.detail : null;
+  const failureTitle = unsupported ? text[failureDetail?.reason] || text.unsupported : operation.error?.message;
   const debugDraft = source && { kind: "transaction-debug", hash: source.hash, address: source.transaction.to, endpoint, expectedNetwork };
   const canDebug = active && navigate && debugDraft && transactionDebugHandoff(debugDraft);
   const observedAt = (source || preview || pool)?.observed_at_ms;
   return <div className="flex min-w-0 flex-col gap-3">
     <OperationLink id={operation.id} />
-    {operation.error && <Alert type="error" showIcon title={operation.error.message} />}
-    {!value && !operation.error && <Hint>{zh ? "正在读取节点证据" : "Reading node evidence"}</Hint>}
+    {operation.error && <Alert type="error" showIcon title={failureTitle} />}
+    {canInspect && <div><Button size="small" onClick={() => navigate("chain-data", inspectionDraft)}>{text.inspect}</Button></div>}
+    {unsupported && <TechDetails summary={text.errorDetails}>{() => <pre className="m-0 max-h-48 overflow-auto whitespace-pre-wrap break-all text-xs">{JSON.stringify(operation.error, null, 2)}</pre>}</TechDetails>}
+    {!value && !operation.error && <StatusBanner title={zh ? "正在读取节点证据" : "Reading node evidence"} />}
     <DataList items={[
       { key: "chain", label: "Chain ID", children: expectedNetwork || "—" },
+      failureDetail && { key: "type", label: text.transactionType, children: `Type ${failureDetail.transaction_type}` },
       observedAt != null && { key: "time", label: zh ? "观察时间" : "Observed at", children: new Date(observedAt).toLocaleString(locale) },
       { key: "endpoint", label: "RPC", wide: true, children: <Mono>{endpoint}</Mono> },
     ]} />
@@ -80,13 +110,12 @@ export default function TransactionRescueResult({ operation, active: requestedAc
       </div>}
     </>}
     {pool && <>
-      <Hint>{zh ? "仅反映当前 RPC 节点可见的交易池；相同 Nonce 可能有多个候选。选择哈希后仍需查询原交易。" : "Only this RPC node's pool is visible. Multiple hashes may share a nonce. Select a hash, then inspect its source transaction."}</Hint>
       <DataList items={[
         { key: "address", label: zh ? "账户" : "Account", wide: true, children: <Mono copyable>{pool.address}</Mono> },
         { key: "latest", label: "Latest nonce", children: pool.latest_nonce ?? "—" },
         { key: "pending", label: "Pending nonce", children: pool.pending_nonce ?? "—" },
       ]} />
-      {pool.truncated && <Hint tone="warning">{zh ? "候选数量已达上限，结果已截断。" : "The candidate limit was reached; results are truncated."}</Hint>}
+      {pool.truncated && <StatusBanner tone="warning" title={zh ? "候选数量已达上限，结果已截断。" : "The candidate limit was reached; results are truncated."} />}
       <Table size="small" rowKey="hash" dataSource={pool.transactions} pagination={{ pageSize: 8, hideOnSinglePage: true }} scroll={{ x: "max-content" }} locale={{ emptyText: zh ? "当前节点未返回候选；可直接输入已知哈希查询。" : "No candidates from this node. You can inspect a known hash directly." }} columns={[
         { key: "nonce", title: "Nonce", dataIndex: "nonce", render: value => <Mono>{value}</Mono> },
         { key: "queue", title: zh ? "队列" : "Queue", dataIndex: "queue" },
@@ -98,7 +127,6 @@ export default function TransactionRescueResult({ operation, active: requestedAc
     </>}
     {preview && <>
       <StateTag tone={preview.ready ? "success" : "warning"}>{preview.ready ? (zh ? "预览通过，可准备签名计划" : "Preview passed; preparation available") : (zh ? "预览未通过" : "Preview did not pass")}</StateTag>
-      <Hint>{zh ? "模拟结果只对应所示区块与节点状态，不保证替换被节点接受或最终入块。" : "Simulation describes the displayed block and node state; it does not guarantee pool acceptance or inclusion."}</Hint>
       <DataList items={[
         { key: "action", label: zh ? "替换操作" : "Replacement action", children: preview.action === "cancel" ? (zh ? "0 原生币自转取消" : "Zero-value self-transfer") : (zh ? "同 Nonce 加速" : "Speed up") },
         { key: "hash", label: zh ? "原交易哈希" : "Source transaction", wide: true, children: <Mono copyable>{preview.source_hash}</Mono> },

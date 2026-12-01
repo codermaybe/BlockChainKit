@@ -33,7 +33,7 @@ use crate::ports::records::{
 };
 
 /// Current schema version. Bump only with a migration step in [`migrate`].
-const SCHEMA_VERSION: i64 = 20;
+const SCHEMA_VERSION: i64 = 21;
 const MAX_MANAGED_ARTIFACT_BYTES: u64 = 16 * 1024 * 1024;
 
 const SCHEMA_V1: &str = "
@@ -244,6 +244,7 @@ fn migrate(conn: &mut Connection) -> Result<(), StorageError> {
     if found < 20 {
         tx.execute_batch("CREATE TABLE IF NOT EXISTS address_label (chain_id TEXT NOT NULL,address TEXT NOT NULL,label TEXT NOT NULL,PRIMARY KEY(chain_id,address));").map_err(sqlite_err)?;
     }
+    // V21 permits inline ABI inputs in frozen debug plans and durable contract bookmarks.
     // V20 also adds frozen call-debug plans and call-tree results.
     // V19 adds verified transaction-rescue evidence and external replacement claims; no DDL changes.
     // V18 adds local message-signature plans/results and sign/local labels; no DDL changes.
@@ -1040,6 +1041,23 @@ where
 
 #[async_trait]
 impl RecordsPort for SqliteStore {
+    async fn contract_targets(
+        &self,
+        chain_id: String,
+        endpoint: String,
+    ) -> Result<Vec<crate::domain::contract_target::ContractTarget>, StorageError> {
+        contract_target::list(self, chain_id, endpoint).await
+    }
+    async fn save_contract_target(
+        &self,
+        target: crate::domain::contract_target::ContractTarget,
+    ) -> Result<(), StorageError> {
+        contract_target::save(self, target).await
+    }
+    async fn delete_contract_target(&self, id: String) -> Result<(), StorageError> {
+        contract_target::delete(self, id).await
+    }
+
     async fn address_labels(
         &self,
     ) -> Result<Vec<crate::domain::address_book::AddressLabel>, StorageError> {
@@ -1328,3 +1346,4 @@ impl RecordsPort for SqliteStore {
 }
 
 mod address_book;
+mod contract_target;

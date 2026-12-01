@@ -11,6 +11,7 @@ vi.mock("../../../state/TaskCenterContext.jsx", () => ({ OperationLink: ({id}) =
 vi.mock("../../shared/SensitiveField.jsx", () => ({ default: ({value,setValue,disabled}) => <input aria-label="Secret" value={value} disabled={disabled} onChange={e=>setValue(e.target.value)} /> }));
 vi.mock("../../kit/workspace.jsx", () => ({
   ToolLayout: ({form,result})=><>{form}{result}</>, FormPanel:({children,footer})=><>{children}{footer}</>, FormSection:({children})=><>{children}</>,
+  StateTag:({children})=><span>{children}</span>, StatusBanner:({title,meta,actions})=><div>{title}{meta}{actions}</div>,
   Field:({children})=><>{children}</>, Hint:({children})=><div>{children}</div>, Mono:({children})=><span>{children}</span>,
   ResultPanel:({children})=><>{children}</>, DataList:({items})=><div>{items.filter(Boolean).map(item=><div key={item.key}>{item.label}{item.children}</div>)}</div>,
   TechDetails:({children})=><>{typeof children==='function'?children():children}</>,
@@ -36,3 +37,31 @@ it("late preparation after hiding is discarded and never signs",async()=>{let fi
 it("changing identity permanently discards the old confirmation",async()=>{render(<SignatureTools/>);await prepare();fireEvent.click(screen.getByText("Change"));fireEvent.click(screen.getByText("Cancel change"));expect(screen.queryByText("Confirm signature")).toBeNull();});
 it("cancels prepared plans without executing them",async()=>{render(<SignatureTools/>);await prepare();getOperation.mockResolvedValue({...record,state:"cancelled"});await act(async()=>fireEvent.click(screen.getByText("Cancel signature plan")));expect(cancelOperation).toHaveBeenCalledWith(7);expect(executeMessageSignature).not.toHaveBeenCalled();expect(screen.queryByText("Confirm signature")).toBeNull();});
 it("inspecting a message never imports or uses a signing key",async()=>{inspectSignatureMessage.mockResolvedValue(preview);render(<SignatureTools/>);await act(async()=>fireEvent.click(screen.getByText("Inspect digest")));expect(screen.getByText("reviewed-digest")).toBeVisible();expect(importSessionIdentity).not.toHaveBeenCalled();expect(executeMessageSignature).not.toHaveBeenCalled();});
+
+it("shows localized operation status and limits signing warnings to confirmation", async () => {
+  recoverMessageSigner.mockResolvedValue({ preview, recovered_address: "0xsender", canonical_signature: "rsv", compact_signature: "compact" });
+  render(<SignatureTools />);
+  await act(async () => fireEvent.click(screen.getByText("Recover signer")));
+  expect(screen.getByText("EOA signer recovery")).toBeVisible();
+  expect(screen.queryByText(/This signature can authorize/)).toBeNull();
+  expect(screen.queryByText(/A signature can authorize/)).toBeNull();
+  await prepare();
+  expect(screen.getByText("Prepared")).toBeVisible();
+  expect(screen.queryByText("prepared")).toBeNull();
+  expect(screen.getByText(/A signature can authorize/)).toBeVisible();
+});
+
+it("prepares offline authorization through session review and never signs on scheme selection", async () => {
+  render(<SignatureTools />);
+  fireEvent.change(screen.getByLabelText("Signature standard"), { target: { value: "authorization" } });
+  fireEvent.change(screen.getByLabelText("Signature action"), { target: { value: "sign" } });
+  fireEvent.change(screen.getByLabelText("Authorization chain ID"), { target: { value: "0" } });
+  fireEvent.change(screen.getByLabelText("Delegate address"), { target: { value: "0x1111111111111111111111111111111111111111" } });
+  fireEvent.change(screen.getByLabelText("Authority nonce"), { target: { value: "9007199254740993" } });
+  fireEvent.change(screen.getByLabelText("Secret"), { target: { value: "synthetic-key" } });
+  expect(prepareMessageSignature).not.toHaveBeenCalled();
+  await act(async () => fireEvent.click(screen.getByText("Prepare signature plan")));
+  expect(prepareMessageSignature).toHaveBeenCalledWith(expect.objectContaining({ identityRef: "session", intent: { kind: "authorization", chain_id: "0", address: "0x1111111111111111111111111111111111111111", nonce: "9007199254740993" } }), expect.anything());
+  expect(executeMessageSignature).not.toHaveBeenCalled();
+  expect(screen.getByText(/Chain ID 0 permits replay/)).toBeVisible();
+});

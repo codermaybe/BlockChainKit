@@ -11,6 +11,12 @@ pub enum MessageIntent {
     TypedData {
         json: String,
     },
+    /// An executable EIP-7702 tuple, reviewed through the signature lifecycle.
+    Authorization {
+        chain_id: String,
+        address: String,
+        nonce: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -116,6 +116,7 @@ pub fn describe(
         | "eth_getTransactionCount"
         | "eth_call"
         | "eth_estimateGas"
+        | "eth_simulateV1"
         | "eth_createAccessList"
         | "eth_getProof"
         | "eth_getBlockByHash"

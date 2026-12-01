@@ -3,7 +3,7 @@ import { useToolActive } from "../../../../state/ToolLifecycleContext.jsx";
 import { useToolNavigation } from "../../../../state/ToolNavigationContext.jsx";
 import { useOperationRefresh } from "../../../../hooks/useOperationRefresh.js";
 import { useEffect, useRef, useState } from "react";
-import { Alert, Button, Input, InputNumber, Segmented, Select } from "antd";
+import { Alert, Button, Input, InputNumber, Select } from "antd";
 import { startEvmDiagnostics, startPendingTransactions, startTransactionInspection, waitForOperation } from "../../../../native/client.js";
 import { useChainRpc } from "../../../../hooks/useChainRpc.js";
 import { useI18n } from "../../../../lib/i18n.jsx";
@@ -12,8 +12,9 @@ import ReadBatchOperationPanel from "../../../shared/ReadBatchOperationPanel.jsx
 import PendingTransactionsPanel from "../../../shared/PendingTransactionsPanel.jsx";
 import TransactionInspectionPanel from "../../../shared/TransactionInspectionPanel.jsx";
 import DelegationInspectionPanel from "../../../shared/DelegationInspectionPanel.jsx";
+import ToolTabs from "../../../shared/ToolTabs.jsx";
 import AccountStoragePanel from "../../../shared/AccountStoragePanel.jsx";
-import { ToolActivityProvider } from "../../../../state/ToolLifecycleContext.jsx";
+import { transactionConnection } from "../../../shared/transactionDebugHandoff.js";
 import { AdvancedOptions, Field, FormPanel, FormSection, ResultPanel, ToolLayout } from "../../../kit/workspace.jsx";
 
 const TEXT = {
@@ -21,6 +22,10 @@ const TEXT = {
   en: { network: "Network", transaction: "Transaction", pending: "Pending pool", mode: "Query type", queryNetwork: "Start network queries", queryTransaction: "Inspect transaction", start: "Start observation", hash: "Transaction hash", duration: "Duration", limit: "Maximum hashes", interval: "Poll interval", options: "Observation options", scope: "Observes the current RPC node; pending transaction filters must be supported.", networkResult: "Network data", transactionResult: "Transaction and receipt", pendingResult: "Pending transactions", empty: "No results yet", seconds: "s", existing: "An observation is active. Stop it in the results panel." },
 };
 const ACTIVE = new Set(["prepared", "running", "cancel_requested"]);
+const HANDOFF_TEXT = {
+  zh: { source: "原交易连接", reset: "使用当前默认网络", invalid: "原交易的网络、RPC 或哈希无效，请重新查看来源，或选择当前默认网络后查询。" },
+  en: { source: "Original transaction connection", reset: "Use current default network", invalid: "The original network, RPC, or hash is invalid. Reopen the source, or select the current default network before querying." },
+};
 
 export default function EthereumBasicData({ active: requestedActive = true }) {
   const active = useToolActive(requestedActive);
@@ -28,13 +33,21 @@ export default function EthereumBasicData({ active: requestedActive = true }) {
   const appliedHandoff = useRef(null);
   const { locale } = useI18n();
   const text = TEXT[locale] || TEXT.en;
-  const chain = useChainRpc();
+  const defaultChain = useChainRpc();
+  const [importedConnection, setImportedConnection] = useState(null);
+  const [handoffError, setHandoffError] = useState("");
+  const handoffText = HANDOFF_TEXT[locale] || HANDOFF_TEXT.en;
+  const chain = importedConnection ? {
+    ...defaultChain, ...importedConnection,
+    chainOptions: [{ value: importedConnection.chainKey, label: `${importedConnection.name} (chainId: ${importedConnection.chainId})` }, ...(defaultChain.chainOptions || []).filter(option => option.value !== importedConnection.chainKey)],
+    onChangeChain: key => { setImportedConnection(null); setHandoffError(""); defaultChain.onChangeChain(key); },
+    onChangeRpc: rpc => setImportedConnection(previous => ({ ...previous, rpc })),
+  } : defaultChain;
   const [mode, setMode] = useState("network");
-  const [visited, setVisited] = useState([]);
   useEffect(() => {
     if (!active || request?.payload?.kind !== "account-storage" || appliedHandoff.current === request.token) return;
     appliedHandoff.current = request.token;
-    setMode("storage"); setVisited(current => current.includes("storage") ? current : [...current, "storage"]);
+    setMode("storage");
   }, [active, request]);
   const [hash, setHash] = useState("");
   const [duration, setDuration] = useState(60000);
@@ -52,8 +65,8 @@ export default function EthereumBasicData({ active: requestedActive = true }) {
     setBusy(false);
     if (!active) controller.abort();
     return () => { controller.abort(); view.current?.controller.abort(); };
-  }, [chain.chainKey, chain.rpc, active]);
-  useEffect(() => { setBatch(null); setTransaction(null); setObservation(null); setError(""); }, [chain.chainKey, chain.rpc]);
+  }, [chain.chainKey, chain.chainId, chain.rpc, active]);
+  useEffect(() => { setBatch(null); setTransaction(null); setObservation(null); setError(""); }, [chain.chainKey, chain.chainId, chain.rpc]);
   useOperationRefresh(transaction, active && mode === "transaction", setTransaction, cause => setError(cause.message));
   const invalidate = () => {
     view.current?.controller.abort();
@@ -63,7 +76,7 @@ export default function EthereumBasicData({ active: requestedActive = true }) {
   const activeObservation = observation && ACTIVE.has(observation.operation.state);
   const start = async (nextMode = mode, nextHash = hash) => {
     const current = view.current;
-    if (!active || !current || current.controller.signal.aborted || current.pending || (nextMode === "pending" && activeObservation)) return;
+    if (!active || handoffError || !current || current.controller.signal.aborted || current.pending || (nextMode === "pending" && activeObservation)) return;
     current.pending = true;
     const { signal } = current.controller;
     setBusy(true); setError("");
@@ -92,31 +105,42 @@ export default function EthereumBasicData({ active: requestedActive = true }) {
     } finally { current.pending = false; if (!signal.aborted) setBusy(false); }
   };
   useToolHandoff("transaction-inspection", active, payload => {
-    invalidate(); setMode("transaction"); setHash(payload.hash); setTransaction(null);
-    if (payload.run) void start("transaction", payload.hash);
+    invalidate(); setMode("transaction"); setHash(typeof payload.hash === "string" ? payload.hash : ""); setTransaction(null);
+    const hasConnection = payload.endpoint !== undefined || payload.expectedNetwork !== undefined;
+    const connection = hasConnection ? transactionConnection(payload) : null;
+    if (!/^0x[\da-f]{64}$/i.test(payload.hash || "") || (hasConnection && !connection)) {
+      setHandoffError(handoffText.invalid);
+      return;
+    }
+    if (connection) { setHandoffError(""); setImportedConnection(connection); }
+    // A saved transaction transfers a connection draft. Querying remains explicit.
+    else if (payload.run) void start("transaction", payload.hash);
   });
   useToolHandoff("account-delegation", active, () => {
-    invalidate(); setMode("delegation"); setVisited(current => current.includes("delegation") ? current : [...current, "delegation"]);
+    invalidate(); setMode("delegation");
   });
   const inspect = (value) => {
     invalidate(); setMode("transaction"); setHash(value); setTransaction(null);
     void start("transaction", value);
   };
-  const extraMode = mode === "delegation" || mode === "storage";
   const empty = mode === "network" ? !batch : mode === "transaction" ? !transaction : !observation;
-  const options = ["network", "transaction", "pending", "delegation", "storage"].map(value => ({ value, label: text[value] || (value === "delegation" ? (locale === "zh" ? "账户委托 / 7702" : "Delegation / 7702") : "Code / Storage") }));
-  return <div className="tool-workspace">
-    <div className="shrink-0 overflow-x-auto"><Segmented aria-label={text.mode} value={mode} options={options} onChange={value => { invalidate(); setMode(value); setVisited(current => current.includes(value) ? current : [...current, value]); }} /></div>
-    <div hidden={extraMode} className="min-h-0 flex-1"><ToolActivityProvider active={active && !extraMode}><ToolLayout
+  const queryPanel = <ToolLayout
     form={<FormPanel footer={<>
+      {handoffError && <Alert type="error" showIcon title={handoffError} />}
       {error && !(mode === "transaction" && transaction?.error) && <Alert type="error" showIcon title={error} />}
-      <Button type="primary" block loading={busy} disabled={mode === "pending" && !!activeObservation} onClick={() => start()}>
+      <Button type="primary" block loading={busy} disabled={!!handoffError || (mode === "pending" && !!activeObservation)} onClick={() => start()}>
         {mode === "network" ? text.queryNetwork : mode === "transaction" ? text.queryTransaction : text.start}
       </Button>
       {mode === "pending" && activeObservation && <p className="m-0 text-xs text-muted-foreground">{text.existing}</p>}
     </>}>
-      <FormSection title={text.network}><ChainRpcSelector {...chain} disabled={busy} /></FormSection>
-      <FormSection title={text.mode}>
+      <FormSection title={text.network}>
+        <ChainRpcSelector {...chain} disabled={busy} />
+        {(importedConnection || handoffError) && <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+          {importedConnection && <span>{handoffText.source}</span>}
+          <Button size="small" disabled={busy} onClick={() => { invalidate(); setImportedConnection(null); setHandoffError(""); setTransaction(null); }}>{handoffText.reset}</Button>
+        </div>}
+      </FormSection>
+      {mode !== "network" && <FormSection title={text.mode}>
         {mode === "transaction" && <Field label={text.hash} htmlFor="transaction-hash">
           <Input id="transaction-hash" className="font-mono" value={hash} placeholder="0x…" maxLength={66} onChange={(event) => { invalidate(); setHash(event.target.value); setTransaction(null); }} onPressEnter={(event) => { if (!event.nativeEvent?.isComposing) void start(); }} />
         </Field>}
@@ -130,15 +154,19 @@ export default function EthereumBasicData({ active: requestedActive = true }) {
             </div>
           </AdvancedOptions>
         </>}
-      </FormSection>
+      </FormSection>}
     </FormPanel>}
     result={<ResultPanel title={text[`${mode}Result`]} empty={empty} emptyText={text.empty}>
       {mode === "network" && batch && <ReadBatchOperationPanel active={active} key={batch.operation.id} batch={batch} />}
       {mode === "transaction" && transaction && <TransactionInspectionPanel operation={transaction} symbol={chain.symbol} />}
       {mode === "pending" && observation && <PendingTransactionsPanel active={active} key={observation.operation.id} observation={observation} onChange={setObservation} onInspect={inspect} />}
     </ResultPanel>}
-  /></ToolActivityProvider></div>
-    {(mode === "delegation" || visited.includes("delegation")) && <div hidden={mode !== "delegation"} className="min-h-0 flex-1"><ToolActivityProvider active={active && mode === "delegation"}><DelegationInspectionPanel chain={chain} /></ToolActivityProvider></div>}
-    {(mode === "storage" || visited.includes("storage")) && <div hidden={mode !== "storage"} className="min-h-0 flex-1"><ToolActivityProvider active={active && mode === "storage"}><AccountStoragePanel chain={chain} /></ToolActivityProvider></div>}
-  </div>;
+  />;
+  return <ToolTabs active={active} activeKey={mode} onChange={value => { invalidate(); setMode(value); }} items={[
+    { key: "network", label: text.network, children: mode === "network" ? queryPanel : null },
+    { key: "transaction", label: text.transaction, children: mode === "transaction" ? queryPanel : null },
+    { key: "pending", label: text.pending, children: mode === "pending" ? queryPanel : null },
+    { key: "delegation", label: locale === "zh" ? "账户委托" : "Delegation", children: <DelegationInspectionPanel chain={chain} /> },
+    { key: "storage", label: "Code / Storage", children: <AccountStoragePanel chain={chain} /> },
+  ]} />;
 }

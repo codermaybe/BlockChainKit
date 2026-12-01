@@ -12,7 +12,7 @@ export default function ContractSimulationResult({ workbench, onBindCandidate })
   const decoded = result?.revert?.status === "decoded" ? result.revert.decoded : null;
   return <div className="flex flex-col gap-3">
     <div className="flex items-center justify-between gap-2"><StateTag tone={result?.failure ? "danger" : "info"}>{result?.trace ? "debug_traceCall" : "eth_call"}</StateTag><OperationLink id={operation.id} /></div>
-    <Hint>{zh ? "本次调用仅模拟执行，不签名、不广播，也不改变链上状态。模拟成功不保证后续真实交易成功。" : "This call simulates execution without signing, broadcasting, or changing chain state. Simulation success does not guarantee a later transaction will succeed."}</Hint>
+
     {!result && !error && <StatusBanner title={zh ? "正在模拟调用" : "Simulating call"} />}
     {error && <Alert type="error" showIcon title={error} />}
     {result && <DataList items={[
@@ -22,7 +22,7 @@ export default function ContractSimulationResult({ workbench, onBindCandidate })
       { key: "value", label: zh ? "模拟原生币数量" : "Simulated native value", children: result.value },
     ]} />}
     {result?.trace && <CallTraceView diagnostic={result.trace.call_trace} onBindCandidate={onBindCandidate} params={result.trace.params} operation={operation} />}
-    {result?.stateOverrides && <TechDetails summary={zh ? "本次模拟状态覆盖" : "State overrides used"}>{() => <pre className="m-0 max-h-64 overflow-auto whitespace-pre-wrap break-all text-xs">{JSON.stringify(result.stateOverrides, null, 2)}</pre>}</TechDetails>}
+    {result?.stateOverrides && Object.keys(result.stateOverrides).length > 0 && <TechDetails summary={zh ? "本次模拟状态覆盖" : "State overrides used"}>{() => <pre className="m-0 max-h-64 overflow-auto whitespace-pre-wrap break-all text-xs">{JSON.stringify(result.stateOverrides, null, 2)}</pre>}</TechDetails>}
     {result?.output && <DataList items={result.output.parameters.map((parameter, index) => ({ key: String(index), wide: true,
       label: `${parameter.name || `#${index + 1}`} · ${parameter.type}`,
       children: <Mono copyable>{typeof parameter.value === "string" ? parameter.value : JSON.stringify(parameter.value)}</Mono>,

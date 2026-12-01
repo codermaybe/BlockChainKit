@@ -27,3 +27,21 @@ it("keyboard selection carries an explicit read intent and ignores composition E
   expect(select).toHaveBeenCalledWith("contract", { kind: "transaction-debug", hash });
   expect(close).toHaveBeenCalledOnce();
 });
+it("recognizes selector-only and short even-byte calldata but rejects odd bytes", () => {
+  expect(suggestedDestinations("0x12345678", false)[0].payload).toEqual({ kind: "abi-decode", data: "0x12345678" });
+  expect(suggestedDestinations("0x1234567890", false)).toHaveLength(2);
+  expect(suggestedDestinations("0x123456789", false)).toEqual([]);
+});
+it("does not display unrecognized sensitive clipboard content", () => {
+  render(<CommandPalette open clipboardRequest={{ sequence: 1, value: "secret recovery words" }} onClose={vi.fn()} onSelect={vi.fn()} />);
+  expect(screen.getByLabelText("工具名、地址、交易哈希或 Calldata").value).toBe("");
+  expect(screen.queryByText("secret recovery words")).toBeNull();
+});
+it("suggests recognized clipboard destinations without rendering clipboard bytes or auto-selecting", () => {
+  const select = vi.fn(); const value = "0x12345678";
+  render(<CommandPalette open clipboardRequest={{ sequence: 1, value }} onClose={vi.fn()} onSelect={select} />);
+  expect(screen.getByLabelText("工具名、地址、交易哈希或 Calldata")).toHaveValue("");
+  expect(screen.queryByText(value)).toBeNull(); expect(select).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText("解码 Calldata"));
+  expect(select).toHaveBeenCalledWith("abi", { kind: "abi-decode", data: value });
+});

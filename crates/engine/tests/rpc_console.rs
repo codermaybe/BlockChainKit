@@ -581,3 +581,59 @@ async fn console_session_history_is_bounded_and_reopen_does_not_replay() {
     assert!(reopened.recent_rpc_console().await.unwrap().is_empty());
     assert_eq!(stub.count(), 34);
 }
+
+#[tokio::test]
+async fn simulation_projects_owned_large_evidence_without_reexecuting_requests() {
+    use engine::domain::debug_simulation::ReadDebugSimulationRequest;
+    const ADDRESS: &str = "0x1111111111111111111111111111111111111111";
+    let stub = Stub::new(|req| match req["method"].as_str() {
+        Some("eth_chainId") => response(json!("0x1")),
+        Some("debug_traceCall") => response(json!({
+            "pre": {ADDRESS: {"balance":"0x20000000000001", "nonce": 2, "storage":{"0x1":"0x7"}}},
+            "post": {ADDRESS: {"balance":"0x20000000000000", "storage":{"0x2":"0x9"}}}
+        })),
+        _ => panic!("unexpected request"),
+    });
+    let dir = TempDir::new("simulation-projection");
+    let engine = open_engine(open_store(dir.path()).await, config_with(64, Duration::from_secs(2))).await;
+    let params = json!([{"to":ADDRESS,"data":"0x","value":"0x0"},"latest",{"tracer":"prestateTracer","tracerConfig":{"diffMode":true,"disableCode":true}}]).to_string();
+    let started = engine.start_rpc_console(request(&stub.url, "debug_traceCall", &params)).await.unwrap();
+    let done = until_terminal(&engine, started.id).await;
+    assert_eq!(done.state, OperationState::Succeeded);
+    assert!(done.result.as_ref().unwrap().artifact.is_some());
+    let before = stub.count();
+    let page = engine.read_debug_simulation(ReadDebugSimulationRequest { operation_id: done.id.0, offset: 0, limit: 1, watches: vec![] }).await.unwrap();
+    assert_eq!(page.total_changes, 3);
+    assert_eq!(page.changes[0].before.as_deref(), Some("9007199254740993"));
+    assert_eq!(page.changes[0].delta.as_deref(), Some("-1"));
+    assert_eq!(page.next_offset, Some(1));
+    assert!(page.artifact.is_some());
+    let page = engine.read_debug_simulation(ReadDebugSimulationRequest { operation_id: done.id.0, offset: 1, limit: 2, watches: vec![] }).await.unwrap();
+    assert_eq!(page.changes[0].field, "storage");
+    assert_eq!(page.changes[1].field, "storage");
+    assert_eq!(page.next_offset, None);
+    assert_eq!(stub.count(), before);
+    let invalid = engine.read_debug_simulation(ReadDebugSimulationRequest { operation_id: done.id.0 + 100, offset: 0, limit: 1, watches: vec![] }).await.unwrap_err();
+    assert_eq!(invalid.code, ErrorCode::UnknownOperation);
+}
+
+#[tokio::test]
+async fn simulate_v1_is_read_only_and_returns_inner_reverts_as_evidence() {
+    use engine::domain::debug_simulation::ReadDebugSimulationRequest;
+    let stub = Stub::new(|req| match req["method"].as_str() {
+        Some("eth_chainId") => response(json!("0x1")),
+        Some("eth_simulateV1") => response(json!([{"calls":[{"status":"0x0","gasUsed":"0x5208","returnData":"0x","error":{"code":3,"message":"reverted","data":"0xdeadbeef"}}]}])),
+        _ => panic!("unexpected request"),
+    });
+    let dir = TempDir::new("simulate-v1-read");
+    let engine = open_engine(open_store(dir.path()).await, config_with(4096, Duration::from_secs(2))).await;
+    let description = desc("eth_simulateV1", "[]").unwrap();
+    assert_eq!(description.effect_class, EffectClass::Read);
+    assert!(!description.requires_confirmation);
+    let started = engine.start_rpc_console(request(&stub.url,"eth_simulateV1","[]")).await.unwrap();
+    let done = until_terminal(&engine, started.id).await;
+    let page = engine.read_debug_simulation(ReadDebugSimulationRequest { operation_id: done.id.0, offset: 0, limit: 50, watches: vec![] }).await.unwrap();
+    assert_eq!(page.calls[0].status, "failed");
+    assert_eq!(page.calls[0].revert_data.as_deref(), Some("0xdeadbeef"));
+    assert_eq!(page.calls[0].gas_used, "21000");
+}

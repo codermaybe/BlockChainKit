@@ -32,3 +32,5 @@ pub(crate) mod transaction_debug;
 pub(crate) mod transaction_rescue;
 
 pub(crate) mod rpc_console_tools;
+pub(crate) mod debug_simulation;
+pub(crate) mod power_tools;

@@ -66,15 +66,34 @@ it("restores node-local rescue evidence as read-only without reopening a signing
   render(<ToolNavigationContext.Provider value={{ navigate }}><OperationCenter active /></ToolNavigationContext.Provider>);
   act(() => snapshot([pool]));
   fireEvent.click(screen.getByRole("button", { name: "查看 #7" }));
-  expect(screen.getByText("仅反映当前 RPC 节点可见的交易池；相同 Nonce 可能有多个候选。选择哈希后仍需查询原交易。")).toBeInTheDocument();
-  expect(screen.getByText("Latest nonce")).toBeInTheDocument();
-  expect(screen.getByText("Pending nonce")).toBeInTheDocument();
+  expect(screen.getByText(pool.result.transaction_rescue.address)).toBeInTheDocument();
+  expect(screen.getByText("https://rpc.example")).toBeInTheDocument();
+  expect(screen.getByText("Chain ID").nextElementSibling).toHaveTextContent("0x1");
+  expect(screen.getByText("Latest nonce").nextElementSibling).toHaveTextContent("4");
+  expect(screen.getByText("Pending nonce").nextElementSibling).toHaveTextContent("5");
   expect(screen.queryByRole("button", { name: "确认并广播" })).toBeNull();
   expect(screen.queryByRole("button", { name: "选择哈希" })).toBeNull();
   expect(cancelOperation).not.toHaveBeenCalled();
   expect(navigate).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "载入卡单处理草稿" }));
   expect(navigate).toHaveBeenCalledExactlyOnceWith("transfer", { kind: "transaction-rescue", hash: undefined, address: pool.result.transaction_rescue.address, action: undefined, endpoint: "https://rpc.example", expectedNetwork: "0x1" });
+});
+
+it("offers inspection for a historical failed rescue record without inventing its unsupported subtype", async () => {
+  const hash = `0x${"ab".repeat(32)}`;
+  const failed = { ...record, id: 59, state: "failed", plan_snapshot: {
+    endpoint: "https://original.example", expected_network: "0x1", method: { transaction_rescue: { query: { kind: "source", hash } } },
+  }, error: { code: "unsupported", message: "replacement supports only non-creation type 0, 1 and 2 transactions; blob, authorization and unknown envelopes are not converted" } };
+  const navigate = vi.fn();
+  render(<ToolNavigationContext.Provider value={{ navigate }}><OperationCenter active /></ToolNavigationContext.Provider>);
+  act(() => snapshot([failed]));
+  fireEvent.click(screen.getByRole("button", { name: "查看 #59" }));
+  expect(screen.getByText("原交易暂不支持替换，请查看交易类型与接收地址")).toBeInTheDocument();
+  expect(screen.queryByText(failed.error.message)).toBeNull();
+  expect(screen.queryByText("交易类型")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "查看原交易" }));
+  expect(navigate).toHaveBeenCalledExactlyOnceWith("chain-data", { kind: "transaction-inspection", hash, endpoint: "https://original.example", expectedNetwork: "0x1" });
+  expect(cancelOperation).not.toHaveBeenCalled();
 });
 
 it("restores dormant observation details from Native records without resuming", async () => {

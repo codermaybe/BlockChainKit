@@ -35,3 +35,6 @@ pub mod transaction_inspection;
 pub mod transaction_rescue;
 
 pub mod address_book;
+pub mod contract_target;
+pub mod debug_simulation;
+pub mod power_tools;

@@ -53,7 +53,7 @@ pub enum InspectionMethod {
         hash: String,
         focus_address: Address,
         abi: super::abi_directory::AbiDocument,
-        abi_selection: super::abi_directory::ReadDirectoryAbiRequest,
+        abi_selection: super::transaction_debug::DebugAbiInput,
         trace: bool,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         bindings: Vec<super::transaction_debug::FrozenTraceAbiBinding>,
@@ -63,7 +63,7 @@ pub enum InspectionMethod {
     CallDebug {
         focus_address: Address,
         abi: super::abi_directory::AbiDocument,
-        abi_selection: super::abi_directory::ReadDirectoryAbiRequest,
+        abi_selection: super::transaction_debug::DebugAbiInput,
         params: Value,
         bindings: Vec<super::transaction_debug::FrozenTraceAbiBinding>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]

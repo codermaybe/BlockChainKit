@@ -131,3 +131,15 @@ it.each([null, undefined])("does not hand a contract creation or missing connect
   expect(screen.getByRole("button", { name: "选择 ABI 分析交易" })).toBeDisabled();
   expect(navigate).not.toHaveBeenCalled();
 });
+
+
+it("groups the transaction into eight summary fields and expands full calldata on demand", () => {
+  const operation = withReceipt({ execution_success: true, gas_used: "21000", effective_gas_price: "1000000000" });
+  operation.result.transaction_inspection.transaction = { ...base.result.transaction_inspection.transaction, input: "0xa9059cbb" + "0".repeat(128), max_fee_per_gas: "2000000000", max_priority_fee_per_gas: "1000000000" };
+  const { container } = mount(operation);
+  expect(container.querySelectorAll("dt")).toHaveLength(8);
+  expect(screen.queryByText(operation.result.transaction_inspection.transaction.input, { exact: true })).toBeNull();
+  const details = screen.getByText("Calldata", { exact: true }).closest("details");
+  details.open = true; fireEvent(details, new Event("toggle"));
+  expect(screen.getByText(operation.result.transaction_inspection.transaction.input, { exact: true })).toBeInTheDocument();
+});

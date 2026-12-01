@@ -173,7 +173,8 @@ async fn request(
             scan_id: scan.scan_id,
             relative_path: scan.entries[0].relative_path.clone(),
             expected_file_digest: scan.entries[0].file_digest.clone(),
-        },
+        }
+        .into(),
         trace,
         bindings: vec![],
     }
@@ -633,6 +634,9 @@ async fn unsent_call_trace_freezes_exact_overrides_and_abi_then_replays_without_
         requests[1]["params"][2]["tracerConfig"]["onlyTopCall"],
         false
     );
+    let engine::domain::transaction_debug::DebugAbiInput::Directory(selection) = selection else {
+        panic!("directory fixture");
+    };
     std::fs::write(files.path().join(&selection.relative_path), "changed").unwrap();
     assert_eq!(
         engine.start_call_debug(call.clone()).await.unwrap().id,
@@ -774,4 +778,72 @@ async fn transaction_trace_rejects_mismatched_value_but_retains_the_raw_tree() {
     assert!(value["call_trace"]["root"].is_null());
     assert_eq!(value["call_trace"]["raw"]["value"], "0x1");
     assert_eq!(value["inspection"]["transaction"]["value"], "0");
+}
+
+#[tokio::test]
+async fn inline_abi_analyzes_and_traces_without_a_directory_snapshot() {
+    use engine::domain::transaction_debug::{
+        ContractCallDraft, DebugAbiInput, InlineDebugAbi, StartCallDebugRequest,
+    };
+    let stub = serve(transaction(true), receipt(true, json!([])), Value::Null);
+    let data = TempDir::new("inline-debug-data");
+    let engine = open(data.path(), config_with(4096, Duration::from_secs(2))).await;
+    let abi = DebugAbiInput::Inline(InlineDebugAbi { abi: ABI.into() });
+    let request = StartTransactionDebugRequest {
+        request_id: "inline-debug".into(),
+        endpoint: stub.url.clone(),
+        credential_ref: None,
+        expected_network: "0x1".into(),
+        hash: hash(1),
+        focus_address: FOCUS.into(),
+        abi: abi.clone(),
+        trace: false,
+        bindings: vec![],
+    };
+    let (done, value) = result(&engine, request.clone()).await;
+    assert_eq!(value["input"]["status"], "decoded");
+    assert!(value["abi_source"].is_null());
+    assert!(done.plan_snapshot["method"]["abi"]["source"].is_null());
+    let mut invalid = request;
+    invalid.request_id = "inline-invalid".into();
+    invalid.abi = DebugAbiInput::Inline(InlineDebugAbi {
+        abi: "invalid".into(),
+    });
+    assert!(engine.start_transaction_debug(invalid).await.is_err());
+    assert_eq!(stub.count(), 3);
+    let trace_stub = Stub::new(|req| {
+        envelope(match req["method"].as_str().unwrap() {
+            "eth_chainId" => json!("0x1"),
+            "debug_traceCall" => {
+                json!({"type":"CALL","from":"0x2222222222222222222222222222222222222222","to":FOCUS,"input":req["params"][0]["data"],"output":"0x","gas":"0x10000","gasUsed":"0x100","value":"0x0"})
+            }
+            other => panic!("unexpected {other}"),
+        })
+    });
+    let started = engine
+        .start_call_debug(StartCallDebugRequest {
+            request_id: "inline-call".into(),
+            endpoint: trace_stub.url.clone(),
+            credential_ref: None,
+            expected_network: "0x1".into(),
+            abi,
+            bindings: vec![],
+            call: ContractCallDraft {
+                function: "inspect(uint256)".into(),
+                args: vec!["9007199254740993".into()],
+                address: FOCUS.into(),
+                from: None,
+                block: "latest".into(),
+                value: "0".into(),
+                state_overrides: vec![],
+            },
+        })
+        .await
+        .unwrap();
+    let completed = until_terminal(&engine, started.id).await;
+    assert_eq!(completed.state, OperationState::Succeeded);
+    let value: Value = serde_json::from_str(&completed.result.unwrap().value).unwrap();
+    assert!(value["abi_source"].is_null());
+    assert_eq!(value["call_trace"]["root"]["input"]["status"], "decoded");
+    assert_eq!(trace_stub.count(), 2);
 }

@@ -77,12 +77,11 @@ export function useContractWorkbench({ active, context, chain, abi, signature, a
     }
   });
   const trace = () => run("trace", async signal => {
-    if (!abiSelection) throw new Error("Select an ABI from the current directory before tracing a call.");
     if (bindings.some(binding => !binding.abiSelection || !binding.address.trim())) throw new Error("Complete or remove each trace ABI binding.");
     const overrides = stateOverrides.trim() ? JSON.parse(stateOverrides) : [];
     setOperation(null); setResult(null);
     frozen.current = { abi, fn: signature, args: [...args], from, block, value, stateOverrides: overrides };
-    const started = await startCallDebug({ endpoint: chain.rpc, expectedNetwork: chain.chainId, abiSelection, functionName: signature, args, address, from, block, value, stateOverrides: overrides, bindings });
+    const started = await startCallDebug({ endpoint: chain.rpc, expectedNetwork: chain.chainId, abiSelection, abi, functionName: signature, args, address, from, block, value, stateOverrides: overrides, bindings });
     if (signal.aborted) return;
     setOperation(started);
     try { await decode(await waitForOperation(started, { signal }), signal); }

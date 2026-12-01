@@ -3,7 +3,7 @@ import { Alert, Button, Input, Select } from "antd";
 import { calculateStorageSlot } from "../../native/scratchpad.js";
 import { useToolActive } from "../../state/ToolLifecycleContext.jsx";
 import { useI18n } from "../../lib/i18n.jsx";
-import { AdvancedOptions, DataList, Field, Hint, Mono, TechDetails } from "../kit/workspace.jsx";
+import { AdvancedOptions, DataList, Field, Mono, TechDetails } from "../kit/workspace.jsx";
 
 export default function StorageSlotCalculator({ active: requestedActive = true, contextKey = "", disabled = false, canQuery = false, onApply }) {
   const active = useToolActive(requestedActive);
@@ -52,7 +52,7 @@ export default function StorageSlotCalculator({ active: requestedActive = true, 
         <Field label={zh ? "每元素槽位数" : "Words per element"}><Input aria-label="Element words" disabled={lock} value={words} onChange={event => edit(setWords, event.target.value)} /></Field>
         <Field label={zh ? "元素内槽位偏移" : "Word offset in element"}><Input aria-label="Element word offset" disabled={lock} value={wordOffset} onChange={event => edit(setWordOffset, event.target.value)} /></Field>
       </>}
-      <Hint>{zh ? "uint24[] 每槽 10 个，bool[] 使用 8 位。偏移从最低有效字节算起；结构体须显式给出槽位数，不推测成员布局。此工具不读取或验证数组长度。" : "uint24[] packs 10 elements per word; bool[] uses 8 bits. Offsets start at the least-significant byte. Specify a struct's word span explicitly; array length is not read or checked."}</Hint>
+      <TechDetails summary={zh ? "数组布局说明" : "Array layout details"}>{() => <p className="m-0 text-xs text-muted-foreground">{zh ? "uint24[] 每槽 10 个，bool[] 使用 8 位。偏移从最低有效字节算起；结构体须显式给出槽位数，不推测成员布局。此工具不读取或验证数组长度。" : "uint24[] packs 10 elements per word; bool[] uses 8 bits. Offsets start at the least-significant byte. Specify a struct's word span explicitly; array length is not read or checked."}</p>}</TechDetails>
     </>}
     {kind === "erc7201" && <Field label="Namespace"><Input aria-label="Namespace" disabled={lock} value={namespace} maxLength={1024} placeholder="openzeppelin.storage.ERC20" onChange={event => edit(setNamespace, event.target.value)} /></Field>}
     <Button disabled={lock} loading={busy} onClick={calculate}>{zh ? "计算槽位" : "Calculate slot"}</Button>
@@ -65,7 +65,6 @@ export default function StorageSlotCalculator({ active: requestedActive = true, 
       ]} />
       <TechDetails summary={zh ? "计算公式与中间值" : "Formula and intermediate values"}>{() => <div className="flex min-w-0 flex-col gap-3"><Mono>{result.formula}</Mono>{result.steps.map(step => <Field key={step.name} label={step.name}><Mono copyable>{step.value}</Mono></Field>)}</div>}</TechDetails>
       <div className="flex flex-wrap gap-2"><Button disabled={lock || busy} onClick={() => onApply(result.slot_hex, false)}>{zh ? "填入槽位" : "Use slot"}</Button><Button disabled={lock || busy || !canQuery} onClick={() => onApply(result.slot_hex, true)}>{zh ? "填入并查询" : "Use slot and read"}</Button></div>
-      <Hint>{zh ? "查询返回完整 32 字节存储字；按上方偏移和位宽解释所选元素。" : "The read returns the complete 32-byte word. Use the offset and bit width above to interpret the element."}</Hint>
     </>}
   </AdvancedOptions>;
 }

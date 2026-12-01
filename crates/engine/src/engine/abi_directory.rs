@@ -16,6 +16,7 @@ const WORK_BUDGET: Duration = Duration::from_secs(5);
 #[derive(Default)]
 pub(super) struct DirectoryState {
     requested_scan_id: Option<String>,
+    requested_root: Option<String>,
     current: Option<Arc<AbiDirectoryScan>>,
 }
 
@@ -75,7 +76,7 @@ impl Engine {
 
     // Reuse the write-input collision guard for every active connection binding.
     // Caller-controlled names and paths must not become a credential echo channel.
-    async fn abi_redactions(&self) -> Result<Vec<String>, StructuredError> {
+    pub(super) async fn abi_redactions(&self) -> Result<Vec<String>, StructuredError> {
         let bindings: Vec<_> = self
             .inner
             .connection_bindings
@@ -104,7 +105,10 @@ impl Engine {
         Ok(redactions)
     }
 
-    fn guard_abi_value(value: &impl Serialize, secrets: &[String]) -> Result<(), StructuredError> {
+    pub(super) fn guard_abi_value(
+        value: &impl Serialize,
+        secrets: &[String],
+    ) -> Result<(), StructuredError> {
         if secrets.is_empty() {
             return Ok(());
         }
@@ -128,6 +132,7 @@ impl Engine {
         {
             let mut state = self.inner.abi_directory.lock().await;
             state.requested_scan_id = Some(scan_id.clone());
+            state.requested_root = Some(request.root.clone());
             state.current = None;
         }
         let index = self
@@ -300,5 +305,89 @@ impl Engine {
             ));
         }
         Ok(candidates)
+    }
+}
+
+impl Engine {
+    /// A watch is bound to an already validated snapshot, never an arbitrary path.
+    pub async fn abi_watch_root(&self, scan_id: &str) -> Result<String, StructuredError> {
+        let state = self.inner.abi_directory.lock().await;
+        state.current.as_ref().filter(|scan| scan.scan_id == scan_id)
+            .map(|scan| scan.root.clone()).ok_or_else(stale)
+    }
+
+    /// Invalidate both in-flight reads and scans for the watched root before notifying UI.
+    pub async fn invalidate_abi_watch(&self, root: &str) {
+        let mut state = self.inner.abi_directory.lock().await;
+        if state.current.as_ref().is_some_and(|scan| scan.root == root)
+            || state.requested_root.as_deref() == Some(root) {
+            state.current = None;
+            state.requested_scan_id = None;
+        }
+    }
+
+    pub async fn read_directory_artifact(
+        &self,
+        request: ReadDirectoryAbiRequest,
+    ) -> Result<DirectoryArtifact, StructuredError> {
+        let scan = {
+            let state = self.inner.abi_directory.lock().await;
+            state.current.as_ref().filter(|scan| scan.scan_id == request.scan_id)
+                .cloned().ok_or_else(stale)?
+        };
+        let entry = scan.entries.iter().find(|entry| entry.relative_path == request.relative_path
+            && entry.file_digest == request.expected_file_digest).cloned().ok_or_else(stale)?;
+        let root = scan.root.clone();
+        let artifact = self.abi_file_work(move |files, deadline| files.read_artifact(&root, &entry, deadline)).await?;
+        Self::guard_abi_value(&artifact, &self.abi_redactions().await?)?;
+        if self.inner.abi_directory.lock().await.current.as_ref().is_none_or(|current| current.scan_id != scan.scan_id) {
+            return Err(stale());
+        }
+        Ok(artifact)
+    }
+
+    pub async fn plan_storage_layout(
+        &self,
+        mut request: crate::interface::storage_layout::StorageLayoutRequest,
+    ) -> Result<crate::interface::storage_layout::StoragePlan, StructuredError> {
+        if request.layout.is_some() == request.selection.is_some() {
+            return Err(invalid_request("Supply exactly one of raw layout or current artifact selection"));
+        }
+        if let Some(selection) = request.selection.take() {
+            request.layout = self.read_directory_artifact(selection).await?.storage_layout;
+            if request.layout.is_none() {
+                return Err(invalid_request("Selected artifact contains no storageLayout. Foundry: enable extra_output storageLayout and rebuild explicitly. Hardhat: import the storageLayout object from artifacts/build-info output.contracts[sourceName][contractName]; plain Hardhat ABI artifacts generally omit it. Configs/builds are never executed automatically."));
+            }
+        }
+        crate::interface::storage_layout::plan_storage_layout(request)
+    }
+
+    pub async fn match_runtime_bytecode(&self, request: MatchRuntimeRequest) -> Result<RuntimeMatches, StructuredError> {
+        let code = crate::interface::contract_resolver::bytes(&request.code)?;
+        if request.candidates.len() > 64 {
+            return Err(invalid_request("Compare at most 64 explicitly selected local artifact candidates"));
+        }
+        let mut result = RuntimeMatches {
+            matches: vec![], ambiguous: false,
+            warnings: vec!["Local runtime similarity is not proof of ABI ownership; no ABI is recovered from chain or fetched remotely. Original call destination is unchanged.".into()],
+        };
+        let deadline = Instant::now() + WORK_BUDGET;
+        let mut seen = std::collections::HashSet::new();
+        let mut snapshot = None;
+        for selection in request.candidates {
+            if Instant::now() >= deadline { return Err(invalid_request("Runtime candidate comparison exceeded the 5 second work budget; narrow candidates")); }
+            if snapshot.as_ref().is_some_and(|id| id != &selection.scan_id) { return Err(stale()); }
+            snapshot = Some(selection.scan_id.clone());
+            if !seen.insert(selection.relative_path.clone()) { continue; }
+            let artifact = self.read_directory_artifact(selection).await?;
+            if let Some((confidence, masked_bytes)) = crate::interface::contract_resolver::match_artifact(&code, &artifact)? {
+                result.matches.push(RuntimeMatch { source: artifact.source, confidence, masked_bytes });
+            }
+        }
+        if let Some(snapshot) = snapshot {
+            if self.inner.abi_directory.lock().await.current.as_ref().is_none_or(|scan| scan.scan_id != snapshot) { return Err(stale()); }
+        }
+        result.ambiguous = result.matches.len() > 1;
+        Ok(result)
     }
 }

@@ -20,6 +20,8 @@ mod transaction_debug;
 mod transaction_rescue;
 mod transaction_trace;
 mod writes;
+mod debug_simulation;
+mod power_tools;
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -129,6 +131,8 @@ struct Inner {
     console_recent: Mutex<Vec<OperationId>>,
     signature_runtime: Mutex<HashMap<OperationId, signatures::SignatureRuntime>>,
     signature_gate: Mutex<()>,
+    power_tools: Arc<crate::adapters::power_tools::PowerToolsState>,
+    power_tools_gate: Mutex<()>,
     abi_files: Option<Arc<dyn crate::ports::abi_files::AbiFilesPort>>,
     abi_file_slots: Arc<Semaphore>,
     abi_directory: Mutex<abi_directory::DirectoryState>,
@@ -315,6 +319,8 @@ impl Engine {
                 console_recent: Mutex::new(Vec::new()),
                 signature_runtime: Mutex::new(HashMap::new()),
                 signature_gate: Mutex::new(()),
+                power_tools: Arc::new(crate::adapters::power_tools::PowerToolsState::default()),
+                power_tools_gate: Mutex::new(()),
                 abi_files: services.abi_files,
                 abi_file_slots: Arc::new(Semaphore::new(2)),
                 abi_directory: Mutex::new(abi_directory::DirectoryState::default()),
@@ -864,3 +870,4 @@ fn scenario_label(scenario: &Scenario) -> &'static str {
 mod solana;
 
 mod address_book;
+mod contract_target;

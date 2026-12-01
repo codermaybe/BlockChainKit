@@ -6,8 +6,8 @@ import { AddressName } from "./AddressInput.jsx";
 import { DataList, Hint, Mono, StateTag, TechDetails } from "../kit/workspace.jsx";
 
 const TEXT = {
-  zh: { candidatesHint: "目录 selector 候选（不代表已部署版本，需选择绑定后重新查询）", bindCandidate: "绑定此 ABI 到代码地址", moreCandidates: "候选超过 16 项，仅显示前 16 项；请缩小 ABI 目录。", failed: "仅看失败路径", noFailures: "调用树没有失败路径。", frames: "帧", raw: "原始调用树", code: "代码地址", context: "执行上下文地址", binding: "ABI 绑定地址", source: "ABI 来源", unbound: "未绑定 ABI", params: "参数", trace: "调用树", rpc: "送入 RPC 控制台", reason: "失败原因", empty: "节点未返回可用调用树，请查看原始证据。" },
-  en: { candidatesHint: "Directory selector candidates (not deployed-version proof; bind and rerun)", bindCandidate: "Bind this ABI to the code address", moreCandidates: "Only the first 16 candidates are shown; narrow the ABI directory.", failed: "Failed paths only", noFailures: "The tree has no failed paths.", frames: "frames", raw: "Raw call tree", code: "Code address", context: "Execution context", binding: "ABI binding address", source: "ABI source", unbound: "No ABI binding", params: "Parameters", trace: "Call tree", rpc: "Open in RPC console", reason: "Failure", empty: "The node returned no usable call tree. Inspect the raw evidence." },
+  zh: { candidatesHint: "目录 selector 候选", bindCandidate: "绑定此 ABI 到代码地址", moreCandidates: "候选超过 16 项，仅显示前 16 项；请缩小 ABI 目录。", failed: "仅看失败路径", noFailures: "调用树没有失败路径。", frames: "帧", raw: "原始调用树", code: "代码地址", context: "执行上下文地址", binding: "ABI 绑定地址", source: "ABI 来源", unbound: "未绑定 ABI", params: "参数", trace: "调用树", rpc: "送入 RPC 控制台", reason: "失败原因", empty: "节点未返回可用调用树，请查看原始证据。" },
+  en: { candidatesHint: "Directory selector candidates", bindCandidate: "Bind this ABI to the code address", moreCandidates: "Only the first 16 candidates are shown; narrow the ABI directory.", failed: "Failed paths only", noFailures: "The tree has no failed paths.", frames: "frames", raw: "Raw call tree", code: "Code address", context: "Execution context", binding: "ABI binding address", source: "ABI source", unbound: "No ABI binding", params: "Parameters", trace: "Call tree", rpc: "Open in RPC console", reason: "Failure", empty: "The node returned no usable call tree. Inspect the raw evidence." },
 };
 function Decoded({ label, item, text }) {
   return <TechDetails summary={`${label}${item?.decoded?.signature ? ` · ${item.decoded.signature}` : ""}`}>
@@ -38,7 +38,7 @@ function Frame({ frame, text, failedOnly, chainId, onBindCandidate, depth = 0 })
         frame.abi_source && { key: "source", label: text.source, wide: true, children: <Mono>{`${frame.abi_source.root}/${frame.abi_source.relative_path}`}</Mono> },
       ]} />
       {!!frame.candidates?.length && <div className="flex flex-col gap-2 rounded-md border border-border p-3">
-        <Hint>{text.candidatesHint} ({frame.candidate_count})</Hint>
+        <span className="text-xs text-muted-foreground">{text.candidatesHint} ({frame.candidate_count})</span>
         {frame.candidates.map((candidate, index) => <div key={`${candidate.source.relative_path}:${candidate.signature}:${index}`} className="flex min-w-0 flex-col gap-1">
           <Mono>{candidate.signature}</Mono><span className="break-all text-xs text-muted-foreground">{candidate.source.root}/{candidate.source.relative_path}</span>
           {onBindCandidate && frame.code_address && <Button size="small" onClick={() => onBindCandidate(frame.code_address, candidate)}>{text.bindCandidate}</Button>}

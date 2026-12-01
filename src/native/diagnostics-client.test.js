@@ -3,7 +3,7 @@ import { expect,it,vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { startEvmDiagnostics,formatNativeUnits } from "./client.js";
 import fixture from "../../fixtures/ipc/diagnostic-start.json";
-vi.mock("@tauri-apps/api/core",()=>({invoke:vi.fn(async(command)=>command==="handshake"?{protocol:15,core:"blockchainkit-native-core"}: {})}));
+vi.mock("@tauri-apps/api/core",()=>({invoke:vi.fn(async(command)=>command==="handshake"?{protocol:16,core:"blockchainkit-native-core"}: {})}));
 vi.mock("@tauri-apps/api/event",()=>({listen:vi.fn()}));
 it("uses the shared frozen one-network fixture and delegates account grouping to Native",async()=>{
  await startEvmDiagnostics({endpoint:fixture.endpoint,expectedNetwork:fixture.expected_network,requestId:fixture.request_id});

@@ -5,6 +5,8 @@ import { readAbiFile, readDirectoryAbi, readDirectoryDeployment, scanAbiDirector
 import { describeEvmAbi, getOperation, prepareEvmWrite, startAccountInspection, startRpcInspection, waitForOperation } from "../../native/client.js";
 import { prepareContractSimulation, encodeContractCalldata, decodeContractOutput, decodeContractRevert } from "../../native/contractWorkbench.js";
 import { startTransactionDebug, startCallDebug } from "../../native/transactionDebug.js";
+import { listContractTargets, saveContractTarget } from "../../native/contractTargets.js";
+import { chooseAbiDirectory, chooseAbiFile } from "../../native/fileDialog.js";
 import { useContractDebug } from "./useContractDebug.js";
 import { ToolNavigationContext } from "../../state/ToolNavigationContext.jsx";
 
@@ -16,7 +18,9 @@ vi.mock("../../native/client.js", () => ({
   describeEvmAbi: vi.fn(), prepareEvmWrite: vi.fn(), startAccountInspection: vi.fn(), startRpcInspection: vi.fn(), waitForOperation: vi.fn(), getOperation: vi.fn(),
 }));
 vi.mock("../../native/contractWorkbench.js", () => ({ prepareContractSimulation: vi.fn(), encodeContractCalldata: vi.fn(), decodeContractOutput: vi.fn(), decodeContractRevert: vi.fn() }));
-vi.mock("../../native/abiDirectory.js", () => ({ readAbiFile: vi.fn(), readDirectoryAbi: vi.fn(), readDirectoryDeployment: vi.fn(), scanAbiDirectory: vi.fn() }));
+vi.mock("../../native/abiDirectory.js", () => ({ readAbiFile: vi.fn(), readDirectoryAbi: vi.fn(), readDirectoryDeployment: vi.fn(), scanAbiDirectory: vi.fn(), startAbiWatch: vi.fn(async () => ({ watch_id: "test-watch" })), stopAbiWatch: vi.fn(async () => {}), listenAbiDirectoryChanges: async () => () => {} }));
+vi.mock("../../native/contractTargets.js", () => ({ listContractTargets: vi.fn(), saveContractTarget: vi.fn(), deleteContractTarget: vi.fn() }));
+vi.mock("../../native/fileDialog.js", () => ({ chooseAbiDirectory: vi.fn(), chooseAbiFile: vi.fn() }));
 vi.mock("../../native/transactionDebug.js", () => ({ startTransactionDebug: vi.fn(), startCallDebug: vi.fn() }));
 vi.mock("./ChainRpcSelector.jsx", () => ({ default: () => null }));
 vi.mock("./SessionIdentityControl.jsx", () => ({ default: () => null }));
@@ -80,8 +84,9 @@ async function mount(active = true) {
 async function rerender(view, active = true) {
   await act(async () => view.rerender(<ContractInteractPanel presets={PRESETS} active={active} />));
 }
-async function alternatives() { await act(async () => fireEvent.click(screen.getByText("Preset, paste, or single file"))); }
+async function alternatives() { await select("ABI source", "manual"); }
 async function scan() {
+  await select("ABI source", "directory");
   await type("ABI directory", DIRECTORY.root); await click("Scan");
   await screen.findByLabelText("Contract ABI");
 }
@@ -100,6 +105,7 @@ async function prepareCurrent() {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  listContractTargets.mockResolvedValue([]);
   scanAbiDirectory.mockResolvedValue(DIRECTORY);
   readDirectoryAbi.mockImplementation(async ({ relativePath }) => document(entries.find((entry) => entry.relative_path === relativePath)));
   readAbiFile.mockResolvedValue(document());
@@ -258,7 +264,7 @@ it("rejects a late file reply when its directory draft changes", async () => {
 
 it("rejects a hidden directory scan and does not rescan automatically when shown", async () => {
   const pending = deferred(); scanAbiDirectory.mockReturnValueOnce(pending.promise);
-  const view = await mount(); await type("ABI directory", DIRECTORY.root); await click("Scan");
+  const view = await mount(); await select("ABI source", "directory"); await type("ABI directory", DIRECTORY.root); await click("Scan");
   await rerender(view, false); await act(async () => pending.resolve(DIRECTORY));
   await rerender(view);
   expect(screen.queryByLabelText("Contract ABI")).toBeNull();
@@ -267,7 +273,7 @@ it("rejects a hidden directory scan and does not rescan automatically when shown
 });
 
 it("imports a single file explicitly and clears it before a failed replacement", async () => {
-  await mount(); await alternatives(); await select("Other ABI source", "file");
+  await mount(); await alternatives(); await select("ABI source", "file");
   await type("ABI / artifact file path", "/work/Standalone.json"); await click("Import ABI");
   await waitFor(() => expect(screen.getByLabelText("Function")).not.toBeDisabled());
   await prepareCurrent();
@@ -281,7 +287,7 @@ it("imports a single file explicitly and clears it before a failed replacement",
 
 it("rejects pending import and ABI-description replies across hiding", async () => {
   const pending = deferred(); readAbiFile.mockReturnValueOnce(pending.promise);
-  const view = await mount(); await alternatives(); await select("Other ABI source", "file");
+  const view = await mount(); await alternatives(); await select("ABI source", "file");
   await type("ABI / artifact file path", "/work/Standalone.json"); await click("Import ABI");
   await rerender(view, false); await act(async () => pending.resolve(document()));
   expect(describeEvmAbi).not.toHaveBeenCalled();
@@ -315,22 +321,22 @@ async function debugReady() {
   await adopt(); await type("Contract Address", ADDRESS); await select("Contract mode", "debug"); await type("Transaction hash", HASH);
 }
 
-it("requires an explicit focused address and a directory selection for transaction debugging", async () => {
+it("analyzes pasted ABI without a directory and still requires a focused address", async () => {
+  startTransactionDebug.mockResolvedValue({ id: 30, state: "running" }); waitForOperation.mockResolvedValue(debugOperation());
   await mount(); await alternatives(); await type("ABI", ABI_V1);
   await select("Contract mode", "debug"); await type("Transaction hash", HASH); await type("Contract Address", ADDRESS);
-  expect(screen.getByRole("button", { name: "Analyze transaction" })).toBeDisabled();
-  expect(screen.getByText("Select an ABI from the directory to analyze this transaction.")).toBeInTheDocument();
-  await scan(); await select("Contract ABI", entries[0].relative_path);
+  await click("Analyze transaction");
+  expect(startTransactionDebug).toHaveBeenCalledWith(expect.objectContaining({ abi: ABI_V1, abiSelection: undefined, focusAddress: ADDRESS }));
+  expect(scanAbiDirectory).not.toHaveBeenCalled();
   await type("Contract Address", "");
   expect(screen.getByRole("button", { name: "Analyze transaction" })).toBeDisabled();
-  expect(startTransactionDebug).not.toHaveBeenCalled();
 });
 
 it("analyzes the selected directory ABI and requests revert data only as a separate explicit operation", async () => {
   startTransactionDebug.mockResolvedValueOnce({ id: 30, state: "running" }).mockResolvedValueOnce({ id: 31, state: "running" });
   waitForOperation.mockResolvedValueOnce(debugOperation()).mockResolvedValueOnce(debugOperation(31, { error: { status: "decoded", source: "transaction_trace", decode: { status: "decoded", raw: "0xdeadbeef", decoded: { signature: "Denied()", selector: "0xdeadbeef", parameters: [] } } } }));
   await mount(); await debugReady(); await click("Analyze transaction");
-  expect(startTransactionDebug).toHaveBeenCalledExactlyOnceWith({ endpoint: "http://localhost:8545", expectedNetwork: "1", hash: HASH, focusAddress: ADDRESS, abiSelection: { scanId: DIRECTORY.scan_id, relativePath: entries[0].relative_path, expectedFileDigest: entries[0].file_digest }, trace: false, bindings: [] });
+  expect(startTransactionDebug).toHaveBeenCalledExactlyOnceWith({ endpoint: "http://localhost:8545", expectedNetwork: "1", hash: HASH, focusAddress: ADDRESS, abiSelection: { scanId: DIRECTORY.scan_id, relativePath: entries[0].relative_path, expectedFileDigest: entries[0].file_digest }, abi: ABI_V1, trace: false, bindings: [] });
   expect(screen.getByLabelText("Contract Address")).toHaveValue(ADDRESS);
   await select("Decoded data", "error");
   expect(screen.getByText("Transaction failed; revert data has not been obtained.")).toBeInTheDocument();
@@ -465,7 +471,7 @@ it("rejects an ABI read started before the handoff until the user explicitly sel
   expect(screen.getByLabelText("Contract ABI")).toHaveValue("");
   expect(screen.getByRole("button", { name: "Analyze transaction" })).toBeDisabled();
   await select("Contract ABI", entries[0].relative_path);
-  expect(screen.getByRole("button", { name: "Analyze transaction" })).not.toBeDisabled();
+  await waitFor(() => expect(screen.getByRole("button", { name: "Analyze transaction" })).not.toBeDisabled());
   expect(startTransactionDebug).not.toHaveBeenCalled();
 });
 
@@ -476,6 +482,7 @@ it("keeps state overrides in simulation only and sends unsupported-node errors w
   prepareContractSimulation.mockResolvedValueOnce({ method: "eth_call", params: rpcParams, data: "0x33333333", output_signature: "write(uint256)" });
   waitForOperation.mockRejectedValueOnce(Object.assign(new Error("overrides unsupported"), { operation: { id: 30, state: "failed", error: { message: "overrides unsupported" } } }));
   await mount(); await adopt(); await type("Contract Address", ADDRESS); await select("Function", "write(uint256)"); await type("value", "123");
+  await select("Override input mode", "json");
   await type("Override JSON array", JSON.stringify(overrides)); await click("Dry-run (eth_call)");
   await screen.findByText("overrides unsupported");
   expect(prepareContractSimulation).toHaveBeenCalledWith(expect.objectContaining({ stateOverrides: overrides }));
@@ -540,4 +547,53 @@ it("accepts a command-palette hash without starting a read or inheriting a recip
   expect(screen.queryByRole("alert")).toBeNull();
   expect(startTransactionDebug).not.toHaveBeenCalled();
   expect(screen.getByRole("button", { name: "Analyze transaction" })).toBeDisabled();
+});
+
+
+it("chooses native directory and file sources without typing paths", async () => {
+  chooseAbiDirectory.mockResolvedValue(DIRECTORY.root); chooseAbiFile.mockResolvedValue("/work/Token.json");
+  await mount(); await select("ABI source", "directory"); await click("Choose folder");
+  expect(scanAbiDirectory).toHaveBeenCalledExactlyOnceWith({ root: DIRECTORY.root });
+  expect(screen.getByLabelText("ABI directory")).toHaveValue(DIRECTORY.root);
+  await alternatives(); await select("ABI source", "file"); await click("Choose file");
+  expect(readAbiFile).toHaveBeenCalledExactlyOnceWith("/work/Token.json");
+  expect(screen.getByLabelText("ABI / artifact file path")).toHaveValue("/work/Token.json");
+});
+
+it("traces a preset ABI without selecting a directory", async () => {
+  startCallDebug.mockResolvedValue({ id: 40, state: "running" });
+  waitForOperation.mockResolvedValue({ id: 40, state: "succeeded", result: { kind: "call_debug", call_debug: { params: [{ data: "0x33333333" }], call_trace: { source: "debug_traceCall", root: null, error: { message: "Trace evidence" } } } } });
+  await mount(); await alternatives(); await select("Contract Type", "known");
+  await waitFor(() => expect(screen.getByLabelText("Function")).not.toBeDisabled());
+  await type("Contract Address", ADDRESS); await select("Function", "write(uint256)"); await type("value", "123");
+  await click("Call tree (debug_traceCall)");
+  expect(startCallDebug).toHaveBeenCalledWith(expect.objectContaining({ abi: ABI_V1, abiSelection: undefined, address: ADDRESS }));
+  expect(scanAbiDirectory).not.toHaveBeenCalled(); expect(prepareEvmWrite).not.toHaveBeenCalled();
+});
+
+it("restores saved contract address and ABI and saves the current draft", async () => {
+  listContractTargets.mockResolvedValue([{ id: "bookmark-1", address: ADDRESS, name: "Token", abi: document() }]);
+  saveContractTarget.mockResolvedValue({ id: "bookmark-1" });
+  await mount(); await select("Saved contracts", "bookmark-1");
+  expect(screen.getByLabelText("Contract Address")).toHaveValue(ADDRESS);
+  await waitFor(() => expect(screen.getByLabelText("Function")).not.toBeDisabled());
+  expect(readDirectoryAbi).not.toHaveBeenCalled();
+  await click("Save"); await type("Saved contract name", "Treasury token"); await click("Save contract");
+  expect(saveContractTarget).toHaveBeenCalledExactlyOnceWith({ chainId: 1, endpoint: "http://localhost:8545", address: ADDRESS, name: "Treasury token", abi: ABI_V1 });
+});
+
+it("does not scan a directory chosen after hiding the panel", async () => {
+  const picker = deferred(); chooseAbiDirectory.mockReturnValueOnce(picker.promise);
+  const view = await mount(); await select("ABI source", "directory"); await click("Choose folder");
+  await rerender(view, false); await act(async () => picker.resolve(DIRECTORY.root));
+  expect(scanAbiDirectory).not.toHaveBeenCalled();
+});
+
+it("keeps a saved contract refresh when the initial list returns late", async () => {
+  const initial = deferred(); listContractTargets.mockReturnValueOnce(initial.promise).mockResolvedValue([{ id: "new", address: ADDRESS, name: "Saved now", abi: document() }]);
+  saveContractTarget.mockResolvedValue({ id: "new" });
+  await mount(); await type("ABI", ABI_V1); await type("Contract Address", ADDRESS);
+  await click("Save"); await type("Saved contract name", "Saved now"); await click("Save contract");
+  await act(async () => initial.resolve([]));
+  expect(screen.getByRole("option", { name: `Saved now · ${ADDRESS}` })).toBeInTheDocument();
 });

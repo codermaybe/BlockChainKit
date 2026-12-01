@@ -74,10 +74,33 @@ pub(crate) fn source_transaction(
         .ok_or_else(|| invalid_request("source transaction is not visible to this node"))?;
     let ty = uint64(&tx["type"])?;
     if ty > 2 || facts.to.is_none() {
-        return Err(StructuredError::new(
-            ErrorCode::Unsupported,
-            "replacement supports only non-creation type 0, 1 and 2 transactions; blob, authorization and unknown envelopes are not converted",
-        ));
+        let (reason, message) = match ty {
+            0..=2 => (
+                "contract_creation",
+                "contract creation transactions are not yet supported for speed-up or cancellation",
+            ),
+            3 => (
+                "blob",
+                "blob transactions (type 3) are not yet supported for speed-up or cancellation",
+            ),
+            4 => (
+                "authorization",
+                "authorization transactions (type 4) are not yet supported for speed-up or cancellation",
+            ),
+            _ => (
+                "unknown_envelope",
+                "this transaction type is not yet supported for speed-up or cancellation",
+            ),
+        };
+        return Err(
+            StructuredError::new(ErrorCode::Unsupported, message).with_detail(json!({
+                "kind": "unsupported_rescue_transaction",
+                "reason": reason,
+                "transaction_type": ty.to_string(),
+                "hash": hash,
+                "to": facts.to,
+            })),
+        );
     }
     if uint64(&tx["chainId"])? != chain_id {
         return Err(StructuredError::new(
