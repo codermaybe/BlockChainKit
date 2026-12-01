@@ -2,7 +2,7 @@
   "name": "blockchainkit",
   "productName": "BlockchainKit",
   "description": "A desktop EVM and Solana interaction toolkit.",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
   "repository": {
     "type": "git",
@@ -34,7 +34,8 @@
     "lint": "eslint src --ext .js,.jsx",
     "check:staged": "node scripts/check-staged.js",
     "lint:fix": "eslint src --ext .js,.jsx --fix",
-    "verify:ci": "npm ci --ignore-scripts && npm run lint && npm test && npm run build:vite",
+    "verify:prepare": "npm run release:check && npm run test:release && npm run lint",
+    "verify:ci": "npm ci --ignore-scripts && npm run verify:prepare && npm test -- --maxWorkers=2 && npm run build:vite",
     "prepare": "husky",
     "release:check": "node scripts/release-version.mjs",
     "test:release": "node --test scripts/release-version.test.mjs scripts/release-assets.test.mjs"

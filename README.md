@@ -157,15 +157,13 @@ Vite 开发端口固定为 `9754`，与 `src-tauri/tauri.conf.json` 保持一致
 
 ## Verification / 验证
 
-Run the same checks used by CI / 运行与 CI 顺序一致的检查：
+Every push and release verification uses the same non-build preparation command; it checks application version consistency, release-tool tests and frontend lint without changing files, installing dependencies or compiling. / 每次 push 与发布校验共用同一个非编译准备命令：检查应用版本一致性、发布工具测试和前端 lint，不修改文件、不安装依赖、不编译。
 
 ```bash
-npm run verify:ci
+npm run verify:prepare
 ```
 
-`verify:ci` runs `npm ci --ignore-scripts`, lint, tests, and the Vite build. It is useful before pushing because it catches lockfile mismatches and static check failures.
-
-`verify:ci` 会执行 `npm ci --ignore-scripts`、lint、test 和 Vite build。推送前运行可以提前发现 lockfile 失配与静态检查问题。
+For the full frontend gate, `npm run verify:ci` installs the locked dependencies, runs the shared preparation, frontend tests and Vite build. Rust tests and native checks are additional CI gates, not part of the local pre-push hook. / 完整前端门禁可运行 `npm run verify:ci`：安装锁定依赖、执行共享准备、前端测试和 Vite 构建。Rust 测试及 native 检查是额外的 CI 门禁，不放入本地 pre-push。
 
 Individual commands / 单独命令：
 
@@ -191,17 +189,19 @@ GitHub Actions workflows / GitHub Actions 工作流：
 
 Release builds run a parallel matrix: Windows x64 NSIS, Linux x64 deb + AppImage, macOS Intel dmg, and macOS ARM64 dmg. Only after all checks and all four builds succeed is `SHA256SUMS` generated for the release assets. Dependency caches and a single frontend build reused across platforms (bound to the release commit) avoid repeated work; Cargo keeps its default parallelism without a hard-coded core count. These are build design choices, not measured speedup claims. / 发版矩阵并行构建 Windows x64 NSIS、Linux x64 deb + AppImage、macOS Intel dmg 和 macOS ARM64 dmg。所有检查和四个构建全部通过后，才为发布附件生成 `SHA256SUMS`。CI 缓存依赖，前端只构建一次并绑定发版 commit 跨平台复用；Cargo 使用默认并行策略，不硬设核数。这些是构建设计，并非实测提速结论。
 
-Optionally configure GitHub App secrets `RELEASE_APP_ID` and `RELEASE_APP_PRIVATE_KEY` to let release PR events start CI automatically. Without them, the default `GITHUB_TOKEN` path requires a maintainer to manually approve/run the PR workflows; do not merge before required checks pass. Signing credentials must also be configured in the repository before signed distribution. / 可选配置 GitHub App secrets `RELEASE_APP_ID` 和 `RELEASE_APP_PRIVATE_KEY`，让发版 PR 自动运行 CI；未配置时默认使用 `GITHUB_TOKEN`，需维护者人工 Approve/运行 PR workflows，必需检查通过前不可合并。签名分发所需凭据也须在仓库中配置。
+Optionally configure GitHub App secrets `RELEASE_APP_ID` and `RELEASE_APP_PRIVATE_KEY` to let release PR events start CI automatically. Without them, enable Actions PR creation first, then manually dispatch **BlockchainKit CI**, choosing the release PR's head branch in **Use workflow from** after lockfile preparation finishes. Bot PR events created with `GITHUB_TOKEN` do not start CI; approving a run does not create a missing run. Check the verified SHA matches the latest PR head and do not merge before required checks pass. / 可选配置 GitHub App secrets `RELEASE_APP_ID` 和 `RELEASE_APP_PRIVATE_KEY`，让发版 PR 自动运行 CI；未配置时先开启 Actions 创建 PR，再在锁文件准备完成后手动运行 **BlockchainKit CI**，在 **Use workflow from** 选择发版 PR 的源分支。`GITHUB_TOKEN` 创建的机器人 PR 事件不会自动触发 CI，Approve 不能补出未创建的运行。核对验证的 SHA 等于最新 PR head，必需检查通过前不可合并。
 
 The GitHub App needs repository Contents, Pull requests and Issues read/write permissions. Enable Actions PR creation and require CI before merging. macOS uses the optional `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_PASSWORD`, `APPLE_TEAM_ID` secrets for Developer ID signing/notarization; absent credentials, builds use ad-hoc signing only. Windows currently builds unsigned installers. / GitHub App 需本仓库 Contents、Pull requests、Issues 读写权限；开启 Actions 创建 PR 并要求 CI 通过后才能合并。macOS 可配置上述 Apple secrets 完成 Developer ID 签名和公证；缺少凭据时仅做 ad-hoc 签名。Windows 当前生成未签名安装包。
 
 Local Cargo already compiles independent crates in parallel; this repository does not force a larger `jobs` value or change release optimization/codegen flags. On memory-constrained machines, try `CARGO_BUILD_JOBS=4 npm run tauri:build -- --no-bundle` to limit concurrent compiler memory use. A lower job count can avoid swapping but is not guaranteed faster; preserve the existing linker and never run two builds against the same target directory to accelerate one build. / 本机 Cargo 已默认并行编译独立 crate；仓库不硬设更大的 `jobs`，不改 release 优化/codegen 参数。内存紧张时可用上述命令限制并发，减少换页风险，但不保证更快；保留现有链接器，不要同时启动两个共用 target 的构建来加速一次编译。
 
-The project uses Husky for a read-only `pre-push` hook: after `npm install`, `git push` runs `npm run release:check` and `npm run test:release`. It does not reinstall dependencies or rebuild the app. Full frontend and Rust checks run in GitHub Actions and must pass before release; passing the local hook alone does not establish release readiness. / 项目使用 Husky 的只读 `pre-push` hook：执行过 `npm install` 后，`git push` 会先运行 `npm run release:check` 和 `npm run test:release`，不重装依赖、不重新构建应用。完整前端与 Rust 检查由 GitHub Actions 执行，发版前必须通过；本地钩子通过不代表具备发布条件。
+The project uses Husky for a read-only `pre-push` hook: after `npm install`, `git push` runs `npm run verify:prepare`. Full frontend and Rust checks run in GitHub Actions and must pass before release; passing the local hook alone does not establish release readiness. / 项目使用 Husky 的只读 `pre-push` hook：执行过 `npm install` 后，`git push` 会先运行 `npm run verify:prepare`。完整前端与 Rust 检查由 GitHub Actions 执行，发版前必须通过；本地钩子通过不代表具备发布条件。
 
 ## Versioning and Releases / 版本与发版
 
 `package.json` is the canonical application version; Tauri reads it via `"version": "../package.json"` in `src-tauri/tauri.conf.json`. Release Please uses the Node strategy to update root `package.json` and `package-lock.json`, and synchronizes `src-tauri/Cargo.toml` (`package.version`) plus the corresponding Cargo lockfile in the release PR. `crates/engine` retains its independent internal version. / 应用版本唯一来源是 `package.json`；Tauri 通过 `src-tauri/tauri.conf.json` 中的 `"version": "../package.json"` 引用它。Release Please 使用 Node 策略，在发版 PR 内更新根目录 `package.json`、`package-lock.json`，并同步 `src-tauri/Cargo.toml` 的 `package.version` 及对应 Cargo 锁文件。`crates/engine` 保留独立内部版本。
+
+The public release baseline in `.release-please-manifest.json` records the last published version; application metadata may name the next unreleased version. Updating metadata does not publish a release or move an existing tag. Future bumps belong to Release Please PRs; checks compare metadata dynamically and never encode the expected current version. / `.release-please-manifest.json` 记录上次已发布版本；应用元数据可以表示下一未发布版本。更新元数据不等于发布，也不移动已有 tag。后续版本提升统一交给 Release Please PR，校验动态比较元数据，不硬编码当前版本。
 
 Release procedure / 发版步骤：
 

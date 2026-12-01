@@ -503,8 +503,16 @@ async fn schema_thirteen_and_fourteen_reopen_without_changing_legacy_rows_or_ope
         write(files.path(), "Token.json", ABI);
         drop(SqliteStore::open(data.path()).unwrap());
         let snapshot = r#"{"id":"legacy","abi":"[]","source":{"project_id":"legacy","project_root":"/previous/location"}}"#;
+        let current_version: String;
         {
             let conn = rusqlite::Connection::open(data.path().join("records.db")).unwrap();
+            current_version = conn
+                .query_row(
+                    "SELECT value FROM meta WHERE key='schema_version'",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap();
             conn.execute(
                 "UPDATE meta SET value=?1 WHERE key='schema_version'",
                 [version],
@@ -542,7 +550,7 @@ async fn schema_thirteen_and_fourteen_reopen_without_changing_legacy_rows_or_ope
                 |row| row.get(0),
             )
             .unwrap();
-        assert_eq!(saved_version, "20");
+        assert_eq!(saved_version, current_version);
         for query in [
             "SELECT index_json FROM abi_project WHERE id='legacy'",
             "SELECT snapshot_json FROM contract_target WHERE id='legacy'",

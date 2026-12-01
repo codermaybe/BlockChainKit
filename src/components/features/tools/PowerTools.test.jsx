@@ -9,7 +9,7 @@ vi.mock("../../kit/workspace.jsx", () => ({
 }));
 vi.mock("antd", () => {
   const Input = ({ "aria-label": label, value, onChange, readOnly, type }) => <input aria-label={label} value={value} onChange={onChange} readOnly={readOnly} type={type} />;
-  Input.Password = props => <Input {...props} type="password" />;
+  Input.Password = function Password(props) { return <Input {...props} type="password" />; };
   return { Input, InputNumber: ({ value, onChange, "aria-label": label }) => <input aria-label={label} type="number" value={value} onChange={event => onChange(Number(event.target.value))} />,
     Select: ({ value, options, onChange, "aria-label": label }) => <select aria-label={label} value={value} onChange={event => onChange(event.target.value)}>{options.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}</select>,
     Button: ({ children, disabled, onClick }) => <button disabled={disabled} onClick={onClick}>{children}</button>, Alert: ({ title }) => <p role="alert">{title}</p> };
@@ -59,4 +59,31 @@ it("reuses the request id after a lost start reply without spawning a second sea
   const requestId = startVanity.mock.calls[0][0].request_id;
   await act(async () => fireEvent.click(screen.getByText("Start bounded search")));
   expect(startVanity.mock.calls[1][0].request_id).toBe(requestId);
+});
+
+it("keeps a vanity job alive across renders and ignores its reply after hiding", async () => {
+  let finish;
+  startVanity.mockResolvedValue({ job_id: "active-job" });
+  pollVanity.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+  const view = render(<PowerTools />); select("vanity");
+  await act(async () => fireEvent.click(screen.getByText("Start bounded search")));
+  view.rerender(<PowerTools />);
+  expect(cancelVanity).not.toHaveBeenCalled();
+  expect(pollVanity).toHaveBeenCalledTimes(1);
+  view.rerender(<PowerTools active={false} />);
+  expect(cancelVanity).toHaveBeenCalledWith("active-job");
+  await act(async () => finish({ status: "found", address: "stale-address", private_key: "stale-key" }));
+  expect(screen.queryByText("stale-address")).toBeNull();
+  expect(screen.queryByLabelText("Found private key")).toBeNull();
+});
+
+it("cancels a vanity job whose start reply arrives after unmount", async () => {
+  let finish;
+  startVanity.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+  const view = render(<PowerTools />); select("vanity");
+  await act(async () => fireEvent.click(screen.getByText("Start bounded search")));
+  view.unmount();
+  await act(async () => finish({ job_id: "unmounted-job" }));
+  expect(cancelVanity).toHaveBeenCalledWith("unmounted-job");
+  expect(pollVanity).not.toHaveBeenCalled();
 });

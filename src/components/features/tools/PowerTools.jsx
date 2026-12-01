@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, Button, Input, InputNumber, Select } from "antd";
 import { computePowerTool, inspectSignatureComponents, deriveEphemeralAccounts, startVanity, pollVanity, cancelVanity } from "../../../native/powerTools.js";
 import { useSensitiveInput } from "../../../hooks/useSensitiveInput.js";
@@ -20,17 +20,21 @@ export default function PowerTools({ active: requestedActive = true }) {
   const [workers, setWorkers] = useState(1); const [attempts, setAttempts] = useState("1000000"); const [seconds, setSeconds] = useState(30);
   const [result, setResult] = useState(null); const [error, setError] = useState(""); const [busy, setBusy] = useState(false);
   const secret = useSensitiveInput("", active); const passphrase = useSensitiveInput("", active);
+  const { clear: clearSecret } = secret; const { clear: clearPassphrase } = passphrase;
   const generation = useRef(0); const job = useRef(null); const timer = useRef(null);
   const vanityClaim = useRef(null);
-  const reset = () => {
+  const cancelPending = useCallback(() => {
     generation.current++; clearTimeout(timer.current);
     if (job.current) { void cancelVanity(job.current).catch(() => {}); job.current = null; }
+  }, []);
+  const reset = useCallback(() => {
+    cancelPending();
     setResult(null); setError(""); setBusy(false);
-  };
+  }, [cancelPending]);
   useEffect(() => {
-    if (!active) { reset(); secret.clear(); passphrase.clear(); }
-    return () => { generation.current++; clearTimeout(timer.current); if (job.current) { void cancelVanity(job.current).catch(() => {}); job.current = null; } };
-  }, [active]);
+    if (!active) { reset(); clearSecret(); clearPassphrase(); }
+    return cancelPending;
+  }, [active, reset, cancelPending, clearSecret, clearPassphrase]);
   const edit = setter => value => { vanityClaim.current = null; reset(); setter(value); };
   const field = (label, value, setter, placeholder) => <Field label={label}><Input aria-label={label} value={value} placeholder={placeholder} className="font-mono" onChange={event => edit(setter)(event.target.value)} /></Field>;
   const run = async () => {

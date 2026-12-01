@@ -92,7 +92,7 @@ export default function ContractSourceControl({ active: requestedActive, disable
       } catch (cause) { if (!closed) setWatchError(cause.message); }
     }, cause => { if (!closed) setWatchError(cause.message); });
     return () => { closed = true; unlisten?.(); if (watchId) void stopAbiWatch(watchId).catch(() => {}); };
-  }, [active, directory?.scan_id, inputSource, locale]);
+  }, [active, directory?.scan_id, directory?.root, inputSource, locale]);
 
   useEffect(() => {
     if (resetToken == null) return;
