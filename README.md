@@ -197,7 +197,7 @@ The GitHub App needs repository Contents, Pull requests and Issues read/write pe
 
 Local Cargo already compiles independent crates in parallel; this repository does not force a larger `jobs` value or change release optimization/codegen flags. On memory-constrained machines, try `CARGO_BUILD_JOBS=4 npm run tauri:build -- --no-bundle` to limit concurrent compiler memory use. A lower job count can avoid swapping but is not guaranteed faster; preserve the existing linker and never run two builds against the same target directory to accelerate one build. / 本机 Cargo 已默认并行编译独立 crate；仓库不硬设更大的 `jobs`，不改 release 优化/codegen 参数。内存紧张时可用上述命令限制并发，减少换页风险，但不保证更快；保留现有链接器，不要同时启动两个共用 target 的构建来加速一次编译。
 
-The project uses Husky for a `pre-push` hook: after `npm install`, `git push` runs `npm run verify:ci` first. / 项目使用 Husky 的 `pre-push` hook：执行过 `npm install` 后，`git push` 会先运行 `npm run verify:ci`。
+The project uses Husky for a read-only `pre-push` hook: after `npm install`, `git push` runs `npm run release:check` and `npm run test:release`. It does not reinstall dependencies or rebuild the app. Full frontend and Rust checks run in GitHub Actions and must pass before release; passing the local hook alone does not establish release readiness. / 项目使用 Husky 的只读 `pre-push` hook：执行过 `npm install` 后，`git push` 会先运行 `npm run release:check` 和 `npm run test:release`，不重装依赖、不重新构建应用。完整前端与 Rust 检查由 GitHub Actions 执行，发版前必须通过；本地钩子通过不代表具备发布条件。
 
 ## Versioning and Releases / 版本与发版
 

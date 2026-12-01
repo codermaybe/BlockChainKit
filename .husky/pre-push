@@ -1,2 +1,2 @@
 #!/usr/bin/env sh
-npm run verify:ci
+npm run release:check && npm run test:release
