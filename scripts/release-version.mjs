@@ -151,7 +151,7 @@ export function checkRelease({ root = defaultRoot, tag } = {}) {
   return inspectRelease(root, tag, false).version;
 }
 
-/** Caller must restrict this operation to the Release Please version PR branch. */
+/** Synchronize the local application lock entry before committing a version bump. */
 export function prepareLock({ root = defaultRoot, tag } = {}) {
   const { version, lockPath, lockText } = inspectRelease(root, tag, true);
   const updated = updateLockVersion(lockText, version);

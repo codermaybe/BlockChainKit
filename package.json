@@ -38,7 +38,7 @@
     "verify:ci": "npm ci --ignore-scripts && npm run verify:prepare && npm test -- --maxWorkers=2 && npm run build:vite",
     "prepare": "husky",
     "release:check": "node scripts/release-version.mjs",
-    "test:release": "node --test scripts/release-version.test.mjs scripts/release-assets.test.mjs"
+    "test:release": "node --test scripts/release-version.test.mjs scripts/release-assets.test.mjs scripts/release-publish.test.mjs"
   },
   "engines": {
     "node": ">=26.14.0 <27",
