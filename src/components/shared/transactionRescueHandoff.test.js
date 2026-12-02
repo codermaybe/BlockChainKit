@@ -6,7 +6,7 @@ const payload = { kind: "transaction-rescue", hash: `0x${"ab".repeat(32)}`, endp
 it("keeps the source connection, hash and action without carrying signing authority", () => {
   expect(transactionRescueHandoff({ ...payload, identityRef: "unused", confirmed: true })).toEqual({
     hash: payload.hash, address: undefined, action: "cancel",
-    connection: { chainKey: "bsc-mainnet", chainId: "56", rpc: "https://rpc.example/{credential}", symbol: "BNB", name: "BSC" },
+    connection: { chainKey: "bsc-mainnet", chainId: "56", rpc: "https://rpc.example/{credential}", symbol: "BNB", name: "BNB Smart Chain Mainnet" },
   });
 });
 

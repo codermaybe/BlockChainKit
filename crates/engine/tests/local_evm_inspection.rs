@@ -1,6 +1,6 @@
 //! Offline fixtures use official Ethereum vectors and ephemeral local signatures.
 use alloy_consensus::SignableTransaction;
-use alloy_network::{TransactionBuilder, eip2718::Encodable2718};
+use alloy_network::{NetworkTransactionBuilder, TransactionBuilder, eip2718::Encodable2718};
 use alloy_primitives::{Address, B256, Bytes, Signature, U256};
 use alloy_rpc_types_eth::{Authorization, SignedAuthorization, TransactionRequest};
 use alloy_signer::Signer;

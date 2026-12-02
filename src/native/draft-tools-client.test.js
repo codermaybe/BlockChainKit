@@ -3,7 +3,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import fixture from "../../fixtures/ipc/evm-draft-tools.json";
 import { describeEvmAbi, convertEvmUnits } from "./client.js";
-vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(), isTauri: () => true }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
 beforeEach(() => invoke.mockImplementation(async (command) => command === "handshake" ? { protocol: 16, core: "blockchainkit-native-core" } : command === "describe_evm_abi" ? fixture.description : fixture.units));
 it("uses the shared Native ABI fixture without JavaScript parsing or SDK objects", async () => {

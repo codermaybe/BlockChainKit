@@ -4,7 +4,8 @@ use crate::domain::write::{
 };
 use crate::ports::transactions::SignedTransaction;
 use alloy_network::{
-    Ethereum, EthereumWallet, NetworkWallet, TransactionBuilder, TransactionBuilder7702,
+    Ethereum, EthereumWallet, NetworkTransactionBuilder, NetworkWallet, TransactionBuilder,
+    TransactionBuilder7702,
     eip2718::Encodable2718,
 };
 use alloy_primitives::{Address, Bytes, U256};

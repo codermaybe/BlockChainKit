@@ -4,7 +4,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import AppShell from "./AppShell.jsx";
 
 vi.mock("../../lib/i18n.jsx", () => ({ useI18n: () => ({ t: (key) => key }) }));
-vi.mock("../../state/AppSettingsContext.jsx", () => ({ useAppSettings: () => ({ preferredEvmChainKey: "ethereum" }) }));
+vi.mock("../../state/AppSettingsContext.jsx", () => ({ useAppSettings: () => ({ preferredEvmChainKey: "eth-mainnet" }) }));
 vi.mock("./DashboardPanel.jsx", () => ({ default: () => <p>Dashboard content</p> }));
 vi.mock("./Sidebar.jsx", () => ({ default: ({ onSelect }) => <nav>{["dashboard", "units", "abi-codec"].map(id => <button key={id} onClick={() => onSelect(id)}>{id}</button>)}</nav> }));
 vi.mock("./Topbar.jsx", () => ({ default: ({ onSettings, onLogs, onAddressBook }) => <><button onClick={onSettings}>Settings</button><button onClick={onLogs}>Tasks</button><button onClick={onAddressBook}>Address book</button></> }));

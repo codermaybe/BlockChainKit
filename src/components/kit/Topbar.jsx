@@ -1,11 +1,12 @@
 import React, { useState } from "react";
-import { Popover, Select } from "antd";
+import { Popover } from "antd";
 import { EVM_CHAIN_OPTIONS, SOLANA_CLUSTER_OPTIONS } from "../../config/chainRegistry.js";
 import { useAppSettings } from "../../state/AppSettingsContext.jsx";
 import { BookUser, ChevronRight, Menu, Network, ScrollText, Search, Settings2 } from "lucide-react";
 import { LanguageToggle } from "./LanguageToggle.jsx";
 import { ThemeToggle } from "./ThemeToggle.jsx";
 import { useI18n } from "../../lib/i18n.jsx";
+import ChainSelect from "../shared/ChainSelect.jsx";
 
 const iconButton =
   "flex size-8 items-center justify-center rounded-md border border-border bg-card text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground";
@@ -32,8 +33,8 @@ export default function Topbar({ group, title, networkName, onMenu, onLogs, onSe
       </div>
 
       <Popover trigger="click" placement="bottomRight" open={networkOpen} onOpenChange={setNetworkOpen} content={<div className="flex w-64 flex-col gap-3">
-        <label className="flex flex-col gap-1 text-xs"><span>{t("settings.defaultEvm")}</span><Select aria-label={t("settings.defaultEvm")} value={settings.preferredEvmChainKey} options={EVM_CHAIN_OPTIONS} onSelect={(key) => { settings.setPreferredEvmChainKey(key); setNetworkOpen(false); }} /></label>
-        <label className="flex flex-col gap-1 text-xs"><span>{t("settings.defaultSolana")}</span><Select aria-label={t("settings.defaultSolana")} value={settings.preferredSolanaClusterKey} options={SOLANA_CLUSTER_OPTIONS} onSelect={(key) => { settings.setPreferredSolanaClusterKey(key); setNetworkOpen(false); }} /></label>
+        <label className="flex flex-col gap-1 text-xs"><span>{t("settings.defaultEvm")}</span><ChainSelect aria-label={t("settings.defaultEvm")} value={settings.preferredEvmChainKey} options={EVM_CHAIN_OPTIONS} onSelect={(key) => { settings.setPreferredEvmChainKey(key); setNetworkOpen(false); }} /></label>
+        <label className="flex flex-col gap-1 text-xs"><span>{t("settings.defaultSolana")}</span><ChainSelect aria-label={t("settings.defaultSolana")} value={settings.preferredSolanaClusterKey} options={SOLANA_CLUSTER_OPTIONS} onSelect={(key) => { settings.setPreferredSolanaClusterKey(key); setNetworkOpen(false); }} /></label>
         <button type="button" className="self-start text-xs text-primary hover:underline" onClick={() => { setNetworkOpen(false); onSettings(); }}>{t("top.configureRpc")} →</button>
       </div>}><button
         type="button"
@@ -45,9 +46,9 @@ export default function Topbar({ group, title, networkName, onMenu, onLogs, onSe
       </button></Popover>
 
       <button type="button" aria-label={t("top.search")} title={`${t("top.search")} (Ctrl / ⌘ K)`} onClick={onSearch} className={iconButton}><Search className="size-4" /></button>
-      <button type="button" aria-label={t("top.addressBook")} title={t("top.addressBook")} onClick={onAddressBook} className={iconButton}><BookUser className="size-4" /></button>
-      <LanguageToggle />
       <ThemeToggle />
+      <LanguageToggle />
+      <button type="button" aria-label={t("top.addressBook")} title={t("top.addressBook")} onClick={onAddressBook} className={iconButton}><BookUser className="size-4" /></button>
 
         <button aria-label={t("nav.logs")} title={t("nav.logs")} onClick={onLogs} className={iconButton}>
           <ScrollText className="size-4" />

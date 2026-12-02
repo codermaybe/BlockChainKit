@@ -13,7 +13,7 @@ vi.mock("../../../shared/ChainRpcSelector.jsx", () => ({ default: () => <span>Ch
 vi.mock("../../../shared/ConnectionCredentialControl.jsx", () => ({ default: () => <span>Session credential</span> }));
 vi.mock("antd", () => ({
   Input: ({ value, onChange, placeholder }) => <input placeholder={placeholder} value={value} onChange={onChange} />,
-  Button: ({ children, onClick, loading }) => <button disabled={loading} onClick={onClick}>{children}</button>,
+  Button: ({ children, onClick, loading, disabled }) => <button disabled={loading || disabled} onClick={onClick}>{children}</button>,
   Card: ({ children }) => <div>{children}</div>, Space: ({ children }) => <div>{children}</div>,
   Typography: { Text: ({ children }) => <span>{children}</span> }, Alert: ({ title }) => <div>{title}</div>,
   message: { error: vi.fn(), success: vi.fn() },
@@ -51,4 +51,14 @@ it("restores the same Explorer balance operation after hiding without repeating 
   expect(getOperation).toHaveBeenCalledExactlyOnceWith(9);
   expect(fetchNativeBalance).toHaveBeenCalledTimes(1);
   expect(screen.getByPlaceholderText("0x...")).toHaveValue("public-address");
+});
+
+it("does not offer Etherscan credentials or submit a query for an RPC-only network", () => {
+  chain = { ...chain, chainKey: "eip155-137", chainId: 137 };
+  render(<GetBalanceByEtherscanApi />);
+  expect(screen.getByText(/此网络未配置 Explorer API/)).toBeVisible();
+  expect(screen.queryByText("Session credential")).toBeNull();
+  expect(screen.getByText("开始查询")).toBeDisabled();
+  fireEvent.click(screen.getByText("开始查询"));
+  expect(fetchNativeBalance).not.toHaveBeenCalled();
 });

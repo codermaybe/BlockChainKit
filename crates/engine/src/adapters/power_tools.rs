@@ -123,7 +123,8 @@ pub fn derive_accounts(
             .derive_child(index)
             .map_err(|_| invalid("could not derive account child"))?;
         let key: &coins_bip32::ecdsa::SigningKey = child.as_ref();
-        let address = alloy_signer::utils::secret_key_to_address(key);
+        let public_key = key.verifying_key().to_sec1_point(false);
+        let address = alloy_primitives::Address::from_raw_public_key(&public_key.as_bytes()[1..]);
         accounts.push(EphemeralAccount {
             path,
             address: format!("{address:#x}"),

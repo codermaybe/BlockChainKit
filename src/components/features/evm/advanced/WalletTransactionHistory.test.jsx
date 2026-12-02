@@ -59,3 +59,13 @@ it("rebuilds Explorer rows from the retained operation when the page returns", a
   expect(getOperation).toHaveBeenCalledExactlyOnceWith(9);
   expect(fetchTxList).toHaveBeenCalledTimes(1);
 });
+
+it("does not imply public RPC candidates provide an Explorer history API", () => {
+  chain = { ...chain, chainKey: "eip155-137", chainId: 137 };
+  render(<WalletTransactionHistory />);
+  expect(screen.getByText(/公共 RPC 不等同于交易历史 API/)).toBeVisible();
+  expect(screen.queryByText("Credential")).toBeNull();
+  expect(screen.getByText("查询")).toBeDisabled();
+  fireEvent.click(screen.getByText("查询"));
+  expect(fetchTxList).not.toHaveBeenCalled();
+});

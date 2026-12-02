@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Alert, Button, Input } from "antd";
 import { bindConnectionCredential, forgetConnectionCredential, getConnectionStatus } from "../../native/client.js";
+import { isNativeRuntimeAvailable, nativeRuntimeRequiredMessage } from "../../native/runtime.js";
 import { useSensitiveInput } from "../../hooks/useSensitiveInput.js";
 import { useI18n } from "../../lib/i18n.jsx";
 import { useToolActive } from "../../state/ToolLifecycleContext.jsx";
@@ -14,8 +15,18 @@ const TEXT = {
 // Only this isolated input holds a draft secret. Parent views receive no key or reference.
 export default function ConnectionCredentialControl({ family, endpoint, active = true }) {
   const visible = useToolActive(active);
+  const { locale } = useI18n();
+  const text = TEXT[locale] || TEXT.en;
+  if (!visible) return null;
+  if (!isNativeRuntimeAvailable()) return <div className="flex flex-col gap-2">
+    <Alert type="info" title={nativeRuntimeRequiredMessage(locale)} showIcon />
+    <div className="flex gap-2">
+      <Input.Password aria-label={text.label} placeholder={text.placeholder} value="" visibilityToggle={false} disabled />
+      <Button disabled>{text.bind}</Button>
+    </div>
+  </div>;
   // A cached tool retains ordinary drafts, but never a hidden credential input.
-  return visible ? <CredentialSession key={`${family}:${endpoint}`} family={family} endpoint={endpoint} /> : null;
+  return <CredentialSession key={`${family}:${endpoint}`} family={family} endpoint={endpoint} />;
 }
 
 function CredentialSession({ family, endpoint }) {

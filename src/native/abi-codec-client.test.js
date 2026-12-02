@@ -4,7 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import fixture from "../../fixtures/ipc/evm-codec.json";
 import { decodeEvmAbi, describeEvmCodecSignature, encodeEvmAbi } from "./client.js";
 
-vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(), isTauri: () => true }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
 beforeEach(() => { vi.resetModules(); invoke.mockImplementation(async (command) => command === "handshake" ? { protocol: 16, core: "blockchainkit-native-core", capabilities: ["evm-abi-codec"] } : fixture.schema); });
 

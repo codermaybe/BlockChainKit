@@ -1,68 +1,39 @@
-export const EVM_CHAIN_REGISTRY = [
-  {
-    key: "eth-mainnet",
-    name: "Ethereum",
-    chainId: 1,
-    symbol: "ETH",
-    defaultRpc: "https://eth.llamarpc.com",
-    explorerTx: "https://etherscan.io/tx/",
-    explorerApiBase: "https://api.etherscan.io/v2/api",
-  },
-  {
-    key: "eth-sepolia",
-    name: "Sepolia",
-    chainId: 11155111,
-    symbol: "ETH",
-    defaultRpc: "https://ethereum-sepolia-rpc.publicnode.com",
-    explorerTx: "https://sepolia.etherscan.io/tx/",
-    explorerApiBase: "https://api.etherscan.io/v2/api",
-  },
-  {
-    key: "eth-goerli",
-    name: "Goerli",
-    chainId: 5,
-    symbol: "ETH",
-    defaultRpc: "https://ethereum-goerli-rpc.publicnode.com",
-    explorerTx: "https://goerli.etherscan.io/tx/",
-    explorerApiBase: null,
-  },
-  {
-    key: "bsc-mainnet",
-    name: "BSC",
-    chainId: 56,
-    symbol: "BNB",
-    defaultRpc: "https://bsc-dataseed.binance.org",
-    explorerTx: "https://bscscan.com/tx/",
-    explorerApiBase: "https://api.etherscan.io/v2/api",
-  },
-  {
-    key: "base-mainnet",
-    name: "Base",
-    chainId: 8453,
-    symbol: "ETH",
-    defaultRpc: "https://base-rpc.publicnode.com",
-    explorerTx: "https://basescan.org/tx/",
-    explorerApiBase: "https://api.etherscan.io/v2/api",
-  },
-  {
-    key: "arbitrum-mainnet",
-    name: "Arbitrum",
-    chainId: 42161,
-    symbol: "ETH",
-    defaultRpc: "https://arbitrum-one-rpc.publicnode.com",
-    explorerTx: "https://arbiscan.io/tx/",
-    explorerApiBase: "https://api.etherscan.io/v2/api",
-  },
-  {
-    key: "optimism-mainnet",
-    name: "Optimism",
-    chainId: 10,
-    symbol: "ETH",
-    defaultRpc: "https://optimism-rpc.publicnode.com",
-    explorerTx: "https://optimistic.etherscan.io/tx/",
-    explorerApiBase: "https://api.etherscan.io/v2/api",
-  },
-];
+import catalog from "./chainlist.snapshot.json";
+
+// Stable keys preserve existing saved preferences; new networks use their EIP-155 ID.
+const LEGACY_KEYS = new Map([
+  [1, "eth-mainnet"], [11155111, "eth-sepolia"], [56, "bsc-mainnet"],
+  [8453, "base-mainnet"], [42161, "arbitrum-mainnet"], [10, "optimism-mainnet"],
+]);
+const EXPLORER_API_CHAINS = new Set([1, 11155111, 56, 8453, 42161, 10]);
+
+export const EVM_CHAIN_REGISTRY = catalog.chains.map(chain => ({
+  ...chain,
+  key: LEGACY_KEYS.get(chain.chainId) || `eip155-${chain.chainId}`,
+  defaultRpc: chain.rpcCandidates[0].url,
+  // A block explorer URL does not imply a compatible or credential-free history API.
+  explorerApiBase: EXPLORER_API_CHAINS.has(chain.chainId) ? "https://api.etherscan.io/v2/api" : null,
+})).sort((a, b) => a.chainId - b.chainId);
+const evmByKey = new Map(EVM_CHAIN_REGISTRY.map(chain => [chain.key, chain]));
+
+export function getPublicRpcCandidates(chainKey) {
+  return evmByKey.get(chainKey)?.rpcCandidates || [];
+}
+
+export function getPublicRpcCatalogInfo() {
+  return {
+    sourceUrl: catalog.sourceUrl,
+    fetchedAt: catalog.fetchedAt,
+    licenseUrl: catalog.licenseUrl,
+    licensePath: "/licenses/chainlist-GPL-3.0.txt",
+    excludedDecimals: catalog.excludedDecimals,
+  };
+}
+
+export function normalizeEvmChainKey(chainKey) {
+  if (chainKey === "eth-goerli" || !evmByKey.has(chainKey)) return "eth-sepolia";
+  return chainKey;
+}
 
 export const SOLANA_CLUSTER_REGISTRY = [
   {
@@ -98,7 +69,7 @@ export const SOLANA_CLUSTER_REGISTRY = [
 ];
 
 export const EVM_CHAIN_OPTIONS = EVM_CHAIN_REGISTRY.map((chain) => ({
-  label: `${chain.name} (chainId: ${chain.chainId})`,
+  label: `${chain.name} (chainId: ${chain.chainId})${chain.testnet ? " · Testnet / 测试网" : ""}`,
   value: chain.key,
 }));
 
@@ -108,7 +79,10 @@ export const SOLANA_CLUSTER_OPTIONS = SOLANA_CLUSTER_REGISTRY.map((cluster) => (
 }));
 
 export function getEvmChainByKey(chainKey) {
-  return EVM_CHAIN_REGISTRY.find((chain) => chain.key === chainKey) || EVM_CHAIN_REGISTRY[0];
+  if (chainKey === "eth-goerli" || chainKey == null || chainKey === "") return evmByKey.get("eth-sepolia");
+  const chain = evmByKey.get(chainKey);
+  if (!chain) throw new Error(`Unknown EVM network: ${chainKey}`);
+  return chain;
 }
 
 export function getEvmChainOptions() {

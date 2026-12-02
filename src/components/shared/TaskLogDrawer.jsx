@@ -10,6 +10,7 @@ export default function TaskLogDrawer({ open, onClose, selectionRequest }) {
     <Drawer
       title={t("logs.title")}
       placement="right"
+      closable={{ placement: "end" }}
       size={820}
       open={open}
       onClose={onClose}

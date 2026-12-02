@@ -108,6 +108,7 @@ export default function WalletTransactionHistory({ active: requestedActive = tru
   const { locale } = useI18n();
   const text = TEXT[locale] || TEXT.zh;
   const chain = useChainRpc();
+  const explorerApi = getEvmChainByKey(chain.chainKey).explorerApiBase;
   const view = useRef(null);
   const pending = useRef(false);
   const queryLimit = useRef(10);
@@ -180,7 +181,7 @@ export default function WalletTransactionHistory({ active: requestedActive = tru
 
   const fetchTransactions = async () => {
     const signal = view.current.signal;
-    if (!active || pending.current || signal.aborted) return;
+    if (!active || !explorerApi || pending.current || signal.aborted) return;
     if (!validateInputs()) return;
     pending.current = true; queryLimit.current = resolveLimit(); setIsLoading(true);
     setTransactions([]); setErrorMessage(""); setOperation(null);
@@ -245,7 +246,7 @@ export default function WalletTransactionHistory({ active: requestedActive = tru
         </div>
         <div className="border-t border-border px-5 py-4">
           <Field label={text.credentialLabel}>
-            <ConnectionCredentialControl key="explorer" family="explorer" endpoint={getEvmChainByKey(chain.chainKey).explorerApiBase || "https://api.etherscan.io/v2/api"} />
+            {explorerApi ? <ConnectionCredentialControl key="explorer" family="explorer" endpoint={explorerApi} /> : <Alert type="info" title={locale === "zh" ? "此网络未配置 Explorer API；公共 RPC 不等同于交易历史 API。" : "No Explorer API is configured for this network; a public RPC is not a transaction history API."} showIcon />}
           </Field>
         </div>
         <div className="flex flex-col gap-2 border-t border-border bg-muted/40 px-5 py-4">
@@ -255,7 +256,7 @@ export default function WalletTransactionHistory({ active: requestedActive = tru
             onChange={(e) => setAddress(e.target.value)}
             enterButton={text.searchButton}
             onSearch={fetchTransactions}
-            disabled={isLoading}
+            disabled={isLoading || !explorerApi}
             loading={isLoading}
             className="[&_input]:font-mono"
           />

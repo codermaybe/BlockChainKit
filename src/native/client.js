@@ -3,11 +3,17 @@
 // commands directly.
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { isNativeRuntimeAvailable, nativeRuntimeRequiredMessage } from "./runtime.js";
 
 const SETTLED_VIEW_STATES = new Set(["succeeded", "failed", "cancelled", "interrupted", "submitted", "indeterminate"]);
 let protocolReady;
 
 export async function assertNativeProtocol() {
+  if (!isNativeRuntimeAvailable()) {
+    const error = new Error(nativeRuntimeRequiredMessage());
+    error.code = "native_runtime_unavailable";
+    throw error;
+  }
   if (!protocolReady) {
     protocolReady = invoke("handshake").then((reply) => {
       if (reply.protocol !== 16 || reply.core !== "blockchainkit-native-core") {

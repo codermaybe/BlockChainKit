@@ -4,7 +4,7 @@ use crate::domain::{
     power_tools::{VanityProgress, VanityRequest},
 };
 use alloy_signer_local::PrivateKeySigner;
-use rand::{RngCore, rngs::OsRng};
+use rand::{TryRng, rngs::SysRng};
 use std::{
     collections::HashMap,
     sync::{
@@ -170,7 +170,7 @@ impl PowerToolsState {
                         match thread::Builder::new()
                             .name("vanity-cpu".into())
                             .spawn_scoped(scope, move || {
-                                let mut rng = OsRng;
+                                let mut rng = SysRng;
                                 let mut secret = Zeroizing::new([0u8; 32]);
                                 while !job.stop.load(Ordering::Relaxed)
                                     && job.started.elapsed() < deadline

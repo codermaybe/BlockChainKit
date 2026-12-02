@@ -4,7 +4,7 @@ import { transactionDebugHandoff } from "./transactionDebugHandoff.js";
 const payload = { kind: "transaction-debug", hash: `0x${"ab".repeat(32)}`, address: `0x${"12".repeat(20)}`, endpoint: "https://rpc.example/__bk_session_credential__", expectedNetwork: "0x38" };
 
 it("preserves the recorded network and restores its public credential template", () => {
-  expect(transactionDebugHandoff(payload)).toEqual({ hash: payload.hash, address: payload.address, connection: { chainKey: "bsc-mainnet", chainId: "56", rpc: "https://rpc.example/{credential}", symbol: "BNB", name: "BSC" } });
+  expect(transactionDebugHandoff(payload)).toEqual({ hash: payload.hash, address: payload.address, connection: { chainKey: "bsc-mainnet", chainId: "56", rpc: "https://rpc.example/{credential}", symbol: "BNB", name: "BNB Smart Chain Mainnet" } });
 });
 
 it("keeps unknown chain IDs exact without assigning a known chain or changing the endpoint", () => {

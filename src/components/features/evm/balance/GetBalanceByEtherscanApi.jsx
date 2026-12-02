@@ -50,6 +50,7 @@ export default function GetBalanceByEtherscanApi({ active: requestedActive = tru
   const { locale } = useI18n();
   const text = TEXT[locale] ?? TEXT.zh;
   const chain = useChainRpc();
+  const explorerApi = getEvmChainByKey(chain.chainKey).explorerApiBase;
   const view = useRef(null);
   const pending = useRef(false);
   const [errorMessage, setErrorMessage] = useState("");
@@ -78,7 +79,7 @@ export default function GetBalanceByEtherscanApi({ active: requestedActive = tru
 
   const getResult = async () => {
     const signal = view.current.signal;
-    if (!active || pending.current || signal.aborted) return;
+    if (!active || !explorerApi || pending.current || signal.aborted) return;
     pending.current = true; setLoading(true);
     setResult(null); setErrorMessage(""); setOperation(null);
 
@@ -106,14 +107,14 @@ export default function GetBalanceByEtherscanApi({ active: requestedActive = tru
     <ToolLayout
       form={<FormPanel footer={<>
         {errorMessage && <Alert type="error" title={errorMessage} showIcon />}
-        <Button type="primary" block onClick={getResult} loading={loading}>{text.startQuery}</Button>
+        <Button type="primary" block onClick={getResult} loading={loading} disabled={!explorerApi}>{text.startQuery}</Button>
       </>}>
         <FormSection title={text.network}>
           {/* Explorer reads never touch the RPC endpoint, so it is hidden here. */}
           <ChainRpcSelector {...chain} disabled={loading} showRpc={false} />
         </FormSection>
         <FormSection title={text.globalApiKey}>
-          <ConnectionCredentialControl key="explorer" family="explorer" endpoint={getEvmChainByKey(chain.chainKey).explorerApiBase || "https://api.etherscan.io/v2/api"} />
+          {explorerApi ? <ConnectionCredentialControl key="explorer" family="explorer" endpoint={explorerApi} /> : <Alert type="info" title={locale === "zh" ? "此网络未配置 Explorer API；请使用 RPC 余额查询。" : "No Explorer API is configured for this network; use the RPC balance tool."} showIcon />}
         </FormSection>
         <FormSection title={text.walletAddress}>
           <Field>

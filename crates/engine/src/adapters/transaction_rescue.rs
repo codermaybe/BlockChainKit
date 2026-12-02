@@ -7,7 +7,7 @@ use crate::domain::{
     write::{NoncePolicy, TransactionFees, TransactionPlan},
 };
 use alloy_consensus::SignableTransaction;
-use alloy_network::TransactionBuilder;
+use alloy_network::NetworkTransactionBuilder;
 use alloy_primitives::{Signature, U256};
 use serde_json::{Value, json};
 

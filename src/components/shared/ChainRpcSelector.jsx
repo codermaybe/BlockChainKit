@@ -1,15 +1,16 @@
 import React, { useState } from "react";
-import { Select } from "antd";
 import { useI18n } from "../../lib/i18n.jsx";
 import { Field } from "../kit/workspace.jsx";
 
 import PublicRpcEditor from "./PublicRpcEditor.jsx";
 import ConnectionCredentialControl from "./ConnectionCredentialControl.jsx";
+import ChainSelect from "./ChainSelect.jsx";
 
 // Chain select plus a read-only RPC line; the endpoint editor only opens on demand.
 // Explorer-only tools pass showRpc={false} because they never use the RPC endpoint.
 export default function ChainRpcSelector({
   chainKey,
+  chainId,
   rpc,
   chainOptions = [],
   onChangeChain,
@@ -19,13 +20,13 @@ export default function ChainRpcSelector({
   family = "evm_rpc",
   showRpc = true,
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [editing, setEditing] = useState(false);
 
   return (
     <div className="flex flex-col gap-2">
       <Field label={chainLabel || t("chainRpc.chain")}>
-        <Select
+        <ChainSelect
           style={{ width: "100%" }}
           options={chainOptions}
           value={chainKey}
@@ -33,6 +34,7 @@ export default function ChainRpcSelector({
           disabled={disabled}
           aria-label={chainLabel || t("chainRpc.chain")}
         />
+        {family === "evm_rpc" && <p className="m-0 mt-1 text-xs text-muted-foreground">{locale === "zh" ? "当前目录支持18位原生币EVM网络；不保证节点在线。" : "This catalog supports EVM networks with 18-decimal native currencies; nodes are not guaranteed online."}</p>}
       </Field>
       {showRpc ? (
         <>
@@ -52,6 +54,8 @@ export default function ChainRpcSelector({
             <PublicRpcEditor
               key={`${chainKey}:${rpc}`}
               family={family}
+              chainKey={chainKey}
+              chainId={chainId}
               value={rpc}
               onSave={(value) => { setEditing(false); onChangeRpc(value); }}
               placeholder={t("chainRpc.placeholder")}

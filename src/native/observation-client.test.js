@@ -3,7 +3,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { getEvmObservation, resumeEvmObservation, startEvmObservation } from "./client.js";
 import fixture from "../../fixtures/ipc/observation-start.json";
-vi.mock("@tauri-apps/api/core", () => ({ invoke:vi.fn() }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(), isTauri: () => true }));
 vi.mock("@tauri-apps/api/event", () => ({ listen:vi.fn() }));
 beforeEach(() => { vi.resetAllMocks(); invoke.mockImplementation(async (command) => command === "handshake" ? {protocol: 16,core:"blockchainkit-native-core"} : {}); });
 it("matches the Rust observation fixture without rounding its block cursor", async () => {

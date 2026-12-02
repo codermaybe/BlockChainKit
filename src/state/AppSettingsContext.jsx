@@ -3,6 +3,7 @@ import { nonSecretSettings, hasEmbeddedRpcCredential } from "../config/settingsP
 import {
   getEvmChainByKey,
   getSolanaClusterByKey,
+  normalizeEvmChainKey,
   resolveEvmChainRpc,
   resolveSolanaRpc,
 } from "../config/chainRegistry";
@@ -50,9 +51,9 @@ function normalizeRpcOverrides(rpcOverrides) {
 
 function normalizeSettings(raw) {
   const parsed = raw && typeof raw === "object" ? raw : {};
-  const preferredEvmChainKey = getEvmChainByKey(
+  const preferredEvmChainKey = normalizeEvmChainKey(
     parsed.preferredEvmChainKey || parsed.preferredChainKey
-  ).key;
+  );
   const preferredSolanaClusterKey = getSolanaClusterByKey(
     parsed.preferredSolanaClusterKey
   ).key;

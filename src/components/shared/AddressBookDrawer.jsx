@@ -10,7 +10,7 @@ export default function AddressBookDrawer({ open, onClose }) {
   const [draft, setDraft] = useState({ chain_id: "1", address: "", label: "" });
   const [error, setError] = useState(""); const [busy, setBusy] = useState(false);
   const run = async action => { if (busy) return; setBusy(true); setError(""); try { await action(); await refresh(); } catch (cause) { setError(cause.message); } finally { setBusy(false); } };
-  return <Drawer open={open} onClose={onClose} width={520} title={zh ? "地址标签" : "Address labels"}>
+  return <Drawer open={open} onClose={onClose} width={520} title={zh ? "地址标签" : "Address labels"} closable={{ placement: "end" }}>
     <div className="flex flex-col gap-3">
       <p className="m-0 text-xs text-muted-foreground">{zh ? "按链保存非秘密地址别名，最多 256 条。地址输入框可选择别名，或输入 @名称后离开输入框。" : "Up to 256 non-secret address labels, scoped by chain. Choose a label in address inputs, or type @name and leave the field."}</p>
       <Field label="Chain ID" htmlFor="label-chain"><Input id="label-chain" value={draft.chain_id} maxLength={78} disabled={busy} onChange={e => setDraft({ ...draft, chain_id: e.target.value })} /></Field>

@@ -3,7 +3,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import fixture from "../../fixtures/ipc/solana-batch-start.json";
 import { startSolanaReadBatch, getSolanaReadBatch, watchSolanaReadBatch } from "./client.js";
-vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(), isTauri: () => true }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => vi.fn()) }));
 beforeEach(() => { vi.resetAllMocks(); invoke.mockImplementation(async (command) => command === "handshake" ? { protocol: 16, core: "blockchainkit-native-core" } : { operation: { id: 7 }, rows: [] }); });
 it("matches the reviewed Solana request without EVM chain-id coercion or secret fields", async () => {

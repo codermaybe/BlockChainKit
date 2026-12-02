@@ -1,7 +1,7 @@
 //! Public lifecycle over isolated HTTP RPC and locally generated throwaway signatures.
 mod common;
 use alloy_consensus::{SignableTransaction, TxEnvelope};
-use alloy_network::{TransactionBuilder, eip2718::Decodable2718};
+use alloy_network::{NetworkTransactionBuilder, TransactionBuilder, eip2718::Decodable2718};
 use alloy_primitives::{Address, Bytes, U256};
 use alloy_rpc_types_eth::TransactionRequest;
 use alloy_signer::Signer;

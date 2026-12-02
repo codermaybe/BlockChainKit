@@ -4,11 +4,6 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
-    inputs:
-      tag:
-        description: Existing stable tag to rebuild into its draft release
-        required: true
-        type: string
 
 concurrency:
   group: stable-release
@@ -25,7 +20,7 @@ jobs:
       pull-requests: write
       issues: write
     outputs:
-      tag: ${{ steps.select.outputs.tag }}
+      tag: ${{ steps.release.outputs.tag_name }}
     env:
       RELEASE_APP_ID: ${{ secrets.RELEASE_APP_ID }}
     steps:
@@ -36,14 +31,18 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '26.14.0'
+      - name: Check application metadata before release preparation
+        run: node scripts/release-version.mjs
       - uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
-        if: github.event_name == 'push' && env.RELEASE_APP_ID != ''
+        if: env.RELEASE_APP_ID != ''
         id: app
         with:
           app-id: ${{ secrets.RELEASE_APP_ID }}
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
       - uses: googleapis/release-please-action@5c625bfb5d1ff62eadeeb3772007f7f66fdcf071 # v4
-        if: github.event_name == 'push'
         id: release
         with:
           token: ${{ steps.app.outputs.token || github.token }}
@@ -71,10 +70,6 @@ jobs:
         with:
           ref: ${{ steps.pr.outputs.sha }}
           persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        if: steps.pr.outputs.branch != ''
-        with:
-          node-version: '24.15.0'
       - name: Complete only the local application lock entry
         if: steps.pr.outputs.branch != ''
         run: node scripts/release-version.mjs --prepare-lock
@@ -97,16 +92,18 @@ jobs:
             if (!content.equals(Buffer.from(file.content, 'base64'))) {
               await github.rest.repos.createOrUpdateFileContents({...context.repo, path, branch: process.env.PR_BRANCH, sha: file.sha, message: 'chore: synchronize application release lockfile', content: content.toString('base64')});
             }
-      - id: select
-        name: Select created release or explicit recovery tag
+      - name: Report release preparation outcome
         env:
+          RELEASE_CREATED: ${{ steps.release.outputs.release_created }}
           CREATED_TAG: ${{ steps.release.outputs.tag_name }}
-          RECOVERY_TAG: ${{ inputs.tag }}
+          PR_BRANCH: ${{ steps.pr.outputs.branch }}
         run: |
-          tag="${RECOVERY_TAG:-$CREATED_TAG}"
-          if [ -n "$tag" ]; then
-            [[ "$tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || exit 1
-            echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if [ "$RELEASE_CREATED" = true ]; then
+            echo "Created $CREATED_TAG and its draft release. Verification and packaging run next; publication remains manual." >> "$GITHUB_STEP_SUMMARY"
+          elif [ -n "$PR_BRANCH" ]; then
+            echo "Release PR prepared on $PR_BRANCH. Review and verify its latest commit, then merge it; this workflow creates the tag and draft automatically. Do not create a tag manually." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "No release is ready to create. No tag, installer build or publication was requested." >> "$GITHUB_STEP_SUMMARY"
           fi
 
   verify:
@@ -147,7 +144,7 @@ jobs:
           path: installers
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: '24.15.0'
+          node-version: '26.14.0'
       - name: Assemble all platform installers and checksums
         env:
           SOURCE_SHA: ${{ needs.verify.outputs.sha }}

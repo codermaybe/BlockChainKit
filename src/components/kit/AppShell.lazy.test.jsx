@@ -14,7 +14,7 @@ const stopped = vi.fn();
 const drawerRendered = vi.fn();
 
 vi.mock("../../lib/i18n.jsx", () => ({ useI18n: () => ({ t: key => key }) }));
-vi.mock("../../state/AppSettingsContext.jsx", () => ({ useAppSettings: () => ({ preferredEvmChainKey: "ethereum" }) }));
+vi.mock("../../state/AppSettingsContext.jsx", () => ({ useAppSettings: () => ({ preferredEvmChainKey: "eth-mainnet" }) }));
 vi.mock("./DashboardPanel.jsx", () => ({ default: () => <p>Dashboard content</p> }));
 vi.mock("./Sidebar.jsx", () => ({ default: ({ active, onSelect }) => <nav>
   {["dashboard", "units", "pending-a", "pending-b"].map(id => <button key={id} aria-current={id === active ? "page" : undefined} onClick={() => onSelect(id)}>{id}</button>)}

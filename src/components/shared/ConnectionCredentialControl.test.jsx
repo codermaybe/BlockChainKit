@@ -2,10 +2,12 @@ import React from "react";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { bindConnectionCredential, forgetConnectionCredential, getConnectionStatus } from "../../native/client.js";
+import { isNativeRuntimeAvailable } from "../../native/runtime.js";
 import { ToolActivityProvider } from "../../state/ToolLifecycleContext.jsx";
 import ConnectionCredentialControl from "./ConnectionCredentialControl.jsx";
 vi.mock("../../lib/i18n.jsx", () => ({ useI18n: () => ({ locale: "zh" }) }));
 vi.mock("../../native/client.js", () => ({ bindConnectionCredential: vi.fn(), forgetConnectionCredential: vi.fn(), getConnectionStatus: vi.fn() }));
+vi.mock("../../native/runtime.js", async (importOriginal) => ({ ...await importOriginal(), isNativeRuntimeAvailable: vi.fn() }));
 vi.mock("antd", () => ({
   Alert: ({ title }) => <div role="alert">{title}</div>,
   Button: ({ children, onClick, disabled }) => <button onClick={onClick} disabled={disabled}>{children}</button>,
@@ -15,7 +17,26 @@ vi.mock("antd", () => ({
 }));
 const profile = { family: "explorer", endpoint: "https://api.etherscan.io/v2/api" };
 const status = (revision, has_credential = false) => ({ profile, revision, has_credential, fingerprint: has_credential ? "sha256:public-fingerprint" : null });
-beforeEach(() => { vi.resetAllMocks(); getConnectionStatus.mockResolvedValue(status(0)); });
+beforeEach(() => { vi.resetAllMocks(); isNativeRuntimeAvailable.mockReturnValue(true); getConnectionStatus.mockResolvedValue(status(0)); });
+
+it("explains browser preview limitations without querying credentials on mount, focus, chain changes, or activation", () => {
+  isNativeRuntimeAvailable.mockReturnValue(false);
+  const view = render(<ConnectionCredentialControl {...profile} />);
+  expect(screen.getByRole("alert").textContent).toContain("桌面应用的 Native 运行时");
+  expect(screen.getByLabelText("连接凭据").disabled).toBe(true);
+  expect(screen.getByText("绑定凭据").disabled).toBe(true);
+  fireEvent.click(screen.getByText("绑定凭据"));
+  fireEvent(window, new Event("focus"));
+  view.rerender(<ConnectionCredentialControl family="evm_rpc" endpoint="https://rpc.example/{credential}" />);
+  fireEvent(window, new Event("focus"));
+  view.rerender(<ConnectionCredentialControl {...profile} active={false} />);
+  expect(screen.queryByRole("alert")).toBeNull();
+  view.rerender(<ConnectionCredentialControl {...profile} />);
+  expect(screen.getByRole("alert").textContent).toContain("浏览器预览不支持 Native 功能");
+  expect(getConnectionStatus).not.toHaveBeenCalled();
+  expect(bindConnectionCredential).not.toHaveBeenCalled();
+  expect(forgetConnectionCredential).not.toHaveBeenCalled();
+});
 it("submits once through isolated input, clears the draft immediately, and forgets without exposing a key", async () => {
   let finish;
   bindConnectionCredential.mockImplementation(() => new Promise((resolve) => { finish = resolve; }));

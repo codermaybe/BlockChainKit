@@ -5,7 +5,7 @@ import statusFixture from "../../fixtures/ipc/connection-status.json";
 import { invoke } from "@tauri-apps/api/core";
 import { startExplorerRead, bindConnectionCredential, getConnectionStatus, forgetConnectionCredential } from "./client.js";
 import { fetchNativeBalance, fetchTxList } from "../services/explorer/explorerApiService.js";
-vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(), isTauri: () => true }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
 beforeEach(() => { vi.resetAllMocks(); invoke.mockImplementation(async (command) => command === "handshake" ? { protocol: 16, core: "blockchainkit-native-core" } : { id: 9, state: "succeeded", result: { kind: "explorer", value: '{"kind":"balance","amount":"184467440737095516170000"}' } }); });
 it("carries only public Explorer inputs and preserves exact decimal results", async () => {
@@ -29,6 +29,17 @@ it("keeps profile status and revocation separate from the secret-bearing import 
     ["bind_connection_credential", { request: { profile, credential: "session-draft" } }],
     ["get_connection_status", { profile }], ["forget_connection_credential", { profile }],
   ]);
+});
+it("preserves Native credential error codes and details without treating failures as valid status", async () => {
+  const profile = { family: "evm_rpc", endpoint: "https://rpc.example/{credential}" };
+  const rejection = { code: "credential_required", message: "Bind a credential first", detail: { family: "evm_rpc" } };
+  invoke.mockImplementation(async (command) => {
+    if (command === "handshake") return { protocol: 16, core: "blockchainkit-native-core" };
+    throw rejection;
+  });
+  await expect(getConnectionStatus(profile)).rejects.toMatchObject(rejection);
+  await expect(bindConnectionCredential(profile, "draft-secret")).rejects.toMatchObject(rejection);
+  await expect(forgetConnectionCredential(profile)).rejects.toMatchObject(rejection);
 });
 it("validates the Native Explorer result kind before displaying it", async () => {
   invoke.mockImplementation(async (command) => command === "handshake" ? { protocol: 16, core: "blockchainkit-native-core" } : { id: 9, state: "succeeded", result: { kind: "rpc_read", value: "1" } });
