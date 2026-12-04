@@ -56,9 +56,9 @@ export function FormSection({ title, extra, children, className }) {
   return (
     <div className={cn("flex flex-col gap-3 p-4", className)}>
       {title ? (
-        <div className="flex items-center justify-between gap-2">
-          <h3 className="m-0 text-xs font-semibold tracking-wide text-muted-foreground">{title}</h3>
-          {extra}
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+          <h3 className="m-0 min-w-0 break-words text-xs font-semibold tracking-wide text-muted-foreground">{title}</h3>
+          {extra ? <div className="flex min-w-0 flex-wrap items-center gap-2">{extra}</div> : null}
         </div>
       ) : null}
       {children}
@@ -70,15 +70,15 @@ export function Field({ label, htmlFor, hint, extra, children }) {
   return (
     <div className="flex min-w-0 flex-col gap-1.5">
       {label || extra ? (
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
           {label ? (
             htmlFor ? (
-              <label htmlFor={htmlFor} className="text-[13px] font-medium text-foreground">{label}</label>
+              <label htmlFor={htmlFor} className="min-w-0 break-words text-[13px] font-medium text-foreground">{label}</label>
             ) : (
-              <span className="text-[13px] font-medium text-foreground">{label}</span>
+              <span className="min-w-0 break-words text-[13px] font-medium text-foreground">{label}</span>
             )
           ) : <span />}
-          {extra ? <span className="text-xs text-muted-foreground">{extra}</span> : null}
+          {extra ? <span className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-muted-foreground">{extra}</span> : null}
         </div>
       ) : null}
       {children}
@@ -107,9 +107,9 @@ export function ResultPanel({ title, extra, children, empty, emptyText, classNam
   return (
     <section className={cn("rounded-lg border border-border bg-card text-card-foreground", className)}>
       {title || extra ? (
-        <div className="flex min-h-11 items-center justify-between gap-3 border-b border-border px-4 py-3">
-          <h3 className="m-0 text-sm font-semibold text-foreground">{title}</h3>
-          {extra}
+        <div className="flex min-h-11 min-w-0 flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3">
+          <h3 className="m-0 min-w-0 break-words text-sm font-semibold text-foreground">{title}</h3>
+          {extra ? <div className="flex min-w-0 flex-wrap items-center gap-2">{extra}</div> : null}
         </div>
       ) : null}
       <div className="p-4">{empty ? <EmptyState text={emptyText} /> : children}</div>
@@ -171,7 +171,7 @@ export function DataList({ items, className }) {
 export function StatusBanner({ tone = "info", title, meta, actions, className }) {
   const style = TONES[tone] || TONES.info;
   return (
-    <div className={cn("flex flex-col gap-3 rounded-lg border px-4 py-3 sm:flex-row sm:items-center", style.box, className)}>
+    <div role="status" className={cn("flex flex-col gap-3 rounded-lg border px-4 py-3 sm:flex-row sm:items-center", style.box, className)}>
       <div className="flex min-w-0 flex-1 items-start gap-2.5">
         <span className={cn("mt-1.5 size-2 shrink-0 rounded-full", style.dot)} aria-hidden />
         <div className="min-w-0">
@@ -179,7 +179,7 @@ export function StatusBanner({ tone = "info", title, meta, actions, className })
           {meta ? <div className="mt-0.5 text-xs text-muted-foreground">{meta}</div> : null}
         </div>
       </div>
-      {actions ? <div className="flex shrink-0 flex-wrap gap-2">{actions}</div> : null}
+      {actions ? <div className="flex min-w-0 flex-wrap gap-2">{actions}</div> : null}
     </div>
   );
 }
@@ -212,20 +212,20 @@ export function CopyButton({ value, disabled = false, label }) {
   };
   const Icon = state === "copied" ? Check : state === "error" ? AlertTriangle : Copy;
   return <button type="button" title={state === "idle" && label ? label : labels[state]} aria-label={state === "idle" && label ? label : labels[state]} disabled={disabled || value == null || value === "" || state === "pending"}
-    onClick={copy} className={cn("inline-flex shrink-0 items-center justify-center rounded p-1 align-middle text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-40", state === "error" && "text-destructive")}>
+    onClick={copy} className={cn("relative inline-flex shrink-0 items-center justify-center rounded p-1 align-middle text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-40", state === "error" && "text-destructive")}>
     <Icon className="size-3.5" aria-hidden />{label && <span className="ml-1 text-xs">{label}</span>}<span aria-live="polite" className="sr-only">{state === "copied" || state === "error" ? labels[state] : ""}</span>
   </button>;
 }
 
 export function Mono({ children, className, title, copyable = false }) {
-  return <span className="inline-flex min-w-0 items-center gap-1"><span title={title} className={cn("break-all font-mono tabular-nums text-[12px] text-foreground", className)}>{children}</span>{copyable && <CopyButton value={typeof copyable === "string" ? copyable : title || children} />}</span>;
+  return <span className="inline-flex min-w-0 items-start gap-1"><span title={title} className={cn("break-all font-mono tabular-nums text-[12px] text-foreground", className)}>{children}</span>{copyable && <CopyButton value={typeof copyable === "string" ? copyable : title || children} />}</span>;
 }
 
 // Pass expensive evidence as a function: {() => <pre>{JSON.stringify(data)}</pre>}.
 // Plain JSX expressions are evaluated by the caller even while collapsed.
-export function TechDetails({ summary, children, className }) {
+export function TechDetails({ summary, children, className, active: requestedActive = true }) {
   const [open, setOpen] = useState(false);
-  const active = useToolActive();
+  const active = useToolActive(requestedActive);
   return (
     <details onToggle={event => { if (event.target === event.currentTarget) setOpen(event.currentTarget.open); }} className={cn("form-advanced rounded-md border border-border", className)}>
       <summary className="flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-muted-foreground hover:text-foreground">

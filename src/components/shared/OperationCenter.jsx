@@ -76,11 +76,16 @@ export default function OperationCenter({ active, selectionRequest }) {
     setLoading(true);
     return watchOperationPage({ afterId: cursor, limit: PAGE_SIZE,
       onSnapshot: (next) => {
-        // A direct cancel/receipt response may be newer than an in-flight list.
-        setRecords((previous) => next.map((record) => {
-          const current = previous.find((item) => item.id === record.id);
-          return current && current.last_event_seq > record.last_event_seq ? current : record;
-        }));
+        // Engine journal sequences version each record; keep unchanged pages
+        // stable and do not replace a newer direct cancel/receipt response.
+        setRecords((previous) => {
+          if (previous.length === next.length && next.every((record, index) =>
+            previous[index].id === record.id && previous[index].last_event_seq >= record.last_event_seq)) return previous;
+          return next.map((record) => {
+            const current = previous.find((item) => item.id === record.id);
+            return current && current.last_event_seq >= record.last_event_seq ? current : record;
+          });
+        });
         setError(""); setLoading(false);
       },
       onError: (cause) => { setError(cause.message); setLoading(false); },

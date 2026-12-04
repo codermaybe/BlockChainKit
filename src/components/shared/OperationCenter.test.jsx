@@ -48,6 +48,44 @@ it("restores durable tasks, pages Trace, shows too-late cancellation and rejects
   expect(stop).toHaveBeenCalledTimes(1);
 });
 
+it("keeps expanded evidence current across duplicate, newer and stale snapshots", async () => {
+  const completed = { ...record, state: "succeeded", result: { kind: "balance", value: "saved evidence" } };
+  render(<OperationCenter active />);
+  act(() => snapshot([completed]));
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "查看 #7" })));
+  const summary = screen.getByText("原始结果");
+  const details = summary.closest("details");
+  await act(async () => { details.open = true; fireEvent(details, new Event("toggle")); });
+  expect(details.querySelector("pre")).toHaveTextContent("saved evidence");
+  act(() => snapshot([structuredClone(completed)]));
+  expect(details).toHaveAttribute("open");
+  expect(details.querySelector("pre")).toHaveTextContent("saved evidence");
+
+  const newer = { ...completed, last_event_seq: 11, result: { kind: "balance", value: "new evidence" } };
+  await act(async () => snapshot([newer]));
+  expect(details.querySelector("pre")).toHaveTextContent("new evidence");
+  act(() => snapshot([completed]));
+  expect(details.querySelector("pre")).toHaveTextContent("new evidence");
+});
+
+it("applies task membership and order changes even when journal sequences match", async () => {
+  const first = { ...record, state: "succeeded" };
+  const second = { ...first, id: 8 };
+  const third = { ...first, id: 9 };
+  render(<OperationCenter active />);
+  const taskButtons = () => screen.queryAllByRole("button", { name: /^查看 #/ }).map(button => button.textContent);
+  act(() => snapshot([first, second]));
+  expect(taskButtons()).toEqual(["查看 #7", "查看 #8"]);
+  act(() => snapshot([structuredClone(second), structuredClone(first)]));
+  expect(taskButtons()).toEqual(["查看 #8", "查看 #7"]);
+  act(() => snapshot([third, second]));
+  expect(taskButtons()).toEqual(["查看 #9", "查看 #8"]);
+  act(() => snapshot([second]));
+  expect(taskButtons()).toEqual(["查看 #8"]);
+  act(() => snapshot([]));
+  expect(taskButtons()).toEqual([]);
+});
+
 it("keeps pending writes available for reconciliation after reopening", async () => {
   const view = render(<OperationCenter active />);
   act(() => snapshot([{ ...record, state: "indeterminate", effect_class: "broadcast", plan_snapshot: { transaction: {} } }]));

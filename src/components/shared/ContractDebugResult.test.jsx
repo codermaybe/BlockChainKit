@@ -146,3 +146,56 @@ it("offers every selector collision candidate with provenance and binds only aft
   await act(async () => fireEvent.click(screen.getAllByRole("button", { name: "Bind this ABI to the code address" })[1]));
   expect(bind).toHaveBeenCalledExactlyOnceWith(OTHER_ADDRESS, candidates[1]);
 });
+
+it("pages wide trace branches without hiding failures beyond the current page", async () => {
+  const frame = (path, signature, options = {}) => ({ path, call_type: "CALL", from: ADDRESS, code_address: ADDRESS, context_address: ADDRESS, input: decoded(signature), output: decoded(signature), calls: [], failed_path: false, ...options });
+  const children = Array.from({ length: 24 }, (_, index) => frame(`0.${index}`, `child${index}()`, { failed_path: index === 23 }));
+  const root = frame("0", "root()", { calls: children, failed_path: true });
+  await mount(result({ call_trace: { source: "debug_traceTransaction", frame_count: 25, root, raw: { marker: "complete-wide-tree" } } }));
+  await tab("trace");
+  expect(screen.getByRole("button", { name: /child0\(\)/ })).toBeInTheDocument();
+  await click(/child0\(\)/);
+  expect(screen.getByRole("button", { name: /child0\(\)/ })).toHaveAttribute("aria-expanded", "true");
+  expect(screen.queryByRole("button", { name: /child23\(\)/ })).toBeNull();
+  await click("Next page");
+  expect(screen.queryByRole("button", { name: /child0\(\)/ })).toBeNull();
+  await click("Previous page");
+  expect(screen.getByRole("button", { name: /child0\(\)/ })).toHaveAttribute("aria-expanded", "true");
+  await click("Next page");
+  await click("Next page");
+  expect(screen.getByRole("button", { name: /child23\(\)/ })).toBeInTheDocument();
+  await act(async () => fireEvent.click(screen.getByLabelText("Failed paths only")));
+  expect(screen.getByRole("button", { name: /child23\(\)/ })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /child20\(\)/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Next page" })).toBeNull();
+  const details = screen.getByText("Raw call tree").closest("details");
+  await act(async () => { details.open = true; fireEvent(details, new Event("toggle")); });
+  expect(screen.getByText(/complete-wide-tree/)).toBeInTheDocument();
+});
+
+it("releases hidden trace facts and expanded evidence without losing branch expansion or raw data", async () => {
+  const raw = { toJSON: vi.fn(() => ({ marker: "complete-hidden-tree" })) };
+  const child = { path: "0.0", call_type: "CALL", from: ADDRESS, code_address: OTHER_ADDRESS, context_address: ADDRESS, input: decoded("child()"), output: decoded("output()"), calls: [] };
+  const root = { ...child, path: "0", input: decoded("root()"), calls: [child] };
+  const saved = operation(result({ call_trace: { source: "debug_traceTransaction", frame_count: 2, root, raw } }));
+  const view = render(<ContractDebugResult operation={saved} />);
+  await tab("trace");
+  await click(/CALL.*child\(\)/);
+  const details = screen.getByText("Raw call tree").closest("details");
+  await act(async () => { details.open = true; fireEvent(details, new Event("toggle")); });
+  expect(screen.getByText(/complete-hidden-tree/)).toBeInTheDocument();
+  expect(screen.getAllByText("Execution context")).toHaveLength(2);
+  const serialized = raw.toJSON.mock.calls.length;
+  view.rerender(<ContractDebugResult operation={saved} active={false} />);
+  expect(screen.queryByText(/complete-hidden-tree/)).toBeNull();
+  expect(screen.queryByText("Execution context")).toBeNull();
+  expect(raw.toJSON).toHaveBeenCalledTimes(serialized);
+  view.rerender(<ContractDebugResult operation={saved} />);
+  expect(screen.getByRole("button", { name: /CALL.*child\(\)/ })).toHaveAttribute("aria-expanded", "true");
+  expect(screen.getAllByText("Execution context")).toHaveLength(2);
+  expect(screen.getByText(/complete-hidden-tree/)).toBeInTheDocument();
+  await click(/CALL.*root\(\)/);
+  expect(screen.queryByRole("button", { name: /CALL.*child\(\)/ })).toBeNull();
+  await click(/CALL.*root\(\)/);
+  expect(screen.getByRole("button", { name: /CALL.*child\(\)/ })).toBeInTheDocument();
+});

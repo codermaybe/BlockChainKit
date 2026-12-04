@@ -2,6 +2,7 @@ import React from "react";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { Mono, TechDetails } from "./workspace.jsx";
+import { ToolActivityProvider } from "../../state/ToolLifecycleContext.jsx";
 vi.mock("../../lib/i18n.jsx", () => ({ useI18n: () => ({ locale: "en" }) }));
 it("copies the full identifier behind abbreviated text and reports failure locally for retry", async () => {
   const writeText = vi.fn().mockRejectedValueOnce(new Error("denied")).mockResolvedValueOnce();
@@ -35,4 +36,24 @@ it("defers technical evidence until expanded and releases it when collapsed", ()
   details.open = false;
   fireEvent(details, new Event("toggle"));
   expect(screen.queryByText("large evidence")).toBeNull();
+});
+
+it("releases expanded evidence on inherited or explicit hide and restores it on return", () => {
+  const serialize = vi.fn(() => <pre>retained raw evidence</pre>);
+  const tree = (toolActive, detailsActive) => <ToolActivityProvider active={toolActive}><TechDetails summary="Response evidence" active={detailsActive}>{serialize}</TechDetails></ToolActivityProvider>;
+  const view = render(tree(true, true));
+  const details = screen.getByText("Response evidence").closest("details");
+  details.open = true;
+  fireEvent(details, new Event("toggle"));
+  expect(screen.getByText("retained raw evidence")).toBeInTheDocument();
+  const materialized = serialize.mock.calls.length;
+  view.rerender(tree(false, true));
+  expect(screen.queryByText("retained raw evidence")).toBeNull();
+  expect(serialize).toHaveBeenCalledTimes(materialized);
+  view.rerender(tree(true, false));
+  expect(screen.queryByText("retained raw evidence")).toBeNull();
+  expect(serialize).toHaveBeenCalledTimes(materialized);
+  view.rerender(tree(true, true));
+  expect(details.open).toBe(true);
+  expect(screen.getByText("retained raw evidence")).toBeInTheDocument();
 });

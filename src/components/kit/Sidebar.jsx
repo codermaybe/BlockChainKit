@@ -21,7 +21,7 @@ export default function Sidebar({ active, onSelect, open, onClose }) {
         className={cn(
           "fixed inset-y-0 left-0 z-40 flex w-56 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground",
           "md:static md:translate-x-0",
-          open ? "translate-x-0" : "-translate-x-full"
+          open ? "translate-x-0 visible" : "-translate-x-full invisible md:visible"
         )}
       >
         <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-sidebar-border px-4">

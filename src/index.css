@@ -32,62 +32,10 @@
 
 :root {
   color-scheme: light;
-  --background: oklch(0.985 0.003 220);
-  --foreground: oklch(0.21 0.02 240);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.21 0.02 240);
-  --primary: oklch(0.62 0.13 215);
-  --primary-foreground: oklch(0.99 0.005 220);
-  --secondary: oklch(0.96 0.006 220);
-  --secondary-foreground: oklch(0.27 0.02 240);
-  --muted: oklch(0.965 0.005 220);
-  --muted-foreground: oklch(0.52 0.015 235);
-  --accent: oklch(0.95 0.025 210);
-  --accent-foreground: oklch(0.35 0.06 220);
-  --destructive: oklch(0.58 0.22 25);
-  --success: oklch(0.62 0.14 160);
-  --warning: oklch(0.74 0.15 75);
-  --border: oklch(0.9 0.006 230);
-  --input: oklch(0.92 0.006 230);
-  --ring: oklch(0.62 0.13 215);
-  --sidebar: oklch(0.975 0.004 220);
-  --sidebar-foreground: oklch(0.21 0.02 240);
-  --sidebar-primary: oklch(0.62 0.13 215);
-  --sidebar-primary-foreground: oklch(0.99 0.005 220);
-  --sidebar-accent: oklch(0.95 0.02 210);
-  --sidebar-accent-foreground: oklch(0.3 0.05 220);
-  --sidebar-border: oklch(0.9 0.006 230);
-  --sidebar-ring: oklch(0.62 0.13 215);
 }
 
 .dark {
   color-scheme: dark;
-  --background: oklch(0.16 0.012 240);
-  --foreground: oklch(0.95 0.006 220);
-  --card: oklch(0.205 0.013 240);
-  --card-foreground: oklch(0.95 0.006 220);
-  --primary: oklch(0.8 0.13 200);
-  --primary-foreground: oklch(0.17 0.02 235);
-  --secondary: oklch(0.26 0.015 240);
-  --secondary-foreground: oklch(0.95 0.006 220);
-  --muted: oklch(0.24 0.013 240);
-  --muted-foreground: oklch(0.68 0.013 230);
-  --accent: oklch(0.3 0.04 210);
-  --accent-foreground: oklch(0.85 0.1 200);
-  --destructive: oklch(0.66 0.2 25);
-  --success: oklch(0.72 0.15 160);
-  --warning: oklch(0.78 0.15 80);
-  --border: oklch(1 0 0 / 9%);
-  --input: oklch(1 0 0 / 12%);
-  --ring: oklch(0.8 0.13 200);
-  --sidebar: oklch(0.185 0.012 240);
-  --sidebar-foreground: oklch(0.95 0.006 220);
-  --sidebar-primary: oklch(0.8 0.13 200);
-  --sidebar-primary-foreground: oklch(0.17 0.02 235);
-  --sidebar-accent: oklch(0.28 0.03 210);
-  --sidebar-accent-foreground: oklch(0.85 0.1 200);
-  --sidebar-border: oklch(1 0 0 / 9%);
-  --sidebar-ring: oklch(0.8 0.13 200);
 }
 
 html,
@@ -110,15 +58,34 @@ body {
   color: var(--foreground);
 }
 
-/* Hide the scrollbar chrome, while keeping native scrolling and focus.
-   New bounded scroll areas can opt in with scroll-surface. */
-:is(html, .workbench-nav, pre, textarea, .scroll-surface, .tool-page, .tool-layout-pane, .ant-tabs-tabpane, .ant-table-body, .ant-table-content, .ant-drawer-body) {
-  scrollbar-width: none;
+/* Native scrolling/inertia stays with the browser. Keep its position and
+   overflow affordance discoverable without reserving an extra gutter. */
+:is(html, .workbench-nav, pre, textarea, .scroll-surface, .tool-page, .tool-layout-pane, .tool-tabs-pane, .ant-table-body, .ant-table-content, .ant-drawer-body) {
+  scrollbar-width: thin;
+  scrollbar-color: var(--muted-foreground) transparent;
 }
-:is(html, .workbench-nav, pre, textarea, .scroll-surface, .tool-page, .tool-layout-pane, .ant-tabs-tabpane, .ant-table-body, .ant-table-content, .ant-drawer-body)::-webkit-scrollbar {
-  display: none;
-  width: 0;
-  height: 0;
+@supports not (scrollbar-width: thin) {
+  :is(html, .workbench-nav, pre, textarea, .scroll-surface, .tool-page, .tool-layout-pane, .tool-tabs-pane, .ant-table-body, .ant-table-content, .ant-drawer-body)::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  :is(html, .workbench-nav, pre, textarea, .scroll-surface, .tool-page, .tool-layout-pane, .tool-tabs-pane, .ant-table-body, .ant-table-content, .ant-drawer-body)::-webkit-scrollbar-thumb {
+    background: var(--muted-foreground);
+    border-radius: 6px;
+  }
+}
+.workbench-nav {
+  min-height: 0;
+  overscroll-behavior: contain;
+}
+@media (forced-colors: active) {
+  :is(html, .workbench-nav, pre, textarea, .scroll-surface, .tool-page, .tool-layout-pane, .tool-tabs-pane, .ant-table-body, .ant-table-content, .ant-drawer-body) {
+    scrollbar-color: auto;
+    scrollbar-width: auto;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .workbench-nav button { transition: none; }
 }
 
 .workbench-main {
@@ -147,11 +114,11 @@ body {
   min-height: 0;
 }
 .tool-layout-pane { min-width: 0; }
-.tool-tabs-shell.ant-tabs > .ant-tabs-nav {
+.tool-tabs-shell.ant-tabs > .tool-tabs-header {
   margin-bottom: 12px;
   flex-shrink: 0;
 }
-.tool-tabs-shell.ant-tabs .ant-tabs-tab { padding: 6px 2px; }
+.tool-tabs-shell.ant-tabs .tool-tabs-tab { padding: 6px 2px; }
 
 @container workbench (min-width: 56rem) {
   /* Only a page's layout root owns its viewport. A nested or hidden tab's
@@ -172,20 +139,22 @@ body {
     /* Leave room for keyboard outlines without paint containment. */
     padding: 2px;
   }
-  .tool-tabs, .tool-tabs-shell.ant-tabs {
+  .tool-tabs {
     height: 100%;
     min-height: 0;
   }
-  .tool-tabs-shell.ant-tabs .ant-tabs-content-holder {
+  .tool-tabs-shell.ant-tabs {
+    flex: 1;
+    min-height: 0;
+  }
+  .tool-tabs-body {
+    height: 100%;
     min-height: 0;
     overflow: hidden;
   }
-  .tool-tabs-shell.ant-tabs .ant-tabs-content,
-  .tool-tabs-shell.ant-tabs .ant-tabs-tabpane {
+  .tool-tabs-pane {
     height: 100%;
     min-height: 0;
-  }
-  .tool-tabs-shell.ant-tabs .ant-tabs-tabpane {
     overflow: auto;
     overscroll-behavior: contain;
   }
@@ -208,9 +177,15 @@ body {
   outline: 2px solid var(--ring);
   outline-offset: 1px;
 }
-:is(.workbench-nav, .tool-page, .tool-layout-pane, .ant-tabs-tabpane):focus-visible {
+:is(.workbench-nav, .tool-page, .tool-layout-pane, .tool-tabs-pane):focus-visible {
   outline-offset: -2px;
 }
+
+/* One visible cursor for the virtual chain list, without cursor-dependent
+   stylesheets or cloning the complete option catalog on every movement. */
+.chain-select-list .ant-select-item-option { background-color: transparent; }
+.chain-select-list .ant-select-item-option-selected { background-color: var(--chain-option-selected); }
+.chain-select-list .ant-select-item-option:has([data-chain-active="true"]) { background-color: var(--chain-option-active); }
 
 /* Collapsible advanced options inside form panels */
 details.form-advanced > summary {

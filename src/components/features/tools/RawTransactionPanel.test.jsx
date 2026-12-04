@@ -51,16 +51,22 @@ it("clears hidden raw input and ignores a delayed decode after editing or hiding
   expect(decodeRawTransaction.mock.calls[0][1].signal.aborted).toBe(true);
 });
 
-it("defers rendering large calldata until its details are opened", async () => {
+it("defers large calldata, releases its hidden DOM and restores it without decoding again", async () => {
   const input = "0x" + "ab".repeat(8192);
   decodeRawTransaction.mockResolvedValue({ ...reply, input });
-  render(<RawTransactionPanel />);
+  const view = render(<RawTransactionPanel />);
   fireEvent.change(screen.getByLabelText("Raw signed transaction"), { target: { value: "0x02f8" } });
   fireEvent.click(screen.getByRole("button", { name: "离线解析交易" }));
   await screen.findByText("完整 Calldata · 8192 bytes");
   expect(screen.queryByText(input)).toBeNull();
   fireEvent.click(screen.getByText("完整 Calldata · 8192 bytes"));
   expect(await screen.findByText(input)).toBeInTheDocument();
+  view.rerender(<RawTransactionPanel active={false} />);
+  expect(screen.queryByText(input)).toBeNull();
+  expect(screen.getByLabelText("Raw signed transaction")).toHaveValue("");
+  view.rerender(<RawTransactionPanel active />);
+  expect(await screen.findByText(input)).toBeInTheDocument();
+  expect(decodeRawTransaction).toHaveBeenCalledTimes(1);
 });
 
 it("preserves a rejected input for correction and decodes the corrected text", async () => {

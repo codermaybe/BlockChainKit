@@ -1,50 +1,52 @@
-import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Select, theme } from "antd";
 
-const PAGE_SIZE = 60;
 const LIST_HEIGHT = 256;
 const EMPTY_OPTIONS = [];
+const PopupVisibility = createContext(false);
 
-export default function ChainSelect({ options = EMPTY_OPTIONS, value, onChange, onSelect, disabled = false, ...props }) {
+function PopupLifetime({ children }) {
+  // AntD caches popupRender's result after closing. Context still updates that
+  // cached subtree, so release the virtual list without remounting the input.
+  return useContext(PopupVisibility) ? children : null;
+}
+
+export default function ChainSelect({
+  options = EMPTY_OPTIONS, value, onChange, onSelect, disabled = false, labelRender,
+  onOpenChange, onPopupScroll, ...props
+}) {
   const { token } = theme.useToken();
   const id = `chain-select-${useId().replace(/:/g, "")}`;
   const selectRef = useRef(null);
-  const [open, setOpen] = useState(false);
+  const composing = useRef(false);
   const keyboardScroll = useRef(false);
+  const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
-  const [count, setCount] = useState(PAGE_SIZE);
   const [activeIndex, setActiveIndex] = useState(0);
-  const byValue = useMemo(() => new Map(options.map(option => [option.value, option])), [options]);
+  const byValue = useMemo(() => {
+    const map = new Map();
+    for (const option of options) map.set(option.value, option);
+    return map;
+  }, [options]);
   const filtered = useMemo(() => {
     const query = search.trim().toLowerCase();
     return query ? options.filter(option => option.label.toLowerCase().includes(query)) : options;
   }, [options, search]);
-  const visible = useMemo(() => filtered.slice(0, count).map((option, index) => ({
-    ...option,
-    "data-chain-index": index,
-    // Keep option objects stable while moving the keyboard or mouse cursor.
-    style: {
-      ...option.style,
-      backgroundColor: option.value === value ? token.controlItemBgActive : "transparent",
-    },
-  })), [filtered, count, token.controlItemBgActive, value]);
-
-  const reset = () => {
-    setSearch("");
-    setCount(PAGE_SIZE);
-    setActiveIndex(0);
+  const enabledIndex = (start, direction = 1) => {
+    for (let index = start; index >= 0 && index < filtered.length; index += direction) {
+      if (!filtered[index].disabled) return index;
+    }
+    return -1;
   };
+
   useEffect(() => {
     setSearch("");
-    setCount(PAGE_SIZE);
     setActiveIndex(0);
   }, [options]);
   useEffect(() => {
     if (disabled) {
       setOpen(false);
       setSearch("");
-      setCount(PAGE_SIZE);
-      setActiveIndex(0);
     }
   }, [disabled]);
   useLayoutEffect(() => {
@@ -52,25 +54,35 @@ export default function ChainSelect({ options = EMPTY_OPTIONS, value, onChange, 
       keyboardScroll.current = false;
       selectRef.current?.scrollTo({ index: activeIndex, align: "auto" });
     }
-  }, [activeIndex, count, open]);
+  }, [activeIndex, open]);
 
   const changeOpen = (next) => {
-    reset();
-    if (next) {
-      const selectedIndex = options.findIndex(option => option.value === value);
-      setActiveIndex(selectedIndex >= 0 && selectedIndex < PAGE_SIZE ? selectedIndex : 0);
-    }
+    setSearch("");
+    const selectedIndex = options.findIndex(option => option.value === value && !option.disabled);
+    setActiveIndex(next && selectedIndex >= 0 ? selectedIndex : 0);
+    keyboardScroll.current = next;
     setOpen(next && !disabled);
+    onOpenChange?.(next && !disabled);
   };
-  const choose = (nextValue) => {
-    const option = byValue.get(nextValue);
-    if (nextValue !== value) onChange?.(nextValue, option);
-    onSelect?.(nextValue, option);
+  const choose = (option) => {
+    if (option && !option.disabled) {
+      if (option.value !== value) onChange?.(option.value, option);
+      onSelect?.(option.value, option);
+    }
     changeOpen(false);
   };
+  // AntD owns virtualization and pointer scrolling. Its public API has
+  // no active-index setter or Home/End/Page navigation, so keep one keyboard
+  // cursor and point accessibility at the real rendered row, not its hidden
+  // virtual accessibility proxy. No catalog slicing or option cloning occurs.
   const handleKeyDown = (event) => {
-    if (!open || disabled || event.isComposing || event.nativeEvent.isComposing
-      || event.keyCode === 229 || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (!open || disabled) return;
+    if (composing.current || event.nativeEvent.isComposing || event.keyCode === 229) {
+      // Do not let AntD interpret an IME confirmation as option selection.
+      event.stopPropagation();
+      return;
+    }
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
     const step = Math.max(1, Math.floor(LIST_HEIGHT / token.controlHeight));
     const next = {
       ArrowDown: activeIndex + 1,
@@ -83,21 +95,27 @@ export default function ChainSelect({ options = EMPTY_OPTIONS, value, onChange, 
     if (next !== undefined && filtered.length) {
       event.preventDefault();
       event.stopPropagation();
-      const index = Math.max(0, Math.min(next, filtered.length - 1));
-      setCount(current => Math.max(current, Math.ceil((index + 1) / PAGE_SIZE) * PAGE_SIZE));
-      keyboardScroll.current = true;
-      setActiveIndex(index);
+      const direction = event.key === "End" || event.key === "ArrowUp" || event.key === "PageUp" ? -1 : 1;
+      const index = enabledIndex(Math.max(0, Math.min(next, filtered.length - 1)), direction);
+      if (index >= 0) {
+        keyboardScroll.current = true;
+        setActiveIndex(index);
+        // Also reveal an unchanged cursor after a pointer scroll.
+        if (index === activeIndex) selectRef.current?.scrollTo({ index, align: "auto" });
+      }
     } else if (event.key === "Enter" || event.key === "Tab") {
       event.stopPropagation();
       if (event.key === "Enter") event.preventDefault();
-      const option = filtered[activeIndex];
-      if (option) choose(option.value);
-      else changeOpen(false);
+      choose(filtered[enabledIndex(activeIndex)]);
     }
   };
+  const cursor = filtered[activeIndex]?.disabled ? enabledIndex(activeIndex) : activeIndex;
 
   return (
-    <div style={{ display: "contents" }} onKeyDownCapture={handleKeyDown}>
+    <div style={{ display: "contents" }} onKeyDownCapture={handleKeyDown}
+      onCompositionStartCapture={() => { composing.current = true; }}
+      onCompositionEndCapture={() => { composing.current = false; }}>
+      <PopupVisibility value={open && !disabled}>
       <Select
         {...props}
         ref={selectRef}
@@ -105,7 +123,7 @@ export default function ChainSelect({ options = EMPTY_OPTIONS, value, onChange, 
         disabled={disabled}
         open={open && !disabled}
         onOpenChange={changeOpen}
-        options={visible}
+        options={open && !disabled ? filtered : EMPTY_OPTIONS}
         virtual
         listHeight={LIST_HEIGHT}
         listItemHeight={token.controlHeight}
@@ -114,47 +132,49 @@ export default function ChainSelect({ options = EMPTY_OPTIONS, value, onChange, 
           filterOption: false,
           onSearch: (query) => {
             setSearch(query);
-            setCount(PAGE_SIZE);
             setActiveIndex(0);
           },
         }}
-        labelRender={({ value: selected, label }) => byValue.get(selected)?.label ?? label ?? selected}
+        labelRender={labelRender ?? (({ value: selected, label }) => byValue.get(selected)?.label ?? label ?? selected)}
         onChange={(nextValue) => onChange?.(nextValue, byValue.get(nextValue))}
         onSelect={(nextValue) => onSelect?.(nextValue, byValue.get(nextValue))}
         onPopupScroll={(event) => {
-          const { scrollTop, scrollHeight, clientHeight } = event.target;
-          if (scrollHeight - scrollTop - clientHeight <= token.controlHeight * 2) {
-            setCount(current => Math.min(filtered.length, current + PAGE_SIZE));
-          }
-          const rowTop = activeIndex * token.controlHeight;
+          const { scrollTop, clientHeight } = event.target;
+          const rowTop = cursor * token.controlHeight;
           if (rowTop + token.controlHeight <= scrollTop || rowTop >= scrollTop + clientHeight) {
-            setActiveIndex(Math.max(0, Math.min(filtered.length - 1, Math.floor(scrollTop / token.controlHeight))));
+            const index = enabledIndex(Math.max(0, Math.floor(scrollTop / token.controlHeight)));
+            setActiveIndex(index);
           }
+          onPopupScroll?.(event);
         }}
-        // Use the public input slot to point at the real, visible option, not
-        // AntD's hidden virtual accessibility rows with its independent cursor.
         components={{ input: <input
           aria-controls={`${id}-list`}
           aria-owns={`${id}-list`}
-          aria-activedescendant={open && visible[activeIndex] ? `${id}-option-${activeIndex}` : undefined}
+          aria-activedescendant={open && !disabled && filtered[cursor] ? `${id}-option-${cursor}` : undefined}
         /> }}
         popupRender={(menu) => (
-          <div id={`${id}-list`} role="listbox" onMouseMove={(event) => {
-            const row = event.target.closest("[data-chain-index]");
-            if (row) setActiveIndex(Number(row.dataset.chainIndex));
-          }}>
-            <style>{`#${id}-list [role="listbox"] { display: none; }
-              #${id}-list [data-chain-index="${activeIndex}"] { background-color: ${token.controlItemBgHover} !important; }`}</style>
+          <PopupLifetime>
+          <div id={`${id}-list`} role="listbox" className="chain-select-list"
+            style={{ "--chain-option-active": token.controlItemBgHover, "--chain-option-selected": token.controlItemBgActive }}
+            onMouseMove={(event) => {
+              const row = event.target.closest("[data-chain-index]");
+              if (row && !filtered[Number(row.dataset.chainIndex)]?.disabled) setActiveIndex(Number(row.dataset.chainIndex));
+            }}>
+            <style>{'.chain-select-list [role="listbox"] { display: none; }'}</style>
             {menu}
           </div>
+          </PopupLifetime>
         )}
         optionRender={(option, { index }) => (
-          <span id={`${id}-option-${index}`} role="option" aria-selected={option.value === value}
+          <span id={`${id}-option-${index}`} role="option" data-chain-index={index}
+            data-chain-active={index === cursor} aria-selected={option.value === value}
+            aria-disabled={option.data.disabled || undefined}
             aria-posinset={index + 1} aria-setsize={filtered.length}>
             {option.label}
           </span>
         )}
       />
+      </PopupVisibility>
     </div>
   );
 }

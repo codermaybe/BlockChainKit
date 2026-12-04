@@ -18,6 +18,7 @@ mod transaction_rescue;
 mod debug_simulation;
 mod power_tools;
 mod debug_clipboard;
+mod startup;
 
 use std::sync::Arc;
 
@@ -63,7 +64,7 @@ pub fn run() -> tauri::Result<()> {
         .plugin(tauri_plugin_clipboard_manager::init())
         .setup(|app| {
             let data_dir = app.path().app_local_data_dir()?.join("records");
-            let engine = tauri::async_runtime::block_on(async move {
+            let engine = tauri::async_runtime::block_on(async {
                 let store = SqliteStore::open(&data_dir).map_err(engine::engine::storage_error)?;
                 let config = EngineConfig::prototype();
                 Engine::open_with_services(
@@ -82,7 +83,8 @@ pub fn run() -> tauri::Result<()> {
                     config,
                 )
                 .await
-            })?;
+            })
+            .map_err(|error| startup::diagnostic(&data_dir, &error))?;
             app.manage(AppState {
                 engine: engine.clone(),
             });

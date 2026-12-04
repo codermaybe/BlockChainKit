@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createNativeThemeSync } from "../native/appearance.js";
 import { ThemeToggle } from "../components/kit/ThemeToggle.jsx";
@@ -29,6 +29,7 @@ function mount() { return render(<I18nProvider><ThemeProvider><ThemeToggle /><St
 it("restores the saved preference before initial native synchronization", async () => {
   localStorage.setItem("chainkit-theme", "dark"); mount();
   expect(screen.getByText("dark")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "切换主题" })).toHaveAttribute("aria-pressed", "true");
   expect(document.documentElement).toHaveClass("dark");
   expect(document.documentElement.style.colorScheme).toBe("dark");
   await waitFor(() => expect(sync).toHaveBeenCalledWith("dark"));
@@ -46,4 +47,16 @@ it("shows a failed native synchronization at the toggle and clears it after anot
   fireEvent.click(toggle);
   await screen.findByRole("button", { name: "切换主题" });
   expect(screen.getByText("dark")).toBeInTheDocument();
+});
+
+it("does not surface a stale native failure after a newer preference succeeds", async () => {
+  let rejectPrevious;
+  sync.mockReturnValueOnce(new Promise((_, reject) => { rejectPrevious = reject; }));
+  mount();
+  fireEvent.click(screen.getByRole("button", { name: "切换主题" }));
+  await waitFor(() => expect(sync).toHaveBeenLastCalledWith("dark"));
+  await act(async () => { rejectPrevious(new Error("previous preference failed")); });
+  expect(screen.getByRole("button", { name: "切换主题" })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.queryByRole("button", { name: /原生窗口主题未同步/ })).not.toBeInTheDocument();
+  expect(sync).toHaveBeenCalledTimes(2);
 });

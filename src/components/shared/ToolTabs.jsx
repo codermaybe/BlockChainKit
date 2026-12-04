@@ -2,6 +2,8 @@ import { useMemo, useState } from "react";
 import { Tabs } from "antd";
 import { ToolActivityProvider, useToolActive } from "../../state/ToolLifecycleContext.jsx";
 
+const TAB_CLASSES = { header: "tool-tabs-header", item: "tool-tabs-tab", body: "tool-tabs-body", content: "tool-tabs-pane" };
+
 export default function ToolTabs({ description, items = [], defaultActiveKey, activeKey, onChange, centered = false, active: requestedActive = true }) {
   const active = useToolActive(requestedActive);
   const [selected, setSelected] = useState(() => defaultActiveKey ?? items[0]?.key);
@@ -19,6 +21,7 @@ export default function ToolTabs({ description, items = [], defaultActiveKey, ac
       items={activityItems}
       centered={centered}
       className="tool-tabs-shell"
+      classNames={TAB_CLASSES}
     />
   </div>;
 }
