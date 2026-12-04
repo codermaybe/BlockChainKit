@@ -124,19 +124,20 @@ it("ignores transaction creation and completion replies after the hash draft cha
 
 it("inspects a pending row and restores its latest observation when returning", async () => {
   mount(); mode("交易池"); mode("开始监听"); await screen.findByText("正在监听交易池");
+  await waitFor(() => expect(watchPendingTransactions).toHaveBeenCalledTimes(1));
   const initial = pending();
   const updated = { ...initial, operation: { ...initial.operation, last_event_seq: 4 }, checkpoint: { ...initial.checkpoint, elapsed_ms: 2000, hashes: [...initial.checkpoint.hashes, { hash: OTHER_HASH, observed_at_ms: 2000 }] } };
-  act(() => watchers[0].onSnapshot(updated));
+  await act(async () => watchers[0].onSnapshot(updated));
   fireEvent.click(screen.getAllByRole("button", { name: "查交易" })[1]);
   expect(screen.getByLabelText("交易哈希")).toHaveValue(OTHER_HASH);
   await screen.findByText("查看任务 #31");
   expect(startTransactionInspection).toHaveBeenLastCalledWith({ endpoint: chain.rpc, expectedNetwork: 1, hash: OTHER_HASH });
-  expect(watchers[0].stop).toHaveBeenCalledTimes(1);
+  await waitFor(() => expect(watchers[0].stop).toHaveBeenCalledTimes(1));
   mode("交易池");
+  await waitFor(() => expect(watchPendingTransactions).toHaveBeenCalledTimes(2));
   expect(screen.getAllByRole("button", { name: "查交易" })).toHaveLength(2);
   expect(screen.getByText(/2 \/ 200 条/)).toBeInTheDocument();
   expect(startPendingTransactions).toHaveBeenCalledTimes(1);
-  expect(watchPendingTransactions).toHaveBeenCalledTimes(2);
   expect(cancelOperation).not.toHaveBeenCalled();
   expect(getPendingTransactions).not.toHaveBeenCalled();
   expect(resumePendingTransactions).not.toHaveBeenCalled();
