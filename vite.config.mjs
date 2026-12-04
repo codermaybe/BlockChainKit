@@ -1,5 +1,5 @@
-import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+import { configDefaults, defineConfig } from "vitest/config";
 
 // Keep dev server on 9754 to match Tauri config
 
@@ -31,9 +31,27 @@ export default defineConfig(() => {
       outDir: "dist",
     },
     test: {
-      environment: "jsdom",
+      // Test discovery is separate from the dev server's watch exclusions.
+      exclude: [...configDefaults.exclude, "**/target/**"],
       globals: true,
-      setupFiles: ["./src/test/setup.js"],
+      maxWorkers: 2,
+      projects: [
+        {
+          test: {
+            name: "node",
+            include: ["src/**/*.{test,spec}.{js,ts}"],
+            environment: "node",
+          },
+        },
+        {
+          test: {
+            name: "ui",
+            include: ["src/**/*.{test,spec}.{jsx,tsx}"],
+            environment: "jsdom",
+            setupFiles: ["./src/test/setup.js"],
+          },
+        },
+      ],
       coverage: {
         provider: "v8",
       },

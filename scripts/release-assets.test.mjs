@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { assembleAssets } from './release-assets.mjs';
@@ -63,4 +63,18 @@ test('artifacts from another source and prerelease tags cannot enter stable stag
   await assert.rejects(assembleAssets(input, output, { sha: 'b'.repeat(40), tag }), /source-matched/);
   await assert.rejects(assembleAssets(input, output, { sha, tag: 'v0.4.1-rc.1' }), /stable version/);
   await assert.rejects(assembleAssets(input, output, { sha: '../main', tag }), /source commit/);
+}));
+
+test('symlinked input artifacts cannot enter staging', () => fixture(async ({ input, output }) => {
+  const artifact = path.join(input, `installers-${sha}-windows-x64`, 'nested', 'app.exe');
+  await rm(artifact);
+  await symlink(path.join(input, `installers-${sha}-linux-x64`, 'nested', 'app.deb'), artifact);
+  await assert.rejects(assembleAssets(input, output, { sha, tag }), /Unsupported artifact entry/);
+  await assert.rejects(readdir(output), { code: 'ENOENT' });
+}));
+
+test('empty installer payloads cannot produce a release manifest', () => fixture(async ({ input, output }) => {
+  await writeFile(path.join(input, `installers-${sha}-windows-x64`, 'nested', 'app.exe'), '');
+  await assert.rejects(assembleAssets(input, output, { sha, tag }), /nonempty regular release asset/);
+  await assert.rejects(readFile(path.join(output, 'SHA256SUMS')), { code: 'ENOENT' });
 }));

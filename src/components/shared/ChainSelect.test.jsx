@@ -36,9 +36,7 @@ const catalog = Array.from({ length: 240 }, (_, index) => ({
 const label = (number) => catalog[number - 1].label;
 const input = () => screen.getByRole("combobox", { name: "Network" });
 const open = async () => {
-  fireEvent.mouseDown(input());
-  // AntD schedules selected-row positioning after opening.
-  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+  await act(async () => fireEvent.mouseDown(input()));
   if (!input().disabled) await waitFor(() => expect(list()).toBeVisible());
 };
 const list = () => screen.getByRole("listbox");
@@ -53,7 +51,7 @@ const expectActiveInView = () => {
   expect(top).toBeGreaterThanOrEqual(scroller.scrollTop);
   expect(top + rowHeight).toBeLessThanOrEqual(scroller.scrollTop + scroller.clientHeight);
 };
-const scrollNearEnd = () => {
+const scrollNearEnd = async () => {
   const scroller = list().querySelector(".ant-select-dropdown-list-holder");
   expect(scroller).not.toBeNull();
   Object.defineProperties(scroller, {
@@ -61,7 +59,7 @@ const scrollNearEnd = () => {
     scrollHeight: { configurable: true, get: () => Number.parseFloat(scroller.firstElementChild.style.height) },
   });
   const top = scroller.scrollHeight - scroller.clientHeight;
-  fireEvent.scroll(scroller, { target: { scrollTop: top } });
+  await act(async () => fireEvent.scroll(scroller, { target: { scrollTop: top } }));
   return scroller;
 };
 
@@ -72,7 +70,7 @@ it("starts with a limited list and appends scrollable chains without changing se
   await open();
   expect(row(1)).toBeVisible();
   expect(within(list()).queryByRole("option", { name: label(81) })).toBeNull();
-  const scroller = scrollNearEnd();
+  const scroller = await scrollNearEnd();
   const previousTop = scroller.scrollTop;
   await waitFor(() => expect(scroller.scrollHeight).toBeGreaterThan(previousTop + scroller.clientHeight));
   expect(scroller.scrollTop).toBe(previousTop);
@@ -131,7 +129,7 @@ it("clears search and pagination on reopening and safely accepts a changed custo
   expect(within(list()).queryByRole("option", { name: label(240) })).toBeNull();
   const custom = [{ value: "imported-987654", label: "Imported connection · Chain ID 987654" }];
   fireEvent.change(input(), { target: { value: "no match" } });
-  view.rerender(<ChainSelect aria-label="Network" options={custom} value={custom[0].value} onChange={onChange} />);
+  await act(async () => view.rerender(<ChainSelect aria-label="Network" options={custom} value={custom[0].value} onChange={onChange} />));
   expect(input()).toHaveValue("");
   expect(within(list()).getByRole("option", { name: custom[0].label })).toBeVisible();
   expect(onChange).not.toHaveBeenCalled();
@@ -159,7 +157,7 @@ it("keeps a single visible keyboard cursor across appended pages and selects tha
   const onSelect = vi.fn();
   render(<ChainSelect aria-label="Network" options={catalog} value="chain-1" onChange={onChange} onSelect={onSelect} />);
   await open();
-  for (let index = 0; index < 80; index += 1) key("ArrowDown", 40);
+  for (let index = 0; index < 80; index += 1) await act(async () => key("ArrowDown", 40));
   await waitFor(() => expect(activeRow()).toHaveTextContent(label(81)));
   await waitFor(expectActiveInView);
   expect(activeRow()).toHaveAttribute("role", "option");
@@ -172,9 +170,10 @@ it("keeps the cursor on visible chains after mouse scrolling appends options", a
   const onSelect = vi.fn();
   render(<ChainSelect aria-label="Network" options={catalog} value="chain-1" onSelect={onSelect} />);
   await open();
-  for (let index = 0; index < 10; index += 1) key("ArrowDown", 40);
+  for (let index = 0; index < 10; index += 1) await act(async () => key("ArrowDown", 40));
   expect(activeRow()).toHaveTextContent(label(11));
-  scrollNearEnd();
+  await waitFor(expectActiveInView);
+  await scrollNearEnd();
   const position = Number(activeRow().getAttribute("aria-posinset"));
   expect(position).toBeGreaterThan(1);
   key("ArrowDown", 40);

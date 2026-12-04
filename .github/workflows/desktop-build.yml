@@ -95,17 +95,39 @@ jobs:
           name: ${{ inputs.frontend-artifact }}
           path: dist
       - name: Build without rebuilding verified frontend
-        uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # v1
+        shell: bash
         env:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY || '-' }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        with:
-          args: >-
-            --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
+          TAURI_BUNDLER_DMG_IGNORE_CI: 'true'
+        run: |
+          if [[ "$RUNNER_OS" == 'macOS' ]]; then
+            if [[ -n "$APPLE_CERTIFICATE_PASSWORD" && -z "$APPLE_CERTIFICATE" ]]; then
+              echo 'APPLE_CERTIFICATE_PASSWORD requires APPLE_CERTIFICATE' >&2
+              exit 1
+            fi
+            if [[ -n "$APPLE_CERTIFICATE" ]]; then
+              if [[ -z "$APPLE_SIGNING_IDENTITY" ]]; then
+                unset APPLE_SIGNING_IDENTITY
+              fi
+            else
+              unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD
+              export APPLE_SIGNING_IDENTITY="${APPLE_SIGNING_IDENTITY:--}"
+            fi
+            if [[ -z "$APPLE_ID" && -z "$APPLE_PASSWORD" && -z "$APPLE_TEAM_ID" ]]; then
+              unset APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
+            elif [[ -z "$APPLE_ID" || -z "$APPLE_PASSWORD" || -z "$APPLE_TEAM_ID" ]]; then
+              echo 'Notarization requires APPLE_ID, APPLE_PASSWORD and APPLE_TEAM_ID together' >&2
+              exit 1
+            fi
+          else
+            unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
+          fi
+          npm run tauri -- build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} \
             --config '{"build":{"beforeBuildCommand":""}}' -- --locked
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:

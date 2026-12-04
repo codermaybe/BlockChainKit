@@ -24,8 +24,8 @@ export function useContractDebug({ active, chain, address, document, bindings = 
     return () => view.controller.abort();
   }, [active, context, revision]);
 
-  useOperationRefresh(snapshot?.operation, active && matches, (operation) => {
-    setSnapshot((previous) => previous?.context === context && previous.operation.id === operation.id ? { ...previous, operation } : previous);
+  useOperationRefresh(snapshot?.operation, active, (operation) => {
+    setSnapshot((previous) => previous?.operation.id === operation.id ? { ...previous, operation } : previous);
   }, (cause) => { if (matches) setError(cause.message); });
 
   function invalidate() {

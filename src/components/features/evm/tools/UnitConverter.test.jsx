@@ -1,5 +1,5 @@
 import React from "react";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import UnitConverter from "./UnitConverter.jsx";
 import { convertEvmUnits } from "../../../../native/client.js";
@@ -11,8 +11,8 @@ vi.mock("antd", () => ({
   Space: ({ children }) => <div>{children}</div>, Alert: ({ title }) => <div role="alert">{title}</div>,
   Typography: { Title: ({ children }) => <h2>{children}</h2>, Paragraph: ({ children }) => <p>{children}</p>, Text: ({ children, role }) => <span role={role}>{children}</span> }, message: { error: vi.fn(), success: vi.fn() },
 }));
-beforeEach(() => { vi.useFakeTimers(); vi.clearAllMocks(); });
-afterEach(() => vi.useRealTimers());
+beforeEach(() => { vi.useFakeTimers(); vi.resetAllMocks(); });
+afterEach(() => { cleanup(); vi.clearAllTimers(); vi.useRealTimers(); });
 const tick = () => act(async () => { await vi.advanceTimersByTimeAsync(200); });
 it("clears obsolete conversions on edit and rejects a late response without changing the typed draft", async () => {
   let finish;

@@ -35,8 +35,8 @@ describe("Native Core request boundary", () => {
     controller.abort();
     await expect(pending).rejects.toMatchObject({ name: "AbortError" });
     register(stop);
-    await Promise.resolve();
-    expect(stop).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(stop).toHaveBeenCalledTimes(1));
     expect(listen).toHaveBeenCalledTimes(1);
+    expect(invoke.mock.calls.some(([command]) => command === "get_operation")).toBe(false);
   });
 });

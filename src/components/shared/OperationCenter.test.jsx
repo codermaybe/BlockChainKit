@@ -51,10 +51,13 @@ it("restores durable tasks, pages Trace, shows too-late cancellation and rejects
 it("keeps pending writes available for reconciliation after reopening", async () => {
   const view = render(<OperationCenter active />);
   act(() => snapshot([{ ...record, state: "indeterminate", effect_class: "broadcast", plan_snapshot: { transaction: {} } }]));
-  fireEvent.click(screen.getByRole("button", { name: "查看 #7" }));
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "查看 #7" })));
+  expect(await screen.findByText("plan_prepared")).toBeInTheDocument();
   expect(screen.getByText("write-state: indeterminate")).toBeInTheDocument();
   view.rerender(<OperationCenter active={false} />);
-  view.rerender(<OperationCenter active />);
+  await act(async () => view.rerender(<OperationCenter active />));
+  expect(await screen.findByText("plan_prepared")).toBeInTheDocument();
+  expect(screen.getByText("write-state: indeterminate")).toBeInTheDocument();
   expect(watchOperationPage).toHaveBeenCalledTimes(2);
   expect(cancelOperation).not.toHaveBeenCalled();
 });
@@ -65,7 +68,8 @@ it("restores node-local rescue evidence as read-only without reopening a signing
   const navigate = vi.fn();
   render(<ToolNavigationContext.Provider value={{ navigate }}><OperationCenter active /></ToolNavigationContext.Provider>);
   act(() => snapshot([pool]));
-  fireEvent.click(screen.getByRole("button", { name: "查看 #7" }));
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "查看 #7" })));
+  expect(await screen.findByText("plan_prepared")).toBeInTheDocument();
   expect(screen.getByText(pool.result.transaction_rescue.address)).toBeInTheDocument();
   expect(screen.getByText("https://rpc.example")).toBeInTheDocument();
   expect(screen.getByText("Chain ID").nextElementSibling).toHaveTextContent("0x1");
@@ -87,7 +91,8 @@ it("offers inspection for a historical failed rescue record without inventing it
   const navigate = vi.fn();
   render(<ToolNavigationContext.Provider value={{ navigate }}><OperationCenter active /></ToolNavigationContext.Provider>);
   act(() => snapshot([failed]));
-  fireEvent.click(screen.getByRole("button", { name: "查看 #59" }));
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "查看 #59" })));
+  expect(await screen.findByText("plan_prepared")).toBeInTheDocument();
   expect(screen.getByText("原交易暂不支持替换，请查看交易类型与接收地址")).toBeInTheDocument();
   expect(screen.queryByText(failed.error.message)).toBeNull();
   expect(screen.queryByText("交易类型")).toBeNull();

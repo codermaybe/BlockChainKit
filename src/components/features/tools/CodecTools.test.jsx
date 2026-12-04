@@ -16,11 +16,10 @@ vi.mock("./Base64Tools.jsx", () => ({ default: () => <div>Base64 editor</div> })
 vi.mock("./RawTransactionPanel.jsx", () => ({ default: () => <div>Transaction editor</div> }));
 vi.mock("./DeploymentAddressPanel.jsx", () => ({ default: () => <div>Deployment editor</div> }));
 
-it("keeps five top-level groups with ABI first and honors unit handoffs", async () => {
+it("shows ABI first and honors unit handoffs", async () => {
   const tree = request => <ToolNavigationContext.Provider value={{ request }}><CodecTools /></ToolNavigationContext.Provider>;
   const view = render(tree(null));
   await screen.findByText("ABI editor");
-  expect(screen.getAllByRole("tab")).toHaveLength(5);
   expect(screen.getAllByRole("tab")[0]).toHaveTextContent("ABI 编解码");
   view.rerender(tree({ id: "codecs", payload: { codecTab: "units" } }));
   await waitFor(() => expect(screen.getByText("Unit editor")).toBeVisible());

@@ -1,5 +1,5 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createNativeThemeSync } from "../native/appearance.js";
 import { ThemeToggle } from "../components/kit/ThemeToggle.jsx";
 import { I18nProvider } from "./i18n.jsx";
@@ -13,9 +13,15 @@ vi.mock("antd", () => {
 });
 let sync;
 beforeEach(() => {
-  localStorage.clear(); document.documentElement.classList.remove("dark");
+  vi.resetAllMocks(); localStorage.clear(); document.documentElement.classList.remove("dark");
   sync = vi.fn().mockResolvedValue(); createNativeThemeSync.mockReturnValue(sync);
   localStorage.setItem("chainkit-locale", "zh");
+});
+afterEach(() => {
+  cleanup();
+  localStorage.clear();
+  document.documentElement.classList.remove("dark");
+  document.documentElement.style.removeProperty("color-scheme");
 });
 function State() { const { theme } = useThemeMode(); return <output>{theme}</output>; }
 function mount() { return render(<I18nProvider><ThemeProvider><ThemeToggle /><State /></ThemeProvider></I18nProvider>); }

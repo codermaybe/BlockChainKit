@@ -1,4 +1,4 @@
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { assertNativeProtocol, bindConnectionCredential, forgetConnectionCredential, getConnectionStatus } from "./client.js";
 import { listAddressLabels } from "./addressBook.js";
@@ -8,7 +8,9 @@ import { isNativeRuntimeAvailable, nativeRuntimeRequiredMessage } from "./runtim
 // Keep the real runtime detector: jsdom is a browser preview with no Tauri bridge.
 vi.mock("@tauri-apps/api/core", async (importOriginal) => ({ ...await importOriginal(), invoke: vi.fn() }));
 
-beforeEach(() => { vi.clearAllMocks(); });
+const originalLanguage = document.documentElement.lang;
+beforeEach(() => { vi.resetAllMocks(); });
+afterEach(() => { document.documentElement.lang = originalLanguage; });
 
 it("detects a browser without fabricating a Native bridge", () => {
   expect(isTauri()).toBe(false);
@@ -32,4 +34,13 @@ it.each([
   ["en", "BlockchainKit desktop app's Native runtime"],
 ])("provides a clear desktop-required explanation in %s", (locale, explanation) => {
   expect(nativeRuntimeRequiredMessage(locale)).toContain(explanation);
+});
+
+it("uses the browser document language for a rejected Native request", async () => {
+  document.documentElement.lang = "zh-CN";
+  await expect(getConnectionStatus({ family: "evm_rpc", endpoint: "https://rpc.example" })).rejects.toMatchObject({
+    code: "native_runtime_unavailable",
+    message: nativeRuntimeRequiredMessage("zh-CN"),
+  });
+  expect(invoke).not.toHaveBeenCalled();
 });

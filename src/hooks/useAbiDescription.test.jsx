@@ -1,10 +1,10 @@
-import { act, renderHook } from "@testing-library/react";
+import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useAbiDescription } from "./useAbiDescription.js";
 import { describeEvmAbi } from "../native/client.js";
 vi.mock("../native/client.js", () => ({ describeEvmAbi: vi.fn() }));
-beforeEach(() => { vi.useFakeTimers(); vi.clearAllMocks(); });
-afterEach(() => vi.useRealTimers());
+beforeEach(() => { vi.useFakeTimers(); vi.resetAllMocks(); });
+afterEach(() => { cleanup(); vi.clearAllTimers(); vi.useRealTimers(); });
 const tick = () => act(async () => { await vi.advanceTimersByTimeAsync(200); });
 it("hides stale signatures immediately and ignores a late ABI reply after edits", async () => {
   let finish;

@@ -287,13 +287,20 @@ it("stops direct preparation when automatic checks fail and retains the key draf
 it("does not import an identity or prepare when automatic preview resolves after hiding", async () => {
   let finish;
   previewTransactionRescue.mockReturnValue(new Promise(resolve => { finish = resolve; }));
+  getOperation.mockResolvedValueOnce(source);
   const view = render(<StuckTransactionPanel />); await loadSource();
   fireEvent.change(screen.getByLabelText("会话签名私钥"), { target: { value: "synthetic-key" } });
   fireEvent.click(screen.getByRole("button", { name: "准备替换交易计划" }));
   expect(previewTransactionRescue).toHaveBeenCalledTimes(1);
+  const { signal } = previewTransactionRescue.mock.calls[0][1];
   view.rerender(<StuckTransactionPanel active={false} />);
+  expect(signal.aborted).toBe(true);
   await act(async () => finish(preview));
-  view.rerender(<StuckTransactionPanel />);
+  expect(waitForOperation).toHaveBeenCalledTimes(1);
+  await act(async () => view.rerender(<StuckTransactionPanel />));
+  expect(getOperation).toHaveBeenCalledExactlyOnceWith(source.id);
+  expect(screen.queryByRole("button", { name: "查看任务 #22" })).toBeNull();
+  expect(screen.getByRole("button", { name: "准备替换交易计划" })).toBeEnabled();
   expect(importSessionIdentity).not.toHaveBeenCalled();
   expect(prepareTransactionRescue).not.toHaveBeenCalled();
   expect(screen.queryByDisplayValue("synthetic-key")).toBeNull();

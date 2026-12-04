@@ -14,7 +14,7 @@ vi.mock("antd", () => ({
   Alert: ({ title }) => <div role="alert">{title}</div>,
   Button: ({ children, onClick, disabled, loading }) => <button disabled={disabled || loading} onClick={onClick}>{children}</button>,
   Checkbox: ({ checked, disabled, onChange, children }) => <label><input type="checkbox" checked={checked} disabled={disabled} onChange={onChange} />{children}</label>,
-  Input: Object.assign(props => <input {...props} />, { TextArea: props => <textarea {...props} /> }),
+  Input: Object.assign(props => <input {...props} />, { TextArea: ({ autoSize, ...props }) => <textarea {...props} rows={autoSize?.minRows} /> }),
   Select: ({ options, onChange, disabled, ...props }) => <select aria-label={props["aria-label"]} disabled={disabled} onChange={e => onChange(e.target.value)}><option value="">Template</option>{options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}</select>,
 }));
 const description = { method: "eth_blockNumber", params_json: "[]", request_json: "{}", effect_class: "read", requires_confirmation: false };
@@ -22,8 +22,8 @@ const operation = { id: 8, state: "succeeded", effect_class: "read", plan_snapsh
 beforeEach(() => { vi.resetAllMocks(); recentRpcConsole.mockResolvedValue([]); describeRpcConsole.mockResolvedValue(description); startRpcConsole.mockResolvedValue(operation); waitForOperation.mockImplementation(async value => value); });
 
 it("executes a read once and displays the exact response and timing", async () => {
-  render(<RpcConsole />);
-  fireEvent.click(screen.getByRole("button", { name: "执行 RPC 请求" }));
+  await act(async () => render(<RpcConsole />));
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "执行 RPC 请求" })));
   await screen.findByText('{"result":"0x42"}');
   expect(screen.getByText("4 ms")).toBeInTheDocument();
   expect(startRpcConsole).toHaveBeenCalledTimes(1);
@@ -74,8 +74,12 @@ it.each(["hide", "unmount"])("does not execute an edited draft when its review a
   expect(startRpcConsole).not.toHaveBeenCalled();
   expect(waitForOperation).not.toHaveBeenCalled();
   if (leave === "hide") {
-    view.rerender(<RpcConsole />);
+    await act(async () => view.rerender(<RpcConsole />));
+    expect(screen.getByLabelText("方法名")).toHaveValue("eth_getBalance");
+    expect(screen.getByLabelText("参数（JSON 数组）")).toHaveValue(params);
+    expect(screen.getByRole("button", { name: "执行 RPC 请求" })).toBeEnabled();
     expect(screen.queryByText("请求 JSON 与 curl")).toBeNull();
+    expect(screen.queryByText('{"result":"0x42"}')).toBeNull();
     expect(startRpcConsole).not.toHaveBeenCalled();
   }
 });

@@ -9,7 +9,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("./client.js", () => ({ assertNativeProtocol: vi.fn() }));
 
 beforeEach(() => {
-  vi.clearAllMocks();
+  vi.resetAllMocks();
   assertNativeProtocol.mockResolvedValue({ capabilities: ["local-abi-directory"] });
 });
 

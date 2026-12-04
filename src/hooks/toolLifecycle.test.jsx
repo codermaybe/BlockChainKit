@@ -1,12 +1,12 @@
-import { act, fireEvent, render, renderHook, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ToolActivityProvider, useToolActive } from "../state/ToolLifecycleContext.jsx";
 import { useSensitiveInput } from "./useSensitiveInput.js";
 import { useAbiDescription } from "./useAbiDescription.js";
 import { describeEvmAbi } from "../native/client.js";
 vi.mock("../native/client.js", () => ({ describeEvmAbi: vi.fn() }));
-beforeEach(() => { vi.clearAllMocks(); vi.useFakeTimers(); });
-afterEach(() => vi.useRealTimers());
+beforeEach(() => { vi.resetAllMocks(); vi.useFakeTimers(); });
+afterEach(() => { cleanup(); vi.clearAllTimers(); vi.useRealTimers(); });
 function Draft() {
   const secret = useSensitiveInput();
   return <><input aria-label="secret" value={secret.value} onChange={event => secret.setValue(event.target.value)} /><button onClick={secret.toggleReveal}>reveal</button><span>{String(secret.revealed)}</span></>;

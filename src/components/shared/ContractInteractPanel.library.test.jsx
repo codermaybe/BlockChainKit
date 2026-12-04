@@ -1,5 +1,5 @@
 import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import ContractInteractPanel from "./ContractInteractPanel.jsx";
 import { readAbiFile, readDirectoryAbi, readDirectoryDeployment, scanAbiDirectory } from "../../native/abiDirectory.js";
 import { describeEvmAbi, getOperation, prepareEvmWrite, startAccountInspection, startRpcInspection, waitForOperation } from "../../native/client.js";
@@ -68,7 +68,7 @@ function descriptor(abi) {
     { name: "write", signature: "write(uint256)", selector: "0x33333333", inputs: [{ name: "value", type: "uint256" }], isReadOnly: false },
   ], events: [] };
 }
-function deferred() { let resolve; const promise = new Promise((finish) => { resolve = finish; }); return { promise, resolve }; }
+function deferred() { let resolve, reject; const promise = new Promise((finish, fail) => { resolve = finish; reject = fail; }); return { promise, resolve, reject }; }
 async function select(label, value) { await act(async () => fireEvent.change(screen.getByLabelText(label), { target: { value } })); }
 async function type(label, value) { await act(async () => fireEvent.change(screen.getByLabelText(label), { target: { value } })); }
 async function click(label) {
@@ -102,6 +102,12 @@ async function prepareCurrent() {
   await type("Contract Address", ADDRESS); await select("Function", "write(uint256)"); await type("value", "123");
   await click("Prepare write plan"); await screen.findByText("Write #20");
 }
+
+const originalClipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+afterEach(() => {
+  if (originalClipboard) Object.defineProperty(navigator, "clipboard", originalClipboard);
+  else delete navigator.clipboard;
+});
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -399,7 +405,7 @@ it("can analyze after selecting the same directory ABI again", async () => {
   expect(startTransactionDebug).toHaveBeenCalledTimes(2);
 });
 
-it("restores an existing debug task after hiding without starting another analysis", async () => {
+it("restores an existing debug task after hiding while requiring ABI reselection after the directory rescan", async () => {
   const completion = deferred(); startTransactionDebug.mockResolvedValueOnce({ id: 30, state: "running" }); waitForOperation.mockReturnValueOnce(completion.promise);
   const view = await mount(); await debugReady(); await click("Analyze transaction");
   const signal = waitForOperation.mock.calls[0][1].signal;
@@ -409,8 +415,81 @@ it("restores an existing debug task after hiding without starting another analys
   expect(screen.queryByText("Obsolete response")).toBeNull();
   await select("Decoded data", "input");
   expect(screen.getByText("read(uint256)", { exact: true })).toBeInTheDocument();
+  expect(screen.getByText("Showing the previous analysis; analyze again to use the current inputs.")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Analyze transaction" })).toBeDisabled();
+  await select("Decoded data", "error");
+  expect(screen.queryByRole("button", { name: "Get revert data" })).toBeNull();
   expect(getOperation).toHaveBeenCalledExactlyOnceWith(30);
   expect(startTransactionDebug).toHaveBeenCalledTimes(1);
+  await select("Contract mode", "call");
+  expect(screen.getByLabelText("Function")).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Call", exact: true })).toBeDisabled();
+  expect(prepareEvmWrite).not.toHaveBeenCalled();
+});
+
+it.each(["hide", "unmount"])("does not observe a debug task whose creation reply arrives after %s", async (leave) => {
+  const creation = deferred();
+  startTransactionDebug.mockReturnValueOnce(creation.promise);
+  const view = await mount(); await debugReady(); await click("Analyze transaction");
+  if (leave === "hide") await rerender(view, false);
+  else view.unmount();
+  await act(async () => { creation.resolve({ id: 30, state: "running" }); await creation.promise; });
+  expect(waitForOperation).not.toHaveBeenCalled();
+  expect(getOperation).not.toHaveBeenCalled();
+  if (leave === "hide") {
+    await rerender(view);
+    expect(screen.queryByRole("button", { name: "View task #30" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Analyze transaction" })).toBeDisabled();
+  }
+  expect(startTransactionDebug).toHaveBeenCalledTimes(1);
+  expect(prepareEvmWrite).not.toHaveBeenCalled();
+});
+
+it("keeps a new analysis when an older restored task fails late", async () => {
+  const original = deferred(), restored = deferred();
+  startTransactionDebug.mockResolvedValueOnce({ id: 30, state: "running" }).mockResolvedValueOnce({ id: 31, state: "running" });
+  waitForOperation.mockReturnValueOnce(original.promise).mockReturnValueOnce(restored.promise).mockResolvedValueOnce(debugOperation(31));
+  const view = await mount(); await debugReady(); await click("Analyze transaction");
+  const originalSignal = waitForOperation.mock.calls[0][1].signal;
+  await rerender(view, false);
+  expect(originalSignal.aborted).toBe(true);
+  await act(async () => { original.resolve(debugOperation()); await original.promise; });
+  getOperation.mockResolvedValueOnce({ id: 30, state: "running" });
+  await rerender(view);
+  expect(getOperation).toHaveBeenCalledExactlyOnceWith(30);
+  expect(waitForOperation).toHaveBeenCalledTimes(2);
+  const restoredSignal = waitForOperation.mock.calls[1][1].signal;
+  expect(restoredSignal.aborted).toBe(false);
+  expect(screen.getByRole("button", { name: "Analyze transaction" })).toBeDisabled();
+  await select("Contract ABI", entries[0].relative_path);
+  await type("Transaction hash", `0x${"cd".repeat(32)}`);
+  await click("Analyze transaction");
+  expect(screen.getByRole("button", { name: "View task #31" })).toBeInTheDocument();
+  expect(restoredSignal.aborted).toBe(true);
+  await act(async () => restored.reject(Object.assign(new Error("Old task failed"), { operation: { id: 30, state: "failed", error: { message: "Old task failed" } } })));
+  expect(screen.getByRole("button", { name: "View task #31" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "View task #30" })).toBeNull();
+  expect(screen.queryByText("Old task failed")).toBeNull();
+  expect(startTransactionDebug).toHaveBeenCalledTimes(2);
+  expect(prepareEvmWrite).not.toHaveBeenCalled();
+});
+
+it("does not replace a new analysis with the previous draft's late completion", async () => {
+  const completion = deferred();
+  startTransactionDebug.mockResolvedValueOnce({ id: 30, state: "running" }).mockResolvedValueOnce({ id: 31, state: "running" });
+  waitForOperation.mockReturnValueOnce(completion.promise).mockResolvedValueOnce(debugOperation(31));
+  await mount(); await debugReady(); await click("Analyze transaction");
+  const signal = waitForOperation.mock.calls[0][1].signal;
+  await type("Transaction hash", `0x${"cd".repeat(32)}`);
+  expect(signal.aborted).toBe(true);
+  await click("Analyze transaction");
+  await act(async () => completion.resolve(debugOperation(30, { input: { status: "error", raw: "0x", error: { message: "Obsolete completion" } } })));
+  await select("Decoded data", "input");
+  expect(screen.getByText("read(uint256)", { exact: true })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "View task #31" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "View task #30" })).toBeNull();
+  expect(screen.queryByText("Obsolete completion")).toBeNull();
+  expect(startTransactionDebug).toHaveBeenCalledTimes(2);
 });
 
 it("imports a transaction into a local network draft and waits for ABI selection and explicit analysis", async () => {
@@ -454,7 +533,7 @@ it("does not apply a handoff until visible and rejects a creation transaction wi
   const request = { token: "invalid", payload: { kind: "transaction-debug", hash: HASH, address: "", endpoint: "http://localhost:8545", expectedNetwork: "1" } };
   const view = render(<ToolNavigationContext.Provider value={{ request }}><ContractInteractPanel presets={PRESETS} active={false} /></ToolNavigationContext.Provider>);
   expect(screen.getByLabelText("Contract mode")).toHaveValue("call");
-  view.rerender(<ToolNavigationContext.Provider value={{ request }}><ContractInteractPanel presets={PRESETS} /></ToolNavigationContext.Provider>);
+  await act(async () => view.rerender(<ToolNavigationContext.Provider value={{ request }}><ContractInteractPanel presets={PRESETS} /></ToolNavigationContext.Provider>));
   expect(screen.getByRole("alert")).toHaveTextContent("invalid network, RPC, recipient, or hash");
   expect(screen.getByLabelText("Transaction hash")).toHaveValue("");
   expect(screen.getByRole("button", { name: "Analyze transaction" })).toBeDisabled();
@@ -540,7 +619,7 @@ it("verifies deployment chain and snapshot before filling a draft, with ambiguou
 
 it("accepts a command-palette hash without starting a read or inheriting a recipient ABI", async () => {
   const request = { token: "palette-hash", payload: { kind: "transaction-debug", hash: HASH } };
-  render(<ToolNavigationContext.Provider value={{ request }}><ContractInteractPanel presets={PRESETS} /></ToolNavigationContext.Provider>);
+  await act(async () => render(<ToolNavigationContext.Provider value={{ request }}><ContractInteractPanel presets={PRESETS} /></ToolNavigationContext.Provider>));
   expect(screen.getByLabelText("Contract mode")).toHaveValue("debug");
   expect(screen.getByLabelText("Transaction hash")).toHaveValue(HASH);
   expect(screen.getByLabelText("Contract Address")).toHaveValue("");

@@ -25,3 +25,15 @@ A desktop blockchain interaction toolkit for EVM and Solana.
 - Task center: Inspect persisted operation records, per-item results, and execution traces; cancel tasks or reconcile transaction receipts.
 
 Some debugging features depend on RPC node capabilities. Before broadcasting, verify the network, addresses, amounts, authorizations, and fees. Simulation results do not guarantee transaction success.
+
+## Development and testing
+
+See the [testing guide](TESTING.md) for test ownership, commands, and authoring conventions.
+
+## Releasing (repository owner)
+
+1. Use the Node/npm versions specified in `package.json`. Before releasing, synchronize the versions in `package.json`, both the top-level and root-package entries in `package-lock.json`, and `src-tauri/Cargo.toml`; the `tauri.conf.json` version reference can remain `../package.json`. Run `node scripts/release-version.mjs --prepare-lock` to update only the local application's Cargo.lock version, then `npm run release:check`.
+2. Commit and push to `main` yourself. In Actions, open **BlockchainKit Release**, select `main`, enter the matching `vX.Y.Z` (currently `v0.5.0`), enable `confirm`, and run it. Only the repository owner may start or rerun a release. No manually pre-created tag is needed.
+3. The workflow verifies a fixed commit, builds four platforms, then automatically publishes five installers, `SHA256SUMS`, and `SOURCE.json`. A failed attempt's matching source tag/draft can be retried; rerun all jobs if artifacts have expired. Published releases and prereleases cannot be overwritten: bump the version instead. If multiple releases share the tag, the workflow refuses to choose one; resolve the ambiguity on GitHub before retrying.
+
+The repository must allow Actions to create tags and releases with `contents: write`, and tag rules must permit the workflow to create the target tag. Windows installers are unsigned by default; macOS uses ad-hoc signing without Apple notarization, so OS security warnings may remain. For trusted macOS signing, configure `APPLE_CERTIFICATE` (base64 `.p12`) and `APPLE_CERTIFICATE_PASSWORD` (an empty password is supported); omit `APPLE_SIGNING_IDENTITY` to detect it from the certificate. Notarization requires all of `APPLE_ID`, an app-specific `APPLE_PASSWORD`, and `APPLE_TEAM_ID`. Checksums verify integrity, not publisher identity.
